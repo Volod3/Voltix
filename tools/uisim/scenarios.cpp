@@ -100,7 +100,50 @@ static void scFlash() {
   simPress(BTN_DOWN, fl); simPress(BTN_DOWN, fl); simFrame(fl, 30); simSnap("flash_07_screen");
 }
 
+void appCalculatorRun(); void appTimerRun(); void timerService(); void appStopwatchRun(); void appBatteryRun(); void batteryService();
+static void calc() { appCalculatorRun(); }
+static void press(uint8_t k, int n = 1) { for (int i = 0; i < n; i++) simPress(k, calc); }
+static void scCalc() {
+  currentMode = MODE_CALCULATOR; simFrame(calc, 20); simSnap("calc_01");
+  // 12 + 3 x 4 =   (курсор стартує на «=», ряд 3 кол 4)
+  press(BTN_UP, 1); press(BTN_LEFT, 4); press(BTN_UP, 1); press(BTN_A);   // ряд 2 кол 0 → «1»? ряд1 кол0 = 4
+  simFrame(calc, 10); simSnap("calc_02_typed");
+  press(BTN_DOWN); press(BTN_RIGHT); press(BTN_A);      // «2»
+  press(BTN_DOWN); press(BTN_RIGHT, 2); press(BTN_A);   // «+»
+  press(BTN_UP); press(BTN_LEFT); press(BTN_A);         // «3»
+  press(BTN_UP, 2); press(BTN_RIGHT); press(BTN_A);     // «/»
+  press(BTN_DOWN, 2); press(BTN_LEFT, 2); press(BTN_A); // «2»
+  simFrame(calc, 20); simSnap("calc_03_expr");
+  press(BTN_DOWN); press(BTN_RIGHT, 3); simFrame(calc, 2); press(BTN_A); simFrame(calc, 3); simSnap("calc_04_result_pop");
+  simFrame(calc, 30); simSnap("calc_05_result");
+}
+static void tm() { timerService(); appTimerRun(); }
+static void scTimer() {
+  currentMode = MODE_TIMER; simFrame(tm, 20); simSnap("timer_01_setup");
+  simPress(BTN_UP, tm); simFrame(tm, 3); simSnap("timer_02_roll");
+  simFrame(tm, 20); simPress(BTN_RIGHT, tm); simFrame(tm, 3); simSnap("timer_03_field_move");
+  simFrame(tm, 20); simPress(BTN_A, tm); simFrame(tm, 600); simSnap("timer_04_running");
+  simPress(BTN_A, tm); simFrame(tm, 20); simSnap("timer_05_paused");
+  simPress(BTN_A, tm); simFrame(tm, 22100); simSnap("timer_06_ring_a");
+  simFrame(tm, 11); simSnap("timer_07_ring_b");
+}
+static void sw() { appStopwatchRun(); }
+static void scStopwatch() {
+  currentMode = MODE_STOPWATCH; simFrame(sw, 10); simSnap("sw_01");
+  simPress(BTN_A, sw); simFrame(sw, 400); simPress(BTN_RIGHT, sw); simFrame(sw, 330); simPress(BTN_RIGHT, sw); simFrame(sw, 520); simPress(BTN_RIGHT, sw);
+  simFrame(sw, 100); simSnap("sw_02_laps");
+}
+static void bat() { batteryService(); appBatteryRun(); }
+static void scBattery() {
+  int lv[5] = {96, 64, 35, 18, 6};
+  for (int i = 0; i < 5; i++) {
+    simBattery = lv[i]; currentMode = MODE_MENU; simFrame(bat, 1); currentMode = MODE_BATTERY_INFO;
+    simFrame(bat, 80); char n[32]; snprintf(n, 32, "bat_%02d_%d", i + 1, lv[i]); simSnap(n);
+  }
+  simPress(BTN_RIGHT, bat); simFrame(bat, 30); simSnap("bat_06_graph");
+}
+
 void runScenarios(const char* only) {
-  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}};
+  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}};
   for (auto& s : all) if (!only || strstr(s.n, only)) s.f();
 }

@@ -80,3 +80,7 @@ InetStatus inetStatus(InetJob j) { return ist[j]; }
 const char* inetError(InetJob) { return "No connection"; }
 uint8_t builtinPin = 2; bool builtinLedEnabled = false;
 void sndFlashOn() {} void sndFlashOff() {}
+void sndCalcKey() {} void sndCalcOp() {} void sndCalcEqual() {} void sndCalcError() {} void sndCalcClear() {}
+void sndTimerStart() {} void sndTimerAlarm() {} void sndTimerTick() {}
+void sndSwStart() {} void sndSwStop() {} void sndSwReset() {}
+void sndBatLow() {} void sndBatFull() {}
