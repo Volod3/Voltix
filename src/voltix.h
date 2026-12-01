@@ -32,6 +32,7 @@ enum GameMode {
 #if CFG_USE_TOOLS
  , MODE_TOOLS
 #endif
+ , MODE_INTERNET
 };
 
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────

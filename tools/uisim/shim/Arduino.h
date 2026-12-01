@@ -45,6 +45,11 @@ inline long random(long a, long b) { return a + (b > a ? rand() % (b - a) : 0); 
 inline long random(long b) { return b > 0 ? rand() % b : 0; }
 inline long map(long x, long a, long b, long c, long d) { return (x - a) * (d - c) / (b - a) + c; }
 
+inline double ledcSetup(int, double f, int) { return f; }
+inline void ledcAttachPin(int, int) {}
+inline void ledcDetachPin(int) {}
+inline void ledcWrite(int, uint32_t) {}
+
 // FreeRTOS — лише те, що використовує інтерфейс
 typedef uint32_t TickType_t;
 #define pdMS_TO_TICKS(x) (x)

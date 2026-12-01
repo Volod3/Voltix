@@ -110,7 +110,7 @@ void uiHeader(const char* title, const uint8_t* icon) {
         if (icon[(yy * 2) * 2 + (xx * 2) / 8] >> ((xx * 2) % 8) & 1) u8g2.drawPixel(x + xx, 1 + yy);
     x += 11;
   }
-  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.setFont(u8g2_font_6x12_t_cyrillic);   // назви мереж, міст, файлів бувають кирилицею
   uiTextFit(x, 9, title, 84 - x);       // праворуч — батарея
   u8g2.drawHLine(0, 11, 128);
   drawBattery();

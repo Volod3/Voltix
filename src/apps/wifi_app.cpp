@@ -30,7 +30,6 @@ static bool connectAfterKb = false;
 static bool lastOk = false;
 static int statusPage = 0;
 
-void menuReturnToTop(int idx);           // vmain.cpp — повернення у верхнє меню
 
 static bool focusAvailable(int f) {
   if (f == 3) return netState() == NET_CONNECTED || netApOn();
@@ -158,7 +157,7 @@ static void mainInput() {
     }
   }
   if (focus == 3 && (a || r)) { statusPage = netState() == NET_CONNECTED ? 0 : 1; audioEvent(SND_SELECT); go(W_STATUS); }
-  if (keyPressed(BTN_B)) { audioEvent(SND_BACK); menuReturnToTop(4); }
+  if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

@@ -15,7 +15,7 @@ SRC=../../src
 APPS=$(ls $SRC/apps/*.cpp 2>/dev/null || true)
 g++ -std=gnu++17 -O1 -g -w -fpermissive -DARDUINO=10819 -DUISIM -Ishim -I"$U8" -I"$U8/clib" -I$SRC \
   sim.cpp scenarios.cpp stubs.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp" \
-  $SRC/system/ui.cpp $SRC/system/display.cpp $SRC/system/settings.cpp $SRC/system/nav.cpp $APPS \
+  $SRC/system/ui.cpp $SRC/system/display.cpp $SRC/system/settings.cpp $SRC/system/nav.cpp $SRC/system/weather_codes.cpp $APPS \
   build/libu8g2.a -o build/uisim
 rm -f out/*.bin out/*.png
 ./build/uisim "$@"

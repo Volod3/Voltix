@@ -940,482 +940,6 @@ void intro() {
 
 // ══════════════════════════════════════════════════════════════════════════════
 
-// ── Бітмапи головного меню (точно з оригіналу) ───────────────────────────────
-// Рамка меню (25×27)
-static const unsigned char image_Down_bits[] = {
-  0xf8,0xff,0x3f,0x00,0x04,0x00,0x40,0x00,0x02,0x00,0x80,0x00,
-  0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,
-  0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,
-  0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,
-  0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,
-  0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,
-  0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,
-  0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,0x01,0x00,0x00,0x01,
-  0x03,0x00,0x80,0x01,0x06,0x00,0xc0,0x00,0xfc,0xff,0x7f,0x00,
-  0xf8,0xff,0x3f,0x00
-};
-// Геймпад (24×16) — розширено з 20×16 (+2px padding з кожного боку)
-// щоб при масштабуванні до sz=18 права рукоятка не обрізалась
-static const unsigned char image_game_2_bits[] = {
-  0xe0,0x00,0x07,
-  0xf0,0xff,0x0f,
-  0x18,0x7e,0x18,
-  0x8c,0x00,0x10,
-  0x8c,0x01,0x36,
-  0xec,0x03,0x36,
-  0xec,0x03,0x30,
-  0x8c,0x80,0x31,
-  0x84,0x80,0x21,
-  0x04,0x00,0x20,
-  0x04,0x7e,0x20,
-  0x04,0xff,0x20,
-  0x84,0x81,0x21,
-  0xcc,0x00,0x33,
-  0x78,0x00,0x1e,
-  0x30,0x00,0x0c
-};
-// Layer 18/19/22 placeholder (1×1)
-static const unsigned char image_Layer_18_bits[] = {0x00};
-// GameOS label (35×7)
-static const unsigned char image_Layer_21_bits[] = {
-  0x0e,0x00,0x00,0x8e,0x03,0x11,0x00,0x00,0x51,0x04,
-  0x81,0xf7,0x38,0x51,0x00,0x59,0x54,0x45,0x91,0x03,
-  0x51,0x54,0x7d,0x11,0x04,0x51,0x56,0x05,0x51,0x04,
-  0x8e,0x55,0x79,0x8e,0x03
-};
-// Layer 23 — battery pip (1×3)
-static const unsigned char image_Layer_23_bits[] = {0x01,0x01,0x01};
-// Layer 9 — battery dot (1×1)
-static const unsigned char image_Layer_9_bits[] = {0x01};
-// Settings gear (16×16)
-static const unsigned char image_menu_settings_gear_bits[] = {
-  0xc0,0x03,0x48,0x12,0x34,0x2c,0x02,0x40,0xc4,0x23,
-  0x24,0x24,0x13,0xc8,0x11,0x88,0x11,0x88,0x13,0xc8,
-  0x24,0x24,0xc4,0x23,0x02,0x40,0x34,0x2c,0x48,0x12,
-  0xc0,0x03
-};
-// WiFi 5 bars (10×8)
-static const unsigned char image_wifi_5_bars_bits[] = {
-  0x78,0x00,0x32,0x01,0xcd,0x02,0x7a,0x01,
-  0x84,0x00,0x78,0x00,0x30,0x00,0x00,0x00
-};
-
-// ── Бітмапи для верхнього меню (screen2) ────────────────────────────────────
-static const unsigned char image_bluetooth_bits[] = {
-  0x80,0x00,0x40,0x01,0x40,0x02,0x44,0x04,0x48,0x04,
-  0x50,0x02,0x60,0x01,0xc0,0x00,0x60,0x01,0x50,0x02,
-  0x48,0x04,0x44,0x04,0x40,0x02,0x40,0x01,0x80,0x00,0x00,0x00
-};
-static const unsigned char image_display_brightness_bits[] = {
-  0x80,0x00,0x84,0x10,0x08,0x08,0xc0,0x01,0x31,0x46,
-  0x12,0x24,0x08,0x08,0x08,0x08,0x08,0x08,0x12,0x24,
-  0x31,0x46,0xc0,0x01,0x08,0x08,0x84,0x10,0x80,0x00,0x00,0x00
-};
-static const unsigned char image_display_contrast_bits[] = {
-  0xe0,0x03,0x38,0x0c,0xcc,0x10,0xf6,0x20,0xfa,0x20,
-  0xfb,0x40,0xfd,0x40,0xfd,0x40,0xfd,0x40,0xfb,0x40,
-  0xfa,0x20,0xf6,0x20,0xcc,0x10,0x38,0x0c,0xe0,0x03,0x00,0x00
-};
-static const unsigned char image_prev_copy_1_bits[] = {
-  0xfc,0xff,0x01,0x02,0x00,0x02,0x01,0x00,0x04,0x01,0x00,0x04,
-  0x01,0x00,0x04,0x01,0x00,0x04,0x01,0x00,0x04,0x01,0x00,0x04,
-  0x01,0x00,0x04,0x01,0x00,0x04,0x01,0x00,0x04,0x01,0x00,0x04,
-  0x01,0x00,0x04,0x01,0x00,0x04,0x01,0x00,0x04,0x01,0x00,0x04,
-  0x01,0x00,0x04,0x03,0x00,0x06,0xfe,0xff,0x03,0xfc,0xff,0x01
-};
-static const unsigned char image_wifi_1_bits[] = {
-  0xe0,0x03,0x18,0x0c,0x06,0x30,0xe1,0x43,0x19,0x4c,
-  0x04,0x10,0xc2,0x21,0x32,0x26,0x08,0x08,0x88,0x08,
-  0x60,0x03,0x20,0x02,0x80,0x00,0x40,0x01,0x80,0x00
-};
-static const unsigned char image_Layer_22_copy_1_bits[] = {0x04,0x04,0x04,0x1f,0x0e,0x04};
-static const unsigned char image_Layer_34_bits[] = {
-  0x20,0x00,0x21,0x04,0x22,0x02,0x24,0x01,
-  0x00,0x00,0xfe,0x03,0x06,0x03,0x04,0x01
-};
-
-// ── Screen2 state ─────────────────────────────────────────────────────────────
-// Позиції іконок: 0=contrast, 1=brightness, 2=wifi, 3=bluetooth, 4=LED
-// Але у drawScreen_2: 4 іконки зліва направо: contrast(x=4), brightness(x=55) + ще wifi(x=80)+bt(x=105)
-// Відповідно до макету: індекси 0..4, x позиції іконок {4,29,55,80,105}
-static int   s2Idx     = 0;       // поточно вибрана іконка
-static float s2IdxF    = 0.0f;    // плавне положення рамки
-static float s2PageF   = 1.0f;    // плавне гортання сторінки
-static bool  s2Active   = false;   // чи зараз на screen2
-static bool  s2ExitDown = false;   // виходимо вниз (screen2→mainMenu)
-static float _mReel = 0.0f;
-static int   _mSlideOY = 0; // зміщення mainMenu під час слайду
-
-// Малює іконку i (0/1/2) центрованою в точці (cx, cy) розміром sz×sz
-// Використовує nearest-neighbor scaling для бітмапів
-static void _drawIcon(int idx, int cx, int cy, int sz) {
-  // Параметри оригінальних бітмапів
-  // Games:    20×16 (image_game_2_bits,      stride=3)
-  // Settings: 16×16 (image_menu_settings_gear_bits, stride=2)
-  // Other:    крапки — малюємо окремо
-  int ox = cx - sz / 2;
-  int oy = cy - sz / 2;
-
-  if (idx == 2) {
-    // Other: 3 крапки рівномірно
-    int r = sz <= 20 ? 2 : 3;
-    int sp = sz / 3;
-    u8g2.drawDisc(cx, oy + sp/2,       r);
-    u8g2.drawDisc(cx, oy + sz/2,       r);
-    u8g2.drawDisc(cx, oy + sz - sp/2,  r);
-    return;
-  }
-
-  // Параметри вихідного бітмапа
-  int srcW = (idx == 0) ? 24 : 16;
-  int srcH = 16;
-  int srcStride = (srcW + 7) / 8;
-  const unsigned char* bmp = (idx == 0) ? image_game_2_bits : image_menu_settings_gear_bits;
-
-  // Вписуємо бітмап у квадрат sz×sz зберігаючи пропорції (fit, не stretch)
-  // Масштабуємо по меншому виміру щоб іконка повністю влізала і не обрізалась
-  int dstW, dstH;
-  if (srcW >= srcH) {
-    // ширша або квадратна — обмежуємо по ширині
-    dstW = sz;
-    dstH = (sz * srcH) / srcW;
-    if (dstH < 1) dstH = 1;
-  } else {
-    // вища — обмежуємо по висоті
-    dstH = sz;
-    dstW = (sz * srcW) / srcH;
-    if (dstW < 1) dstW = 1;
-  }
-  // Центруємо у квадраті sz×sz по обох осях
-  int dox = ox + (sz - dstW) / 2;
-  int doy = oy + (sz - dstH) / 2;
-
-  if (dstW == srcW && dstH == srcH) {
-    // 1:1 — просто drawXBM
-    u8g2.drawXBM(dox, doy, srcW, srcH, bmp);
-    return;
-  }
-  // Nearest-neighbor scale
-  for (int py = 0; py < dstH; py++) {
-    int sy = py * srcH / dstH;
-    for (int px = 0; px < dstW; px++) {
-      int sx = px * srcW / dstW;
-      if (pgm_read_byte(&bmp[sy * srcStride + sx / 8]) & (1 << (sx & 7)))
-        u8g2.drawPixel(dox + px, doy + py);
-    }
-  }
-}
-
-// ── Метеороїди + фонові зірки для головного меню ─────────────────────────────
-#define MENU_METEOR_COUNT 5
-#define MENU_BGSTAR_COUNT 12
-struct MenuStar {
-  int16_t  x10;
-  int16_t  y10;
-  int8_t   vx;
-  uint8_t  vy;
-  uint8_t  size;
-  uint8_t  bphase;
-  uint8_t  ttl;
-  uint8_t  maxttl;
-};
-struct BgStar {
-  int16_t x10;
-  int16_t y10;
-  int8_t  vx;   // ×10, від'ємне (дрейф вліво)
-  int8_t  vy;   // ×10, невелике (дрейф вниз або вгору)
-  uint8_t phase;
-};
-static MenuStar _stars[MENU_METEOR_COUNT];
-static BgStar   _bgStars[MENU_BGSTAR_COUNT];
-static bool _starsInited = false;
-
-static uint8_t _sRand(uint8_t &seed) {
-  seed = seed * 167 + 31;
-  return seed;
-}
-
-static void _spawnMeteor(int i, bool fromAny) {
-  static uint8_t seed = 73;
-  uint8_t spd = 4 + (_sRand(seed) % 5);
-  uint8_t angle = _sRand(seed) % 3;
-  if (angle == 0)      { _stars[i].vx = -(int8_t)(spd*7/10+2); _stars[i].vy = spd*3/10+1; }
-  else if (angle == 1) { _stars[i].vx = -(int8_t)(spd*5/10+1); _stars[i].vy = spd*5/10+1; }
-  else                 { _stars[i].vx = -(int8_t)(spd*3/10+1); _stars[i].vy = spd*7/10+2; }
-  _stars[i].size = _sRand(seed) % 3;
-  if (fromAny) {
-    _stars[i].x10 = (_sRand(seed) % 128) * 10;
-    _stars[i].y10 = (11 + _sRand(seed) % 42) * 10;
-  } else {
-    if (_sRand(seed) & 1) {
-      _stars[i].x10 = (_sRand(seed) % 140) * 10;
-      _stars[i].y10 = 11 * 10;
-    } else {
-      _stars[i].x10 = 130 * 10;
-      _stars[i].y10 = (11 + _sRand(seed) % 42) * 10;
-    }
-  }
-  uint8_t life = 50 + _sRand(seed) % 90;
-  _stars[i].ttl = life; _stars[i].maxttl = life;
-  _stars[i].bphase = _sRand(seed) & 0x07;
-}
-
-static void _initBgStar(int i, bool fromAny) {
-  static uint8_t seed2 = 111;
-  _bgStars[i].x10  = fromAny ? (_sRand(seed2) % 128) * 10 : 130 * 10;
-  _bgStars[i].y10  = (11 + _sRand(seed2) % 42) * 10;
-  // Повільний дрейф: vx від -3..-1, vy від -1..+1
-  _bgStars[i].vx   = -(int8_t)(1 + _sRand(seed2) % 3);
-  _bgStars[i].vy   = (int8_t)((_sRand(seed2) % 3) - 1); // -1, 0, +1
-  _bgStars[i].phase = _sRand(seed2);
-}
-
-static void _initStarsAll() {
-  for (int i = 0; i < MENU_METEOR_COUNT; i++) _spawnMeteor(i, true);
-  for (int i = 0; i < MENU_BGSTAR_COUNT;  i++) _initBgStar(i, true);
-  _starsInited = true;
-}
-
-static void _drawMeteorTail(int hx, int hy, int8_t vx, uint8_t vy, uint8_t size, uint8_t bright) {
-  int tailLen = (size == 0) ? 3 : (size == 1) ? 5 : 7;
-  float mag = sqrtf((float)(vx*vx + vy*vy));
-  if (mag < 0.1f) return;
-  float dx = (float)(-vx) / mag;
-  float dy = (float)(vy)  / mag;
-  for (int t = 1; t <= tailLen; t++) {
-    int tx = hx + (int)(dx * t * 1.2f);
-    int ty = hy - (int)(dy * t * 1.2f);
-    if (tx < 0 || tx > 127 || ty < 11 || ty > 52) continue;
-    if (t <= 2)                                      u8g2.drawPixel(tx, ty);
-    else if (t <= 4 && (t & 1) == 0)                u8g2.drawPixel(tx, ty);
-    else if (t > 4 && bright > 128 && (t & 1) == 1) u8g2.drawPixel(tx, ty);
-  }
-}
-
-static void _updateDrawStars() {
-  if (!_starsInited) _initStarsAll();
-  unsigned long now = millis();
-
-  // ── Фонові зірки ────────────────────────────────────────────────────────
-  for (int i = 0; i < MENU_BGSTAR_COUNT; i++) {
-    _bgStars[i].x10 += _bgStars[i].vx;
-    _bgStars[i].y10 += _bgStars[i].vy;
-    int bx = _bgStars[i].x10 / 10;
-    int by = _bgStars[i].y10 / 10;
-    if (bx < 0 || by < 11 || by > 52) _initBgStar(i, false);
-    // Мерехтіння
-    uint8_t ph = (uint8_t)((now / 150 + _bgStars[i].phase) & 0x0F);
-    if (ph < 11 && bx >= 0 && bx < 128 && by >= 11 && by <= 52)
-      u8g2.drawPixel(bx, by);
-  }
-
-  // ── Метеороїди ───────────────────────────────────────────────────────────
-  for (int i = 0; i < MENU_METEOR_COUNT; i++) {
-    _stars[i].x10 += _stars[i].vx;
-    _stars[i].y10 += _stars[i].vy;
-    if (_stars[i].ttl > 0) _stars[i].ttl--;
-    int hx = _stars[i].x10 / 10;
-    int hy = _stars[i].y10 / 10;
-    if (hx < -8 || hx > 135 || hy > 54 || _stars[i].ttl == 0) {
-      _spawnMeteor(i, false); continue;
-    }
-    if (hy < 11) continue;
-    uint8_t bright;
-    uint8_t age = _stars[i].maxttl - _stars[i].ttl;
-    if (age < 8)               bright = age * 32;
-    else if (_stars[i].ttl<12) bright = _stars[i].ttl * 21;
-    else                       bright = 255;
-    uint8_t phase = (uint8_t)((now / 80 + _stars[i].bphase) & 0x07);
-    bool headOn = (phase < 6);
-    if (bright > 60) _drawMeteorTail(hx, hy, _stars[i].vx, _stars[i].vy, _stars[i].size, bright);
-    if (!headOn) continue;
-    switch (_stars[i].size) {
-      case 0: u8g2.drawPixel(hx, hy); break;
-      case 1:
-        u8g2.drawPixel(hx, hy);
-        if (hx-1>=0)  u8g2.drawPixel(hx-1, hy);
-        if (hx+1<128) u8g2.drawPixel(hx+1, hy);
-        if (hy-1>=11) u8g2.drawPixel(hx, hy-1);
-        if (hy+1<=52) u8g2.drawPixel(hx, hy+1);
-        break;
-      case 2:
-        u8g2.drawPixel(hx, hy);
-        if (hx+1<128) u8g2.drawPixel(hx+1, hy);
-        if (hy+1<=52) u8g2.drawPixel(hx, hy+1);
-        if (hx+1<128 && hy+1<=52) u8g2.drawPixel(hx+1, hy+1);
-        if (hx-1>=0)  u8g2.drawPixel(hx-1, hy);
-        if (hy-1>=11) u8g2.drawPixel(hx, hy-1);
-        break;
-    }
-  }
-}
-
-// ── Верхня сторінка: точний макет drawScreen_2 ──────────────────────────────
-// іконки: 0=contrast(x4), 1=LED(x30), 2=bluetooth(x80), 3=wifi(x105)
-// (brightness прибрано — воно в налаштуваннях)
-static const int S2_COUNT = 5;
-static const int S2_FRAME_X[5] = {4, 30, 55, 80, 105};
-static const int S2_ICON_Y = 17;
-static const char* S2_NAMES[5] = {"Invert","Flashlight","LED","Bluetooth","WiFi"};
-// 0=invert, 1=flashlight(layer_34 x30), 2=LED(sun x55), 3=bluetooth, 4=wifi
-
-static float s2SlideY = 64.0f; // slide: +64=входить зверху, 0=на місці, -64=виходить вгору
-
-static void drawScreen2(int oy = -999) {
-  if (oy == -999) oy = (int)s2SlideY;
-  u8g2.setFontMode(1);
-  u8g2.setBitmapMode(1);
-
-  // ── Шапка (зі зміщенням) ─────────────────────────────────────────────────
-  u8g2.drawLine(0, 10-oy, 127, 10-oy);
-  u8g2.setFont(u8g2_font_profont11_tr);
-  u8g2.drawStr(39, 9-oy, "V3.0");
-  if (wifiEnabled) u8g2.drawXBM(71, 2-oy, 10, 7, image_wifi_5_bars_bits);
-
-  // Батарейка: та сама що і у drawBattery()
-  { int pct = getBatteryPercent();
-    u8g2.setDrawColor(1);
-    u8g2.drawFrame(108, 1-oy, 18, 8);
-    u8g2.drawBox(126, 3-oy, 2, 4);
-    int fw = (pct * 16) / 100;
-    if(fw > 0) u8g2.drawBox(109, 2-oy, fw, 6);
-    u8g2.setFont(u8g2_font_4x6_tf);
-    char bbb[8]; sprintf(bbb, "%d%%", pct);
-    int btw = strlen(bbb) * 4;
-    u8g2.drawStr(106-btw, 8-oy, bbb);
-  }
-
-  u8g2.drawXBM(1, 2-oy, 35, 7, image_Layer_21_bits);
-
-  // ── Нижня лінія ───────────────────────────────────────────────────────────
-  u8g2.drawLine(0, 56-oy, 127, 56-oy);
-  u8g2.drawXBM(22, 58-oy, 5, 6, image_Layer_22_copy_1_bits);
-  u8g2.setFont(u8g2_font_4x6_tr);
-  u8g2.drawStr(2, 63-oy, "Menu");
-
-  // ── Плавна рамка-курсор ───────────────────────────────────────────────────
-  s2IdxF += ((float)s2Idx - s2IdxF) * 0.22f;
-  // Snap до цілого значення коли близько — щоб рамка точно стояла на іконці
-  if (fabsf(s2IdxF - (float)s2Idx) < 0.08f) s2IdxF = (float)s2Idx;
-  float fi = s2IdxF;
-  int fxi;
-  int fiI = (int)(fi + 0.5f); // nearest integer
-  if (fi <= 0)          fxi = S2_FRAME_X[0];
-  else if (fi >= S2_COUNT-1) fxi = S2_FRAME_X[S2_COUNT-1];
-  else {
-    int lo=(int)fi, hi=lo+1;
-    fxi = (int)roundf(S2_FRAME_X[lo] + (fi-lo)*(S2_FRAME_X[hi]-S2_FRAME_X[lo]));
-  }
-  // Курсор — рамка навколо вибраної іконки
-  u8g2.drawRFrame(fxi, S2_ICON_Y-oy, 19, 20, 2);
-
-  // ── Іконки ────────────────────────────────────────────────────────────────
-  // 0: display_contrast (invert) — іконка завжди однакова, лише A перемикає hardware
-  u8g2.drawXBM(6, 19-oy, 15, 16, image_display_contrast_bits);
-
-  // 1: flashlight — layer_34 + frame (завжди так само, A переходить у flashlight)
-  u8g2.drawXBM(34, 20-oy, 11, 8, image_Layer_34_bits);
-  u8g2.drawFrame(37, 27-oy, 5, 7);
-
-  // 2: LED (sun) — з проміннями якщо ON, без якщо OFF
-  if (ledEnabled) {
-    u8g2.drawXBM(57, 19-oy, 15, 16, image_display_brightness_bits);
-  } else {
-    // Тільки центральне коло без проміней
-    u8g2.drawCircle(64, 27-oy, 4);
-  }
-
-  // 3: bluetooth
-  u8g2.drawXBM(83, 19-oy, 14, 16, image_bluetooth_bits);
-
-  // 4: wifi
-  u8g2.drawXBM(107, 19-oy, 15, 15, image_wifi_1_bits);
-
-  // ── Назва вибраного (як "WIFI" в оригіналі) ──────────────────────────────
-  {
-    u8g2.setFont(u8g2_font_helvB08_tr);
-    const char* lbl = S2_NAMES[s2Idx];
-    int lw = u8g2.getStrWidth(lbl);
-    u8g2.drawStr((128-lw)/2, 53-oy, lbl);
-  }
-
-}
-
-// Малює контент головного меню зі зміщенням по Y (для slide-анімації)
-static void drawMainMenuContent(int oy) {
-  u8g2.setFontMode(1);
-  u8g2.setBitmapMode(1);
-  _updateDrawStars();
-  u8g2.drawLine(0, 10+oy, 127, 10+oy);
-  u8g2.setFont(u8g2_font_profont11_tr);
-  u8g2.drawStr(39, 9+oy, "V3.0");
-  if (wifiEnabled) u8g2.drawXBM(80, 2+oy, 10, 8, image_wifi_5_bars_bits);
-  u8g2.drawXBM(1, 2+oy, 35, 7, image_Layer_21_bits);
-  drawBattery();
-  u8g2.drawPixel(70, 3+oy);
-  u8g2.drawHLine(69, 4+oy, 3);
-  u8g2.drawHLine(68, 5+oy, 5);
-  u8g2.drawVLine(70, 3+oy, 3);
-  u8g2.drawLine(0, 53+oy, 127, 53+oy);
-  const int CX = 64, CY = 31+oy, STEP = 40;
-  float offsets[3];
-  for (int i = 0; i < 3; i++) offsets[i] = (float)i - _mReel;
-  int order[3] = {0, 1, 2};
-  for (int a = 0; a < 2; a++)
-    for (int b = a+1; b < 3; b++)
-      if (fabsf(offsets[order[a]]) < fabsf(offsets[order[b]])) {
-        int t = order[a]; order[a] = order[b]; order[b] = t;
-      }
-  for (int oi = 0; oi < 3; oi++) {
-    int i = order[oi];
-    float off = offsets[i]; float absOff = fabsf(off);
-    if (absOff > 1.6f) continue;
-    int screenX = CX + (int)(off * STEP);
-    int sz = (int)(36.0f - absOff * 16.0f); if (sz < 10) sz = 10;
-    int screenY = CY + (int)(absOff * 4.0f);
-    u8g2.setDrawColor(1);
-    _drawIcon(i, screenX, screenY, sz);
-    if (absOff < 0.3f) {
-      int hw = 18, hh = 19;
-      u8g2.drawRFrame(screenX-hw, screenY-hh, hw*2, hh*2, 3);
-      u8g2.drawRFrame(screenX-hw-1, screenY-hh-1, hw*2+2, hh*2+2, 4);
-    }
-  }
-  const char* labels[3] = {"Games", "Settings", "Other"};
-  u8g2.setFont(u8g2_font_5x7_t_cyrillic);
-  u8g2.drawStr((128 - u8g2.getStrWidth(labels[mainMenuIndex])) / 2, 61+oy, labels[mainMenuIndex]);
-}
-
-void drawMainMenu() {
-  u8g2.clearBuffer();
-  _mReel += ((float)mainMenuIndex - _mReel) * 0.14f;
-  drawMainMenuContent(0);
-  u8g2.sendBuffer();
-}
-
-void drawGamesList() {
- u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_t_cyrillic);
- u8g2.drawUTF8(40, 8, STR_GAMES);
- u8g2.drawHLine(0, 12, 128);
- gamesMenuPos += (gamesMenuIndex - gamesMenuPos) * 0.45f;
- static float gamesPageOff = 0;
- int gamesPage = (gamesMenuIndex / 4) * 4;
- gamesPageOff += (gamesPage - gamesPageOff) * 0.35f;
- u8g2.setClipWindow(0, 13, 127, 63);
- for(int i = 0; i < gamesListSize; i++) {
-  int y = 22 + (int)((i - gamesPageOff) * 12.0f);
-  if(y < 13 || y > 63) continue;
-  u8g2.drawStr(18, y, gamesList[i].name);
- }
- int cursorY = 22 + (int)((gamesMenuPos - gamesPageOff) * 12.0f);
- u8g2.drawRFrame(7, cursorY - 8, 110, 11, 3);
- u8g2.setMaxClipWindow();
- u8g2.setFont(u8g2_font_4x6_tf);
-
- drawBattery();
- u8g2.sendBuffer();
-}
-
 void drawSettings() {
  u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_t_cyrillic);
  u8g2.drawUTF8(28, 8, STR_SETTINGS);
@@ -1490,163 +1014,6 @@ void drawSettings() {
  u8g2.sendBuffer();
 }
 
-
-void drawOther() {
- u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_t_cyrillic);
- u8g2.drawUTF8(44, 8, STR_OTHER);
- u8g2.drawHLine(0, 12, 128);
- static const char* otherNames[] = {
-  STR_INFORMATION, STR_TOOLS, STR_CALCULATOR, STR_STOPWATCH,
-  STR_TIMER, STR_BATTERY_M, STR_FILES, STR_CONNECT, STR_FLASHLIGHT,
- };
- otherMenuPos += (otherMenuIndex - otherMenuPos) * 0.45f;
- static float otherPageOff = 0;
- int otherPage = (otherMenuIndex / 4) * 4;
- otherPageOff += (otherPage - otherPageOff) * 0.35f;
- u8g2.setClipWindow(0, 13, 127, 63);
- for(int i = 0; i < otherSize; i++) {
-  int y = 22 + (int)((i - otherPageOff) * 13.0f);
-  if(y < 13 || y > 63) continue;
-  u8g2.drawUTF8(18, y, otherNames[i]);
- }
- int relY = 22 + (int)((otherMenuPos - otherPageOff) * 13.0f);
- u8g2.drawRFrame(7, relY - 8, 110, 11, 3);
- u8g2.setMaxClipWindow();
- u8g2.setFont(u8g2_font_4x6_tf);
-
- drawBattery();
- u8g2.sendBuffer();
-}
-
-void handleMainMenu() {
- unsigned long currentTime = millis();
-
- if (s2Active) {
-  // Slide-in screen2 зверху: 64→0, mainMenu виїжджає вгору синхронно
-  s2SlideY += (0.0f - s2SlideY) * 0.22f;
-
-  if (btn(BTN_LEFT) && currentTime - lastMenuPress > 200) {
-   s2Idx = (s2Idx - 1 + S2_COUNT) % S2_COUNT;
-   menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
-  }
-  if (btn(BTN_RIGHT) && currentTime - lastMenuPress > 200) {
-   s2Idx = (s2Idx + 1) % S2_COUNT;
-   menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
-  }
-  if (btn(BTN_DOWN) && currentTime - lastMenuPress > 250) {
-   s2SlideY = 0.0f;
-   s2Active = false;
-   s2ExitDown = true;
-   menuBackBeep(); vibroMenu(20); lastMenuPress = currentTime;
-  }
-  if (btn(BTN_A) && currentTime - lastMenuPress > 250) {
-   menuSelectBeep(); vibroMenu(30); lastMenuPress = currentTime;
-   if (s2Idx == 0) {
-    invertColors = !invertColors;
-    u8g2.sendF("c", invertColors ? 0xA7 : 0xA6);
-    saveSettings();
-   } else if (s2Idx == 1) {
-    currentMode = MODE_FLASHLIGHT;
-    lastMenuPress = currentTime;
-   } else if (s2Idx == 2) {
-    ledEnabled = !ledEnabled;
-    #if CFG_USE_NEOPIXEL
-    if (!ledEnabled) { strip.setPixelColor(0,0); strip.show(); }
-    #endif
-    saveSettings();
-   } else if (s2Idx == 4) {
-    // WiFi іконка — перейти в WiFi-сторінку
-    s2Active = false; s2SlideY = -64.0f;
-    currentMode = MODE_WIFI;
-    wifiJustEntered = true;
-    lastMenuPress = currentTime;
-    // _wBtnA скинеться в handleWifi через extern — замість цього скидаємо через прапор
-   }
-  }
-
-  // Slide-in: mainMenu їде ВНИЗ, screen2 заходить ЗНИЗУ
-  // s2SlideY: 64→0
-  // mainMenu offset = +s2SlideY  → 0→+64 (виїжджає вниз)
-  // screen2  offset = s2SlideY-64 → -64→0  (заходить знизу, від'ємне=зверху не те —
-  //   тут drawScreen2 отримує oy як зміщення вниз від нормалі, тому знизу = +offset)
-  //   але screen2 малює з -oy, тому щоб зайти знизу треба передати -(s2SlideY-64) = 64-s2SlideY
-  {
-   int mmoy = 64 - (int)s2SlideY;  // mainMenu: 0→+64 (іде вниз)
-   int s2oy = -(int)s2SlideY;      // screen2: малює з -s2oy = +s2SlideY (заходить знизу)
-   u8g2.clearBuffer();
-   drawMainMenuContent(mmoy);
-   drawScreen2(s2oy);
-   u8g2.sendBuffer();
-  }
-  return;
- }
-
- // Slide-out: screen2 іде вниз (s2SlideY: 0→64), mainMenu приходить зверху
- if (s2ExitDown && s2SlideY < 62.0f) {
-  s2SlideY += (64.0f - s2SlideY) * 0.22f;
-  if (s2SlideY > 62.0f) { s2SlideY = -64.0f; s2ExitDown = false; }
-  else {
-   int oy = (int)s2SlideY; // 0→64
-   // Slide-out: screen2 іде ВГОРУ, mainMenu заходить ЗНИЗУ
-   // s2SlideY: 0→64
-   // screen2 offset = -(s2SlideY) → 0→-64 (виїжджає вгору, в drawScreen2 малюється як -oy тому передаємо +s2SlideY)
-   // mainMenu offset = s2SlideY-64 → -64→0... ні: має заходити знизу: 64→0
-   //   mainMenu offset = 64 - s2SlideY → 64→0 (заходить знизу)
-   {
-    int s2oy = (int)s2SlideY;        // screen2: малює з -s2oy = -s2SlideY (іде вгору)
-    int mmoy = 64 - (int)s2SlideY;   // mainMenu: +64→0 (заходить знизу)
-    u8g2.clearBuffer();
-    drawMainMenuContent(mmoy);
-    drawScreen2(s2oy);
-    u8g2.sendBuffer();
-   }
-   return;
-  }
- }
- s2SlideY = -64.0f;
-
- if ((btn(BTN_UP)) && currentTime - lastMenuPress > 200) {
-  s2Active = true; s2SlideY = 64.0f; s2IdxF = (float)s2Idx;
-  menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
- }
- if ((btn(BTN_LEFT)) && currentTime - lastMenuPress > 200) {
-  mainMenuIndex = (mainMenuIndex - 1 + mainMenuSize) % mainMenuSize;
-  menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
- }
- if ((btn(BTN_DOWN) || btn(BTN_RIGHT)) && currentTime - lastMenuPress > 200) {
-  mainMenuIndex = (mainMenuIndex + 1) % mainMenuSize;
-  menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
- }
- if (btn(BTN_A) && currentTime - lastMenuPress > 250) {
-  currentMode = mainMenu[mainMenuIndex].mode;
-  menuSelectBeep(); vibroMenu(40); lastMenuPress = currentTime;
- }
- drawMainMenu();
-}
-
-void handleGamesMenu() {
- unsigned long currentTime = millis();
- // Блокуємо всі кнопки після повернення з гри (захист від фантомних натискань)
- if (currentTime < exitLockUntil) { drawGamesList(); return; }
- if(btn(BTN_UP) && currentTime - lastMenuPress > 200) {
-  gamesMenuIndex = (gamesMenuIndex - 1 + gamesListSize) % gamesListSize;
-  menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
- }
- if(btn(BTN_DOWN) && currentTime - lastMenuPress > 200) {
-  gamesMenuIndex = (gamesMenuIndex + 1) % gamesListSize;
-  menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
- }
- if(btn(BTN_A) && currentTime - lastMenuPress > 250) {
-  currentMode = gamesList[gamesMenuIndex].mode;
-  gNeedReset = true; // скидаємо стан гри при наступному запуску
-  menuSelectBeep(); vibroMenu(40); lastMenuPress = currentTime;
- }
- if(btn(BTN_B) && currentTime - lastMenuPress > 250) {
-  currentMode = MODE_MENU; gamesMenuIndex = 0; gamesMenuPos = 0;
-  menuBackBeep(); vibroMenu(25); lastMenuPress = currentTime;
- }
- drawGamesList();
-}
 
 void handleSettings() {
  unsigned long currentTime = millis();
@@ -1996,31 +1363,6 @@ void handleSettings() {
 
  drawSettings();
 }
-void handleOther() {
- unsigned long currentTime = millis();
- if(btn(BTN_UP) && currentTime - lastMenuPress > 200) {
-  otherMenuIndex = (otherMenuIndex - 1 + otherSize) % otherSize;
-  menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
- }
- if(btn(BTN_DOWN) && currentTime - lastMenuPress > 200) {
-  otherMenuIndex = (otherMenuIndex + 1) % otherSize;
-  menuNavBeep(); vibroMenu(18); lastMenuPress = currentTime;
- }
- if(btn(BTN_A) && currentTime - lastMenuPress > 250) {
-  currentMode = otherMenu[otherMenuIndex].mode;
-  menuSelectBeep(); vibroMenu(40); lastMenuPress = currentTime;
- }
- if(btn(BTN_B) && currentTime - lastMenuPress > 250) {
-  currentMode = MODE_MENU; otherMenuIndex = 0; otherMenuPos = 0;
-  setLed(0,0,0);
-  #if CFG_USE_NEOPIXEL
-  strip.show();
-  #endif
-  menuBackBeep(); vibroMenu(25); lastMenuPress = currentTime;
- }
- drawOther();
-}
-
 void handleCalculator() {
  if(checkExit()) {
  currentMode = MODE_OTHER;
@@ -2699,112 +2041,8 @@ void handleInformation() {
  u8g2.sendBuffer();
 }
 
-void handleFlashlight() {
- static bool initialized  = false;
- static bool flashlightOn = false;
- static bool strobeMode   = false;
- static float fadeBr   = 0.0f;
- static float strobeBr = 0.0f;
- static bool  blueSent  = false;
- static unsigned long fadeT = 0;
-
- auto flExit = [&]() {
-  flashlightOn=false; strobeMode=false; initialized=false;
-  fadeBr=0.0f; strobeBr=0.0f; blueSent=false;
-#if CFG_USE_NEOPIXEL
-  strip.setBrightness(ledBrightness);
-  strip.setPixelColor(0,0); strip.show();
-#endif
-  if(builtinPin<40){ledcDetachPin(builtinPin);pinMode(builtinPin,OUTPUT);digitalWrite(builtinPin,builtinLedEnabled?HIGH:LOW);}
-  u8g2.setContrast(displayBrightness); u8g2.setDrawColor(1);
- };
-
- if(checkExit()){ flExit(); s2Active=true; s2Idx=1; s2SlideY=0.0f; return; }
-
- if(!initialized){
-  flashlightOn=false; strobeMode=false;
-  fadeBr=0.0f; strobeBr=0.0f; blueSent=false;
-  initialized=true;
-  if(builtinPin<40){ledcSetup(3,1000,8);ledcAttachPin(builtinPin,3);ledcWrite(3,0);}
-#if CFG_USE_NEOPIXEL
-  strip.setBrightness(255);
-  strip.setPixelColor(0, strip.Color(0,6,22));
-  strip.show();
-  blueSent=true;
-#endif
- }
-
- if(btn(BTN_B)){flExit();currentMode=MODE_MENU;s2Active=true;s2Idx=1;s2SlideY=0.0f;vibroMenu(40);delay(100);return;}
- if(btn(BTN_A)){flashlightOn=!flashlightOn;strobeMode=false;strobeBr=0.0f;blueSent=false;if(flashlightOn)sndFlashOn();else sndFlashOff();vibroMenu(40);delay(150);}
- if(btn(BTN_UP)){strobeMode=!strobeMode;if(strobeMode){flashlightOn=false;fadeBr=0.0f;}else{strobeBr=0.0f;}blueSent=false;vibroMenu(30);delay(150);}
-
- // ── LED update every 8 ms ─────────────────────────────────────
- {
-  unsigned long now2=millis();
-  if(now2-fadeT>=8){
-   fadeT=now2;
-   float activeBr;
-   if(strobeMode){
-    // Simple 0.8s strobe: 400ms ON, 400ms OFF
-    bool strobeOn = (now2 / 400) % 2 == 0;
-    strobeBr = strobeOn ? 255.0f : 0.0f;
-    fadeBr=0.0f; activeBr=strobeBr;
-   } else {
-    strobeBr=0.0f;
-    float wt=flashlightOn?255.0f:0.0f, step=20.0f;
-    if(fadeBr<wt) fadeBr=min(wt,fadeBr+step);
-    else if(fadeBr>wt) fadeBr=max(wt,fadeBr-step);
-    activeBr=fadeBr;
-   }
-   uint8_t wb=(uint8_t)activeBr;
-#if CFG_USE_NEOPIXEL
-   if(wb>2){
-    blueSent=false;
-    strip.setPixelColor(0,strip.gamma32(strip.Color(wb,wb,wb)));
-    strip.show();
-   } else if(!blueSent){
-    strip.setPixelColor(0,strip.Color(0,6,22));
-    strip.show();
-    blueSent=true;
-   }
-   // blueSent==true → NO more show() calls → zero flicker
-#endif
-   if(builtinPin<40) ledcWrite(3,wb);
-   uint8_t dispBr=(uint8_t)(displayBrightness+(255-displayBrightness)*activeBr/255.0f);
-   u8g2.setContrast(dispBr);
-  }
- }
-
- // ── Draw ──────────────────────────────────────────────────────
- u8g2.clearBuffer();
-
- unsigned long nowD = millis();
-
- // ── FLASHLIGHT title — bottom ────────────────────────────────
- u8g2.setFont(u8g2_font_7x13B_tf);
- int tw = u8g2.getStrWidth("FLASHLIGHT");
- u8g2.drawStr((128 - tw) / 2, 63, "FLASHLIGHT");
-
- // ── Big ON / OFF / STROBE in center ──────────────────────────
- u8g2.setFont(u8g2_font_ncenB18_tf);
- const char* label = strobeMode ? "STR" : (flashlightOn ? "ON" : "OFF");
- // For STROBE — blink the label at 0.8s (400ms on/off)
- bool showLabel = true;
- if(strobeMode) showLabel = (nowD / 400) % 2 == 0;
- if(showLabel) {
-  int lw = u8g2.getStrWidth(label);
-  u8g2.drawStr((128 - lw) / 2, 38, label);
- }
-
- // ── Side hints ───────────────────────────────────────────────
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(2, 10, "A:on/off");
- u8g2.drawStr(2, 18, "UP:strobe");
- u8g2.drawStr(2, 26, "B:back");
-
- drawBattery();
- u8g2.sendBuffer();
-}
+// Ліхтарик — src/apps/flashlight_app.cpp
+void appFlashlightRun();
 void handleRoot();
 void handleFileList();
 void handleGetFile();
@@ -7326,12 +6564,16 @@ void applyWebEffect() {
 // Вкладка Wi-Fi — src/apps/wifi_app.cpp
 void appWifiRun();
 
-// Повернення з вкладки у верхнє меню з курсором на потрібній іконці
-void menuReturnToTop(int idx) {
-  currentMode = MODE_MENU;
-  s2Active = true; s2Idx = idx; s2IdxF = (float)idx; s2SlideY = 0.0f;
-  lastMenuPress = millis();
+// Інверсія кольорів екрана (шторка, налаштування)
+void setInvert(bool on) {
+  invertColors = on;
+  u8g2.sendF("c", on ? 0xA7 : 0xA6);
+  saveSettings();
 }
+
+// Лаунчер — src/apps/launcher.cpp
+void launcherMainRun(); void launcherGamesRun(); void launcherAppsRun(); bool launcherScreenOff();
+void appInternetRun();
 
 void loop() {
  uiFrameBegin();
@@ -7359,17 +6601,18 @@ void loop() {
  esp_task_wdt_reset(); delay(10); return;
  }
 
+ if (launcherScreenOff()) { frameLimiter(); return; }   // «Screen off» зі шторки
  if (!_ssActive) {
 
  switch(currentMode) {
  case MODE_MENU:
  applyMenuLed();
- handleMainMenu();
+ launcherMainRun();
  break;
  
  case MODE_GAMES:
  applyMenuLed();
- handleGamesMenu();
+ launcherGamesRun();
  break;
  
  case MODE_SETTINGS:
@@ -7379,7 +6622,7 @@ void loop() {
  
  case MODE_OTHER:
  applyMenuLed();
- handleOther();
+ launcherAppsRun();
  break;
  
  case MODE_SNAKE:
@@ -7440,7 +6683,7 @@ void loop() {
  
  case MODE_FLASHLIGHT:
  applyMenuLed();
- handleFlashlight();
+ appFlashlightRun();
  break;
  
  case MODE_INFORMATION:
@@ -7460,6 +6703,11 @@ void loop() {
  
  case MODE_CONNECT:
  currentMode = MODE_WIFI;   // CONNECT з меню Other відкриває вкладку Wi-Fi
+ break;
+
+ case MODE_INTERNET:
+ applyMenuLed();
+ appInternetRun();
  break;
 
  case MODE_WIFI:

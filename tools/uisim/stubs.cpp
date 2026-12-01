@@ -47,3 +47,36 @@ String netWebUrl() { return String("http://192.168.1.37"); }
 bool netTimeValid() { return true; }
 const char* netEncName(uint8_t e) { return e == 0 ? "Open" : e == 3 ? "WPA2" : e == 4 ? "WPA/WPA2" : "WPA3"; }
 void menuReturnToTop(int) { currentMode = MODE_MENU; }
+
+bool invertColors = false; bool gNeedReset = false;
+void saveSettings() {}
+void setInvert(bool on) { invertColors = on; }
+
+// ── фальшивий інтернет ──────────────────────────────────────────────────────
+#include "../../src/system/inet.h"
+WeatherData inetWeather; RatesData inetRates; IpData inetIp; PingData inetPing;
+static InetStatus ist[IJ_COUNT];
+void inetRequest(InetJob j) {
+  ist[j] = IS_OK;
+  if (j == IJ_WEATHER) {
+    WeatherData w; strcpy(w.city, "Київ"); w.temp = -3.4f; w.feels = -8; w.hum = 86; w.code = 71; w.wind = 4.2f; w.pressure = 1016; w.isDay = true;
+    for (int i = 0; i < 24; i++) { w.hourly[i] = (int8_t)(-3 - 4 * sinf((i + 3) / 24.0f * 6.283f)); w.hourlyCode[i] = i < 6 ? 71 : i < 14 ? 3 : 2; }
+    w.hourNow = 21;
+    const char* wd[7] = {"Tod", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"};
+    int8_t mx[7] = {-1, 0, 2, 4, 1, -2, -5}, mn[7] = {-6, -5, -3, 0, -4, -8, -11}; int8_t cd[7] = {71, 3, 61, 2, 0, 73, 0};
+    for (int i = 0; i < 7; i++) { strcpy(w.days[i].wd, wd[i]); w.days[i].tmax = mx[i]; w.days[i].tmin = mn[i]; w.days[i].code = cd[i]; w.days[i].pop = i * 13 % 90; }
+    w.nDays = 7; w.valid = true; w.fetchedAt = millis(); inetWeather = w;
+  }
+  if (j == IJ_RATES) {
+    RatesData r; strcpy(r.date, "01.12.2026");
+    const char* cc[6] = {"USD", "EUR", "PLN", "GBP", "CHF", "CZK"}; const char* nm[6] = {"US dollar", "Euro", "Polish zloty", "British pound", "Swiss franc", "Czech koruna"};
+    float v[6] = {41.27f, 47.83f, 11.29f, 55.61f, 51.02f, 1.94f};
+    for (int i = 0; i < 6; i++) { strcpy(r.r[i].cc, cc[i]); strcpy(r.r[i].name, nm[i]); r.r[i].rate = v[i]; } r.n = 6; r.valid = true; inetRates = r;
+  }
+  if (j == IJ_IPINFO) { strcpy(inetIp.ip, "93.175.201.44"); strcpy(inetIp.isp, "Kyivstar GSM"); strcpy(inetIp.city, "Kyiv"); strcpy(inetIp.country, "Ukraine"); strcpy(inetIp.tz, "Europe/Kyiv"); inetIp.valid = true; }
+  if (j == IJ_PING) { PingData p; int ms[5] = {38, 41, 120, 35, 44}; for (int i = 0; i < 5; i++) p.ms[p.n++] = ms[i]; p.avg = 55; p.valid = true; inetPing = p; }
+}
+InetStatus inetStatus(InetJob j) { return ist[j]; }
+const char* inetError(InetJob) { return "No connection"; }
+uint8_t builtinPin = 2; bool builtinLedEnabled = false;
+void sndFlashOn() {} void sndFlashOff() {}

@@ -45,7 +45,62 @@ static void scToast() {
   simFrame(wifi, 30); simSnap("toast_02");
 }
 
+void launcherMainRun(); void launcherGamesRun(); void launcherAppsRun();
+static void menu() { netLoop(); if (currentMode == MODE_MENU) launcherMainRun(); else if (currentMode == MODE_GAMES) launcherGamesRun(); else if (currentMode == MODE_OTHER) launcherAppsRun(); else { u8g2.clearBuffer(); u8g2.sendBuffer(); } }
+static void scMenu() {
+  currentMode = MODE_MENU; simFrame(menu, 40); simSnap("menu_01_main");
+  simPress(BTN_RIGHT, menu); simFrame(menu, 4); simSnap("menu_02_slide");
+  simFrame(menu, 40); simSnap("menu_03_apps");
+  simPress(BTN_RIGHT, menu); simFrame(menu, 40); simSnap("menu_04_tools");
+  simPress(BTN_RIGHT, menu); simFrame(menu, 40); simSnap("menu_05_wifi");
+  simPress(BTN_RIGHT, menu); simFrame(menu, 40); simSnap("menu_06_internet");
+  simPress(BTN_RIGHT, menu); simFrame(menu, 40); simSnap("menu_07_files");
+  simPress(BTN_RIGHT, menu); simFrame(menu, 40); simSnap("menu_08_settings");
+  simPress(BTN_RIGHT, menu); simFrame(menu, 6); simSnap("menu_09_wrap");
+  simFrame(menu, 40);
+  simPress(BTN_UP, menu); simFrame(menu, 6); simSnap("menu_10_panel_opening");
+  simFrame(menu, 40); simSnap("menu_11_panel");
+  simPress(BTN_RIGHT, menu); simPress(BTN_A, menu, 3); simFrame(menu, 20); simSnap("menu_12_panel_toggle");
+  simPress(BTN_DOWN, menu); simPress(BTN_DOWN, menu); simFrame(menu, 20); simSnap("menu_13_panel_slider");
+  simPress(BTN_B, menu); simFrame(menu, 8); simSnap("menu_14_panel_closing");
+  simFrame(menu, 40);
+  simPress(BTN_A, menu); simFrame(menu, 6); simSnap("menu_15_enter_games_transition");
+  simFrame(menu, 40); simSnap("menu_16_games");
+  simPress(BTN_DOWN, menu); simPress(BTN_DOWN, menu); simPress(BTN_DOWN, menu); simFrame(menu, 4); simSnap("menu_17_games_scroll_spring");
+  simFrame(menu, 30); simSnap("menu_18_games_scrolled");
+  simPress(BTN_B, menu); simFrame(menu, 40);
+  simPress(BTN_RIGHT, menu); simFrame(menu, 30);
+  simPress(BTN_A, menu); simFrame(menu, 40); simSnap("menu_19_apps_list");
+}
+
+void appInternetRun();
+static void inet() { netLoop(); appInternetRun(); }
+static void scInternet() {
+  currentMode = MODE_INTERNET; simFrame(inet, 20); simSnap("inet_01_offline");
+  netSetRadio(true); netConnect("Home", "x"); simFrame(inet, 120); simSnap("inet_02_home");
+  simPress(BTN_A, inet); simFrame(inet, 30); simSnap("inet_03_weather_now");
+  simPress(BTN_RIGHT, inet); simFrame(inet, 6); simSnap("inet_04_weather_swipe");
+  simFrame(inet, 60); simSnap("inet_05_weather_hourly");
+  simPress(BTN_RIGHT, inet); simFrame(inet, 40); simSnap("inet_06_weather_days");
+  simPress(BTN_B, inet); simPress(BTN_DOWN, inet); simPress(BTN_A, inet); simFrame(inet, 30); simSnap("inet_07_rates");
+  simPress(BTN_B, inet); simPress(BTN_DOWN, inet); simPress(BTN_A, inet); simFrame(inet, 30); simSnap("inet_08_ip");
+  simPress(BTN_B, inet); simPress(BTN_DOWN, inet); simPress(BTN_A, inet); simFrame(inet, 30); simSnap("inet_09_ping");
+  simPress(BTN_B, inet); simPress(BTN_DOWN, inet); simPress(BTN_A, inet); simFrame(inet, 30); simSnap("inet_10_clock");
+}
+
+void appFlashlightRun();
+static void fl() { appFlashlightRun(); }
+static void scFlash() {
+  currentMode = MODE_FLASHLIGHT; simFrame(fl, 20); simSnap("flash_01_off");
+  simPress(BTN_A, fl); simFrame(fl, 5); simSnap("flash_02_turning_on");
+  simFrame(fl, 30); simSnap("flash_03_on");
+  simPress(BTN_LEFT, fl); simPress(BTN_LEFT, fl); simFrame(fl, 30); simSnap("flash_04_dim");
+  simPress(BTN_DOWN, fl); simFrame(fl, 4); simSnap("flash_05_mode_slide");
+  simPress(BTN_DOWN, fl); simPress(BTN_DOWN, fl); simFrame(fl, 30); simSnap("flash_06_candle");
+  simPress(BTN_DOWN, fl); simPress(BTN_DOWN, fl); simFrame(fl, 30); simSnap("flash_07_screen");
+}
+
 void runScenarios(const char* only) {
-  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}};
+  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}};
   for (auto& s : all) if (!only || strstr(s.n, only)) s.f();
 }
