@@ -1,0 +1,57 @@
+#pragma once
+#include "Arduino.h"
+#include <dirent.h>
+#include <sys/stat.h>
+extern std::string simFsRoot;
+class File {
+ public:
+  FILE* f = nullptr; DIR* d = nullptr; std::string path, nm; bool dir = false;
+  operator bool() const { return f || d; }
+  size_t read(uint8_t* b, size_t n) { return f ? fread(b, 1, n, f) : 0; }
+  int read() { int c = f ? fgetc(f) : -1; return c; }
+  size_t write(const uint8_t* b, size_t n) { return f ? fwrite(b, 1, n, f) : 0; }
+  size_t write(uint8_t c) { return f ? fputc(c, f), 1 : 0; }
+  size_t print(const char* s) { return f ? fputs(s, f), strlen(s) : 0; }
+  size_t println(const char* s = "") { print(s); return print("\n"); }
+  int available() { if (!f) return 0; long p = ftell(f); fseek(f, 0, SEEK_END); long e = ftell(f); fseek(f, p, SEEK_SET); return (int)(e - p); }
+  size_t size() { if (!f) return 0; long p = ftell(f); fseek(f, 0, SEEK_END); long e = ftell(f); fseek(f, p, SEEK_SET); return e; }
+  size_t position() { return f ? ftell(f) : 0; }
+  bool seek(size_t p) { return f && fseek(f, p, SEEK_SET) == 0; }
+  String readStringUntil(char t) { std::string r; int c; while (f && (c = fgetc(f)) != EOF && c != t) r += (char)c; return String(r); }
+  void close() { if (f) fclose(f); if (d) closedir(d); f = nullptr; d = nullptr; }
+  bool isDirectory() const { return dir; }
+  const char* name() const { return nm.c_str(); }
+  File openNextFile() {
+    File r; if (!d) return r;
+    while (dirent* e = readdir(d)) {
+      if (e->d_name[0] == '.') continue;
+      r.path = path + "/" + e->d_name; r.nm = e->d_name;
+      struct stat st; stat(r.path.c_str(), &st);
+      if (S_ISDIR(st.st_mode)) { r.dir = true; r.d = opendir(r.path.c_str()); }
+      else r.f = fopen(r.path.c_str(), "rb");
+      return r;
+    }
+    return r;
+  }
+};
+class FSClass {
+ public:
+  bool begin(bool = false) { return true; }
+  File open(const String& p, const char* m = "r") { return open(p.c_str(), m); }
+  File open(const char* p, const char* m = "r") {
+    File r; r.path = simFsRoot + p; const char* s = strrchr(p, '/'); r.nm = s ? s + 1 : p;
+    struct stat st;
+    if (!strcmp(m, "r") && stat(r.path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) { r.dir = true; r.d = opendir(r.path.c_str()); }
+    else r.f = fopen(r.path.c_str(), m[0] == 'w' ? "wb" : m[0] == 'a' ? "ab" : "rb");
+    return r;
+  }
+  bool exists(const char* p) { struct stat st; return stat((simFsRoot + p).c_str(), &st) == 0; }
+  bool exists(const String& p) { return exists(p.c_str()); }
+  bool remove(const char* p) { return ::remove((simFsRoot + p).c_str()) == 0; }
+  bool remove(const String& p) { return remove(p.c_str()); }
+  bool mkdir(const char* p) { return ::mkdir((simFsRoot + p).c_str(), 0755) == 0; }
+  bool rename(const char* a, const char* b) { return ::rename((simFsRoot + a).c_str(), (simFsRoot + b).c_str()) == 0; }
+  size_t totalBytes() { return 1408 * 1024; }
+  size_t usedBytes() { return 312 * 1024; }
+};
+extern FSClass LittleFS;

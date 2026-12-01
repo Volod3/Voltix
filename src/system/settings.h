@@ -1,0 +1,39 @@
+// Voltix — розширені налаштування (NVS / Preferences)
+// Старі налаштування (яскравість, звук, піни, калібрування) лишились в EEPROM 0..19,
+// нові живуть тут: так оновлення прошивки не збиває збережене.
+#pragma once
+#include <Arduino.h>
+
+struct VoltixSettings {
+  uint8_t dispSpeed  = 1;     // 0=400 кГц, 1=800 кГц, 2=1 МГц
+  uint8_t fpsCap     = 1;     // 0=30, 1=60, 2=без обмеження
+  bool    showFps    = false; // лічильник кадрів у куті
+  uint8_t animSpeed  = 1;     // 0=плавно, 1=звичайно, 2=швидко, 3=без анімацій
+  uint8_t audioOut   = 0;     // AudioOut
+  uint8_t auxPin     = 15;
+  char    theme[24]  = "default";
+  bool    bootSound  = true;
+  bool    autoConnect = true; // підключатись до збереженої мережі при старті
+  bool    apOnBoot   = false; // точка доступу при старті
+  char    apSsid[33] = "Voltix";
+  char    apPass[65] = "12345678";
+  char    city[32]   = "";    // для погоди; порожньо — за IP
+  int8_t  tzHours    = 2;     // часовий пояс (Київ = +2, влітку +3 — див. dst)
+  bool    dst        = true;  // літній час
+  bool    clock24    = true;
+  uint8_t keyRepeat  = 1;     // 0=повільно 1=звичайно 2=швидко
+  bool    irRxFilter = true;  // відсікати шум ІЧ-приймача
+  bool    eggsFound[8] = {};  // знайдені пасхалки
+};
+
+extern VoltixSettings vs;
+void settingsLoad();
+void settingsSave();
+
+// Збережені Wi-Fi мережі (до 5)
+struct SavedNet { char ssid[33]; char pass[65]; };
+int  netSavedCount();
+bool netSavedGet(int i, SavedNet& out);
+bool netSavedFind(const char* ssid, SavedNet& out);
+void netSavedPut(const char* ssid, const char* pass);   // нова — на початок списку
+void netSavedForget(const char* ssid);

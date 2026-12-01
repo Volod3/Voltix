@@ -1,0 +1,53 @@
+// Voltix — навігація між режимами і анімація переходів
+#include "../voltix.h"
+
+static GameMode prevMode = MODE_MENU;
+static bool entered = true;
+static GameMode backStack[8];
+static int backTop = 0;
+
+GameMode navParent(GameMode m) {
+  switch (m) {
+    case MODE_MENU: return MODE_MENU;
+    case MODE_GAMES: case MODE_SETTINGS: case MODE_OTHER: case MODE_WIFI: return MODE_MENU;
+    case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID:
+    case MODE_HOPPER: case MODE_FLAPPY: return MODE_GAMES;
+    case MODE_FILES_VIEW: return MODE_FILES;
+    default: return MODE_OTHER;
+  }
+}
+
+static int navDepth(GameMode m) {
+  int d = 0;
+  while (m != MODE_MENU && d < 6) { m = navParent(m); d++; }
+  return d;
+}
+
+void navGo(GameMode m) {
+  if (m == currentMode) return;
+  if (backTop < 8) backStack[backTop++] = currentMode;
+  currentMode = m;
+}
+
+void navBack() {
+  GameMode to = backTop > 0 ? backStack[--backTop] : navParent(currentMode);
+  currentMode = to;
+}
+
+bool navJustEntered() { return entered; }
+
+// Викликається на початку кожного loop(): помічає вхід у новий режим і запускає перехід
+void navUpdate() {
+  entered = false;
+  if (currentMode == prevMode) return;
+  int dOld = navDepth(prevMode), dNew = navDepth(currentMode);
+  int8_t dir = dNew > dOld ? 1 : dNew < dOld ? -1 : 0;
+  // між пунктами одного рівня (наприклад, із застосунку в застосунок) — розчинення
+  u8g2.startTransition(dir);
+  // стек «назад» синхронізуємо зі старим кодом, який змінює currentMode напряму
+  if (dir < 0) { while (backTop > 0 && navDepth(backStack[backTop - 1]) >= dOld) backTop--; }
+  if (currentMode == MODE_MENU) backTop = 0;
+  prevMode = currentMode;
+  entered = true;
+  keyConsumeAll();   // кнопка, якою зайшли, не повинна спрацювати вдруге на новому екрані
+}

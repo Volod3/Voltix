@@ -13,6 +13,10 @@
 #include <math.h>
 #include "config.h"
 #include "system/audio.h"
+#include "system/display.h"
+#include "system/settings.h"
+#include "system/ui.h"
+#include "system/icons.h"
 #if CFG_USE_NEOPIXEL
  #include <Adafruit_NeoPixel.h>
 #endif
@@ -31,7 +35,7 @@ enum GameMode {
 };
 
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────
-extern U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2;
+extern VoltixDisplay u8g2;
 #if CFG_USE_NEOPIXEL
 extern Adafruit_NeoPixel strip;
 #endif
@@ -112,3 +116,10 @@ void gameSpaceInit();     void gameSpaceReset();    void gameSpaceRun();
 void gameArkanoidReset(); void gameArkanoidRun();   int gameArkanoidLives();
 void gameHopperReset();   void gameHopperRun();
 void gameFlappyReset();   void gameFlappyRun();
+
+// ── Навігація (system/nav.cpp) ───────────────────────────────────────────────
+void navGo(GameMode m);          // перейти глибше (запам'ятовує, звідки)
+void navBack();                  // повернутися туди, звідки прийшли
+bool navJustEntered();           // перший кадр після входу в режим
+void navUpdate();                // викликає loop() — переходи між екранами
+GameMode navParent(GameMode m);

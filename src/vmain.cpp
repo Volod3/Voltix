@@ -34,6 +34,7 @@ static void updateChipTemp() {
 }
 static float readChipTemp() { return _chipTempCached; }
 #include "voltix.h"
+#include "system/net.h"
 
 
 #if CFG_USE_NEOPIXEL
@@ -44,7 +45,7 @@ const char* ssid = "GameOS";
 const char* password = "12345678";
 WebServer server(80);
 
-U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
+VoltixDisplay u8g2(U8G2_R0, U8X8_PIN_NONE);
 
 bool wifiEnabled = false;
 bool wifiJustEntered = false; // ігнорувати BTN_A одразу після входу
@@ -284,16 +285,20 @@ bool isGameMode() {
  currentMode == MODE_HOPPER || currentMode == MODE_FLAPPY);
 }
 
+// Антидребезг без затримок: стан вважається стабільним, якщо пін не змінювався 6 мс.
+// Раніше тут був delay(20) на кожну перевірку — інтерфейс підвисав при натисканні.
 bool btn(uint8_t pin) {
- bool pressed = digitalRead(pin) == LOW;
- if (isGameMode()) {
- return pressed;
- }
- if (pressed) {
- delay(20); // 20 мс стабілізації
- pressed = digitalRead(pin) == LOW;
- }
- return pressed;
+ bool raw = digitalRead(pin) == LOW;
+ if (isGameMode()) return raw;          // в іграх — миттєва реакція
+ static const uint8_t pins[6] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B};
+ static bool bRaw[6], bStable[6];
+ static uint32_t bT[6];
+ int i = 0; while (i < 6 && pins[i] != pin) i++;
+ if (i == 6) return raw;
+ uint32_t now = millis();
+ if (raw != bRaw[i]) { bRaw[i] = raw; bT[i] = now; }
+ if (now - bT[i] >= 6) bStable[i] = raw;
+ return bStable[i];
 }
 
 void setLed(uint8_t r, uint8_t g, uint8_t b) {
@@ -3694,108 +3699,6 @@ memBar('RAM (Free)',d.heap_total-d.heap_free,d.heap_total)+
 memBar('LittleFS',d.fs_used,d.fs_total);document.getElementById('siSpin').style.display='none';}catch(e){console.error(e);}}function closeModal(id){document.getElementById(id).classList.remove('on');}buildLed();loadFiles();loadSettings();</script></body></html>)rawhtml");
 }
 
-void handleConnect() {
-  if(checkExit()) return;
-
-  if(!wifiEnabled) {
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP("GameOS", "12345678");
-    server.begin();
-    wifiEnabled = true;
-  }
-
-  unsigned long now = millis();
-
-  // ── Анімація: пульсуюче кільце WiFi ─────────────────────────────────────
-  static uint8_t  _cRing  = 0;   // радіус анімованого кільця
-  static uint8_t  _cPhase = 0;
-  static unsigned long _cT = 0;
-  if (now - _cT >= 35) {
-    _cT = now;
-    _cRing  = (_cRing + 1) % 20;
-    _cPhase = (_cPhase + 1) & 0x3F;
-  }
-
-  // ── Анімація: рядок-бігунок у рядку IP ───────────────────────────────────
-  static uint8_t _cDot = 0;
-  static unsigned long _cDotT = 0;
-  if (now - _cDotT >= 400) { _cDotT = now; _cDot = (_cDot + 1) % 4; }
-
-  u8g2.clearBuffer();
-
-  // ── Шапка ─────────────────────────────────────────────────────────────────
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(2, 8, "WiFi CONNECT");
-  u8g2.drawHLine(0, 10, 128);
-  drawBattery();
-
-  // ── Значок WiFi зі спалахами ──────────────────────────────────────────────
-  const int WX = 20, WY = 38;
-  bool dotPulse = ((_cPhase & 0x0F) < 10);
-  if (dotPulse) u8g2.drawDisc(WX, WY+1, 2);
-
-  uint8_t waveIdx = (_cPhase >> 2) % 4;
-  if (waveIdx >= 1 || (_cPhase & 0x0F) > 2) {
-    u8g2.drawCircle(WX, WY+1, 5);
-    u8g2.setDrawColor(0); u8g2.drawBox(WX-6, WY+1, 13, 7); u8g2.setDrawColor(1);
-  }
-  if (waveIdx >= 2 || (_cPhase & 0x0F) > 6) {
-    u8g2.drawCircle(WX, WY+1, 9);
-    u8g2.setDrawColor(0); u8g2.drawBox(WX-10, WY+1, 21, 11); u8g2.setDrawColor(1);
-  }
-  if (waveIdx >= 3 || (_cPhase & 0x0F) > 10) {
-    u8g2.drawCircle(WX, WY+1, 13);
-    u8g2.setDrawColor(0); u8g2.drawBox(WX-14, WY+1, 29, 15); u8g2.setDrawColor(1);
-  }
-  if (dotPulse) u8g2.drawDisc(WX, WY+1, 2);
-
-  // ── Текст справа від іконки ───────────────────────────────────────────────
-  u8g2.setFont(u8g2_font_5x7_tf);
-
-  u8g2.drawStr(40, 20, "SSID:");
-  u8g2.drawStr(72, 20, "GameOS");
-
-  u8g2.drawStr(40, 32, "PASS:");
-  u8g2.drawStr(72, 32, "12345678");
-
-  u8g2.drawStr(40, 44, "IP:");
-  u8g2.drawStr(64, 44, "192.168.4.1");
-
-  // Анімований індикатор активності
-  char dotStr[5] = "    ";
-  for (int d = 0; d < _cDot; d++) dotStr[d] = '.';
-  u8g2.drawStr(40, 54, dotStr);
-
-  // ── Нижня підказка ────────────────────────────────────────────────────────
-  u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(2,  62, "B:back");
-  u8g2.drawStr(88, 62, "A:off WiFi");
-
-  u8g2.sendBuffer();
-
-  if(btn(BTN_B)) {
-    currentMode = MODE_OTHER;
-    otherMenuIndex = 6;
-    otherMenuPos = 0;
-    vibroMenu(20);
-    delay(100);
-    return;
-  }
-
-  if(btn(BTN_A)) {
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
-    server.stop();
-    wifiEnabled = false;
-    currentMode = MODE_OTHER;
-    otherMenuIndex = 6;
-    otherMenuPos = 0;
-    vibroMenu(40);
-    delay(100);
-    return;
-  }
-}
-
 void handleGetMemory() {
  String json = "{";
  
@@ -7018,7 +6921,10 @@ void setup() {
 
  EEPROM.begin(512);
  loadSettings();
- audioSetPins(buzPin, AUX_PIN_DEFAULT);
+ settingsLoad();
+ audioSetPins(buzPin, vs.auxPin);
+ audioSetOutput((AudioOut)vs.audioOut);
+ audioLoadTheme(vs.theme);
  audioSetVolume(buzVol);
  audioBegin();
 
@@ -7029,6 +6935,7 @@ void setup() {
  diagLfsOk = LittleFS.begin(true);
 
  // ── OLED дисплей ─────────────────────────────────────────────────────────────
+ u8g2.setBusClock(displayBusHz(vs.dispSpeed)); // до begin(): 800 кГц за замовчуванням
  diagOledOk = u8g2.begin();
  u8g2.enableUTF8Print();
 
@@ -7070,6 +6977,7 @@ void setup() {
  if(invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію після перезавантаження
  
  initWebServer();
+ netBegin();
  
  gameSpaceInit();
  intro();
@@ -7415,324 +7323,21 @@ void applyWebEffect() {
  }
 }
 
-// ════════════════════════════════════════════════════════════════════════════
-// ║  WiFi-сторінка (відкривається з верхнього меню при натисканні на WiFi)  ║
-// ════════════════════════════════════════════════════════════════════════════
+// Вкладка Wi-Fi — src/apps/wifi_app.cpp
+void appWifiRun();
 
-// Бітмапи з макету drawScreen_2 (WiFi сторінка)
-static const unsigned char image_wifi_page_frame_bits[] = {
-  0xfc,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x07,0x00,0x00,0x00,0xff,0x3f,
-  0x00,0x00,0x00,0x08,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x01,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x01,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x01,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x01,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x01,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,
-  0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x01,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x80,0x3f,0x00,0x00,0x00,0xfc,0xff,0xff,0xff,0xff,
-  0xff,0xff,0xff,0x03
-};
-static const unsigned char image_wifi_page_toggle_bits[] = {
-  0x00,0x01,0x80,0x01,0xc0,0x00,0x40,0x00,0x60,0x00,0x21,0x00,0x33,0x02,
-  0x12,0x03,0xde,0x01,0x7c,0x00,0x1c,0x00
-};
-static const unsigned char image_wifi_page_ap_bits[] = {
-  0xfc,0xff,0x7f,0x00,0x06,0x00,0x80,0x00,0x03,0xe0,0x3f,0x01,0x01,0xf0,
-  0x7f,0x03,0x01,0xf0,0xff,0x02,0x01,0xf0,0xff,0x02,0x01,0xf0,0xff,0x02,
-  0x01,0xf0,0xff,0x02,0x03,0xe0,0xff,0x02,0x06,0x00,0x00,0x02,0xf8,0xff,
-  0xff,0x01
-};
-
-// Стан WiFi-сторінки
-static bool  wifiPageScanning    = false;  // йде скан
-static bool  wifiPageScanned     = false;  // результати готові
-static int   wifiPageScrollIdx   = 0;      // поточний вибраний AP у списку
-static int   wifiPageFoundCount  = 0;      // кількість знайдених AP
-struct WifiPageAP { char ssid[33]; int32_t rssi; };
-static WifiPageAP wifiPageResults[20];     // до 20 AP
-
-// Перемикач AP-режиму (гарний toggle як у макеті)
-static bool wifiApEnabled = false;         // AP-точка включена/вимкнена (окремо від wifiEnabled у Connect)
-
-static void wifiPageStartAP() {
-  WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP("GameOS", "12345678");
-  wifiApEnabled = true;
-  wifiEnabled = true;
+// Повернення з вкладки у верхнє меню з курсором на потрібній іконці
+void menuReturnToTop(int idx) {
+  currentMode = MODE_MENU;
+  s2Active = true; s2Idx = idx; s2IdxF = (float)idx; s2SlideY = 0.0f;
+  lastMenuPress = millis();
 }
-static void wifiPageStopAP() {
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
-  wifiApEnabled = false;
-  wifiEnabled = false;
-}
-
-// ── drawScreen_2 WiFi page — точний макет ────────────────────────────────────
-static void drawWifiPage() {
-  // ── Завжди очищаємо буфер на початку ─────────────────────────────────────
-  u8g2.clearBuffer();
-  u8g2.setFontMode(1);
-  u8g2.setBitmapMode(1);
-
-  // ══ ЕКРАН СКАНУВАННЯ — точно як в оригіналі, весь екран ══════════════════
-  if (wifiPageScanning) {
-    static const unsigned char _scanBmp[] PROGMEM = {
-      0x00,0x00,0x7f,0xf8,0x00,0x00,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x03,0x80,0x07,0x80,0x00,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x0c,
-      0x00,0x00,0x60,0x00,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x30,0x00,
-      0x00,0x18,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x00,0x00,0x40,0x00,0x00,
-      0x04,0x00,0x00,0x80,0x80,0x00,0x05,0x50,0x00,0x00,0x80,0x00,0x00,0x02,
-      0x00,0x00,0x40,0x40,0x00,0x05,0x50,0x00,0x01,0x00,0x00,0x00,0x01,0x00,
-      0x00,0x40,0x40,0x00,0x0f,0xf8,0x00,0x02,0x00,0x00,0x00,0x00,0x80,0x00,
-      0x20,0x40,0x00,0x10,0x04,0x00,0x04,0x00,0x00,0x00,0x00,0x40,0x00,0x20,
-      0x20,0x00,0x27,0xb2,0x00,0x04,0x00,0x00,0x00,0x3c,0x20,0x08,0x10,0x20,
-      0x00,0xe8,0x33,0x80,0x08,0x00,0x00,0x00,0x42,0x20,0x04,0x10,0x20,0x00,
-      0x28,0x02,0x00,0x08,0x00,0x00,0x00,0x81,0x10,0x04,0x10,0x20,0x00,0xe0,
-      0x0b,0x80,0x10,0x60,0x00,0x01,0x18,0x90,0x04,0x10,0x20,0x00,0x28,0x0a,
-      0x00,0x10,0x90,0x10,0x01,0x24,0x90,0x04,0x10,0x20,0x00,0xe0,0x0b,0x80,
-      0x21,0x08,0x10,0x01,0x24,0x88,0x04,0x10,0x20,0x00,0x28,0x0a,0x00,0x23,
-      0x08,0x08,0x01,0x24,0x88,0x08,0x10,0x20,0x00,0xe8,0x0b,0x80,0x22,0x08,
-      0x08,0x01,0x24,0x88,0x00,0x20,0x20,0x00,0x25,0xf2,0x00,0x62,0x04,0x04,
-      0x01,0x24,0x88,0x00,0x20,0x40,0x00,0x10,0x04,0x00,0x54,0x04,0x04,0x01,
-      0x24,0x88,0x00,0x40,0x40,0x00,0x0f,0xf8,0x00,0x6c,0x04,0x02,0x01,0x18,
-      0x88,0x00,0x40,0x40,0x00,0x05,0x50,0x00,0xd8,0x07,0x01,0x00,0x81,0x08,
-      0x00,0x80,0x80,0x00,0x05,0x50,0x00,0xb0,0x07,0x00,0x80,0x42,0x08,0x00,
-      0x00,0x80,0x00,0x00,0x00,0x00,0xe0,0x07,0x80,0x00,0x3c,0x18,0x00,0x01,
-      0x00,0x00,0x00,0x00,0x00,0xc0,0x0f,0x80,0x00,0x00,0x28,0x00,0x01,0x00,
-      0x00,0x00,0x00,0x00,0x80,0x0f,0xc0,0x00,0x00,0x50,0x00,0x02,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x0b,0xff,0x80,0x00,0x10,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x0b,0xff,0x80,0x00,0x30,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x18,0xff,0x00,0x00,0x70,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x10,0x3c,0x00,0xf8,0x70,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x18,0x00,0x06,0x01,0x60,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x30,
-      0x00,0x10,0x00,0xa0,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x28,0x00,
-      0x40,0x00,0xe0,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x30,0x00,0x00,
-      0x00,0x60,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x60,0x00,0x00,0x00,
-      0x20,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x50,0x00,0x00,0x00,0x20,
-      0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xa0,0x00,0x00,0x00,0x10,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xd0,0x00,0x00,0x00,0x10,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x01,0xa0,0x18,0x00,0x00,0x08,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x03,0x40,0x04,0x00,0x00,0x08,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x02,0xa0,0x03,0x00,0x00,0x04,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x05,0x40,0x00,0x80,0x00,0x04,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x0a,0x80,0x00,0x60,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x0d,0x00,0x28,0x10,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x1a,
-      0x00,0x56,0x0c,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x35,0x00,
-      0x2b,0x82,0x00,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x2a,0x00,0x15,
-      0xc1,0x80,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x54,0x00,0x0a,0xf0,
-      0x40,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xa8,0x00,0x05,0x78,0x3f,
-      0xfa,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xd0,0x00,0x02,0xbe,0x00,0x0c,
-      0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x80,0x00,0x05,0x5f,0x80,0x08,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xaf,0xe0,0x10,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x57,0xff,0xe0,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x0b,0xfa,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x00,0x05,0x79,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x02,0xa9,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x00,0x59,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x00,0x08,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x00,0x10,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x00,0x10,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x00,0x10,0x40,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-      0x10,0x40,0x00,0x00,0x00,0x00,0x00,0x00,0x00
-    };
-    // Точно як в оригіналі: drawBitmap(15, 1, ..., 97, 61)
-    u8g2.drawXBM(15, 1, 97, 61, _scanBmp);
-    // Точно як в оригіналі: setCursor(66, 30), print("Scaning...")
-    // + анімовані крапки (0..3)
-    static uint8_t  _dots = 0;
-    static unsigned long _dotT = 0;
-    if (millis() - _dotT > 500) { _dotT = millis(); _dots = (_dots + 1) % 4; }
-    u8g2.setFont(u8g2_font_helvB08_tr);
-    char _sc[16]; strcpy(_sc, "Scaning");
-    for (int i = 0; i < (int)_dots; i++) { _sc[7+i]='.'; _sc[8+i]='\0'; }
-    u8g2.drawStr(66, 30, _sc);
-    u8g2.sendBuffer();
-    return; // більше нічого не малюємо
-  }
-
-  // ══ ЗАГОЛОВОК — тільки для idle і списку ═════════════════════════════════
-  u8g2.drawLine(0, 16, 127, 16);
-  u8g2.setFont(u8g2_font_6x13O_tr);
-  u8g2.drawStr(5, 13, "Wifi");
-
-  // ── Toggle-слайдер AP (правий верхній кут) ──────────────────────────────
-  // Рамка слайдера: x=88..126, y=2..13 (38x12px) — заокруглені кути
-  {
-    // Зовнішня рамка з заокругленими кутами
-    u8g2.drawRFrame(88, 2, 38, 12, 5);
-    // Фон коли ON — заповнений прямокутник всередині
-    if (wifiApEnabled) {
-      u8g2.drawRBox(89, 3, 36, 10, 4);
-    }
-    // Кулька ковзає: OFF=x~96, ON=x~118
-    static float   _kx = 96.0f;
-    static unsigned long _kt = 0;
-    float tgt = wifiApEnabled ? 118.0f : 96.0f;
-    unsigned long now2 = millis();
-    float dt = (now2 - _kt) / 1000.0f;
-    if (dt > 0.1f) dt = 0.1f;
-    _kt = now2;
-    if (_kx < tgt) { _kx += 100.0f*dt; if (_kx > tgt) _kx = tgt; }
-    else            { _kx -= 100.0f*dt; if (_kx < tgt) _kx = tgt; }
-    // Кулька: колір інвертований відносно фону
-    if (wifiApEnabled) u8g2.setDrawColor(0); else u8g2.setDrawColor(1);
-    u8g2.drawDisc((int)_kx, 8, 4);
-    u8g2.setDrawColor(1);
-    u8g2.setDrawColor(1);
-  }
-  // "ON" / "OFF" — як було раніше, зліва від слайдера
-  u8g2.setFont(u8g2_font_t0_11_tr);
-  u8g2.drawStr(69, 13, wifiApEnabled ? "ON" : "OFF");
-
-  // ── "WEB MENU" ────────────────────────────────────────────────────────────
-  u8g2.setFont(u8g2_font_4x6_tr);
-  u8g2.drawStr(32, 14, "WEB MENU");
-
-  // ══ IDLE (до скану) ═══════════════════════════════════════════════════════
-  if (!wifiPageScanned) {
-    u8g2.setFont(u8g2_font_t0_11b_tr);
-    u8g2.drawStr(7, 29, "Click here for scan");
-    u8g2.setFont(u8g2_font_t0_13_tr);
-    u8g2.drawStr(35, 54, "Scan Wifi");
-    u8g2.drawFrame(33, 41, 67, 17);
-    u8g2.drawXBM(32, 40, 69, 19, image_wifi_page_frame_bits);
-    u8g2.drawXBM(17, 32, 10, 11, image_wifi_page_toggle_bits);
-    u8g2.drawEllipse(12, 52, 7, 7);
-    u8g2.setFont(u8g2_font_helvB08_tr);
-    u8g2.drawStr(9, 56, "A");
-    u8g2.sendBuffer();
-    return;
-  }
-
-  // ══ СПИСОК МЕРЕЖ ══════════════════════════════════════════════════════════
-  u8g2.setFont(u8g2_font_4x6_tr);
-  char hdr[20]; sprintf(hdr, "Found:%d", wifiPageFoundCount);
-  u8g2.drawStr(68, 14, hdr);
-
-  const int LINE_H  = 10;
-  const int VISIBLE = 4;
-  // центруємо список: 4 рядки по 10px = 40px, починаємо з y=22
-  for (int i = 0; i < VISIBLE; i++) {
-    int idx = wifiPageScrollIdx - (VISIBLE/2) + i;
-    if (idx < 0 || idx >= wifiPageFoundCount) continue;
-    int yy = 26 + i * LINE_H;
-    if (idx == wifiPageScrollIdx) {
-      u8g2.setDrawColor(1);
-      u8g2.drawBox(0, yy-8, 124, LINE_H);
-      u8g2.setDrawColor(0);
-    } else {
-      u8g2.setDrawColor(1);
-    }
-    u8g2.setFont(u8g2_font_5x7_tf);
-    // RSSI іконка
-    int bars = 1;
-    if (wifiPageResults[idx].rssi > -60) bars = 3;
-    else if (wifiPageResults[idx].rssi > -75) bars = 2;
-    char bs[4] = "___";
-    for (int b=0;b<bars;b++) bs[b]='|';
-    u8g2.drawStr(1, yy, bs);
-    // SSID — обрізаємо до 19 символів щоб не виходило за екран
-    char ss[20]; strncpy(ss, wifiPageResults[idx].ssid, 19); ss[19]=0;
-    u8g2.drawStr(16, yy, ss);
-    u8g2.setDrawColor(1);
-  }
-  // скрол-індикатор
-  if (wifiPageFoundCount > VISIBLE) {
-    int bh = max(4, 40*VISIBLE/wifiPageFoundCount);
-    int by = 17 + (40*wifiPageScrollIdx)/wifiPageFoundCount;
-    u8g2.drawVLine(126, 17, 40);
-    u8g2.drawBox(125, by, 2, bh);
-  }
-  u8g2.sendBuffer();
-}
-
-void handleWifi() {
-  unsigned long now = millis();
-  static unsigned long _wTogT = 0;
-  static unsigned long _wBtnB = 0;
-  static unsigned long _wBtnA = 0;
-
-  if (checkExit()) { wifiPageScanned = false; wifiPageScanning = false; return; }
-
-  // BTN_B — вийти
-  if (btn(BTN_B) && now - _wBtnB > 400) {
-    _wBtnB = now;
-    wifiPageScanned = false; wifiPageScanning = false;
-    if (!wifiApEnabled) { WiFi.mode(WIFI_OFF); wifiEnabled = false; }
-    currentMode = MODE_MENU;
-    s2Active = true; s2Idx = 4; s2SlideY = 0.0f; s2IdxF = 4.0f;
-    menuBackBeep(); vibroMenu(20);
-    return;
-  }
-
-  // BTN_LEFT / BTN_RIGHT — toggle AP тільки на першому екрані (idle)
-  if (!wifiPageScanned && !wifiPageScanning && (btn(BTN_LEFT) || btn(BTN_RIGHT)) && now - _wTogT > 500) {
-    _wTogT = now;
-    if (wifiApEnabled) wifiPageStopAP();
-    else wifiPageStartAP();
-    menuNavBeep(); vibroMenu(20);
-  }
-
-  // Ігноруємо BTN_A 800мс після входу (щоб не спрацьовувала кнопка якою зайшли)
-  if (wifiJustEntered) { _wBtnA = now; }  // тримаємо таймер свіжим поки прапор активний
-  if (wifiJustEntered && now - _wBtnB > 800) wifiJustEntered = false; // знімаємо після 800мс
-
-  // BTN_A — запустити / повторити скан
-  if (!wifiJustEntered && !wifiPageScanning && btn(BTN_A) && now - _wBtnA > 400) {
-    _wBtnA = now;
-    wifiPageScanned   = false;
-    wifiPageScanning  = true;
-    wifiPageScrollIdx = 0;
-    menuSelectBeep(); vibroMenu(30);
-    if (!wifiApEnabled) WiFi.mode(WIFI_STA);
-    else                WiFi.mode(WIFI_AP_STA);
-    WiFi.disconnect(true);
-    delay(50);
-    WiFi.scanNetworks(true);
-  }
-
-  // Навігація по списку
-  if (wifiPageScanned && !wifiPageScanning) {
-    if (btn(BTN_UP) && now - _wBtnA > 200) {
-      _wBtnA = now;
-      if (wifiPageScrollIdx > 0) wifiPageScrollIdx--;
-      menuNavBeep(); vibroMenu(15);
-    }
-    if (btn(BTN_DOWN) && now - _wBtnA > 200) {
-      _wBtnA = now;
-      if (wifiPageScrollIdx < wifiPageFoundCount-1) wifiPageScrollIdx++;
-      menuNavBeep(); vibroMenu(15);
-    }
-  }
-
-  // Перевірка результату асинхронного скану
-  if (wifiPageScanning) {
-    int16_t n = WiFi.scanComplete();
-    if (n >= 0) {
-      wifiPageFoundCount = (n > 20) ? 20 : (int)n;
-      for (int i = 0; i < wifiPageFoundCount; i++) {
-        strncpy(wifiPageResults[i].ssid, WiFi.SSID(i).c_str(), 32);
-        wifiPageResults[i].ssid[32] = 0;
-        wifiPageResults[i].rssi = WiFi.RSSI(i);
-      }
-      WiFi.scanDelete();
-      wifiPageScanning = false;
-      wifiPageScanned  = true;
-      if (!wifiApEnabled) WiFi.mode(WIFI_OFF);
-    }
-  }
-
-  // Малюємо (clearBuffer всередині drawWifiPage, sendBuffer теж)
-  drawWifiPage();
-}
-
 
 void loop() {
+ uiFrameBegin();
+ navUpdate();
 
- server.handleClient();
+ netLoop();   // Wi-Fi, точка доступу, веб-сервер
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
  updateChipTemp(); // оновлює кеш температури раз на 10с, без delay()
@@ -7854,13 +7459,12 @@ void loop() {
  break;
  
  case MODE_CONNECT:
- applyMenuLed();
- handleConnect();
+ currentMode = MODE_WIFI;   // CONNECT з меню Other відкриває вкладку Wi-Fi
  break;
 
  case MODE_WIFI:
  applyMenuLed();
- handleWifi();
+ appWifiRun();
  break;
 #if CFG_USE_TOOLS
  case MODE_TOOLS:
@@ -7876,8 +7480,6 @@ void loop() {
 #endif
  applyBuiltinLed(); // D2 строго за builtinLedEnabled — завжди
  esp_task_wdt_reset();
- bool inGame = (currentMode==MODE_SNAKE||currentMode==MODE_PONG||
-                currentMode==MODE_SPACE||currentMode==MODE_ARKANOID||
-                currentMode==MODE_HOPPER);
- if(!inGame) delay(8);
+ // Pong, Space, Arkanoid рахують фізику «на кадр» — тримаємо їм звичний темп ~30 к/с
+ frameLimiter(currentMode==MODE_PONG || currentMode==MODE_SPACE || currentMode==MODE_ARKANOID);
 }
