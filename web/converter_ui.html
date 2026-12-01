@@ -1,0 +1,31 @@
+<div class="grid" style="grid-template-columns:minmax(260px,1fr) minmax(280px,1.3fr)">
+ <div class="card">
+  <div class="drop" id="cvDrop">Перетягни фото, відео, аудіо або текст<br><span class="sub">або натисни, щоб вибрати</span></div>
+  <input type="file" id="cvFile" hidden>
+  <p class="sub" id="cvName"></p>
+  <div class="cv-img" hidden>
+   <div class="set"><span>Розмір</span><span><input type="number" id="cvW" value="128" min="8" max="512" style="width:70px" class="cv-opt"> × <input type="number" id="cvH" value="64" min="8" max="512" style="width:70px" class="cv-opt"></span></div>
+   <div class="set"><span>Вписати</span><select id="cvFit" class="cv-opt"><option value="fit">цілком</option><option value="fill">заповнити</option><option value="stretch">розтягнути</option></select></div>
+   <div class="set"><span>Дизеринг</span><select id="cvDither" class="cv-opt"><option value="fs">Флойд–Стейнберг (фото)</option><option value="atkinson">Аткінсон (контрастно)</option><option value="bayer">Байєр (відео)</option><option value="threshold">Поріг (малюнки)</option></select></div>
+   <div class="set"><span>Поріг <b id="cvThV">128</b></span><input type="range" id="cvTh" min="1" max="254" value="128" class="cv-opt"></div>
+   <div class="set"><span>Яскравість</span><input type="range" id="cvBr" min="-50" max="50" value="0" class="cv-opt"></div>
+   <div class="set"><span>Контраст</span><input type="range" id="cvCt" min="-50" max="100" value="0" class="cv-opt"></div>
+   <div class="set"><span>Гамма</span><input type="range" id="cvGm" min="5" max="25" value="10" class="cv-opt"></div>
+   <div class="set"><span>Інвертувати</span><label class="sw"><input type="checkbox" id="cvInv" class="cv-opt"><span></span></label></div>
+  </div>
+  <div class="cv-vid" hidden>
+   <div class="set"><span>Кадрів за секунду</span><select id="cvFps"><option>8</option><option>10</option><option selected>15</option><option>20</option><option>25</option></select></div>
+   <div class="set"><span>Не довше, с</span><input type="number" id="cvMax" value="20" min="1" max="300" style="width:80px"></div>
+  </div>
+  <div class="cv-aud" hidden>
+   <div class="set"><span>Частота</span><select id="cvRate"><option value="8000">8 кГц (мова)</option><option value="16000" selected>16 кГц</option><option value="22050">22 кГц (музика)</option></select></div>
+  </div>
+ </div>
+ <div class="card" id="cvOut" hidden>
+  <h2>Як буде на екрані</h2>
+  <div class="screen"><canvas id="cvPrev" width="512" height="256"></canvas></div>
+  <div class="prog" style="margin-top:8px"><i id="cvBar"></i></div>
+  <p class="sub" id="cvInfo"></p>
+  <div class="row"><button class="btn pri" id="cvGo" hidden>Конвертувати</button><button class="btn" id="cvDl" disabled>Завантажити файл</button><!--SEND--></div>
+ </div>
+</div>

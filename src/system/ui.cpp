@@ -13,6 +13,24 @@ static bool kRaw[6], kStable[6], kPrev[6], kConsumed[6];
 static uint32_t kChangeT[6], kDownT[6], kNextRep[6], kLastHold[6];
 static bool kPressEdge[6], kRepEdge[6], kRelEdge[6];
 
+static volatile uint8_t remoteMask = 0;
+static uint32_t remoteUntil[6];
+
+static int keyIdx(uint8_t pin);
+void keyRemote(uint8_t pin, bool down, uint16_t ms) {
+  int i = keyIdx(pin); if (i < 0) return;
+  if (down) { remoteMask |= 1 << i; remoteUntil[i] = ms ? millis() + ms : 0; }
+  else remoteMask &= ~(1 << i);
+}
+bool keyRawDown(uint8_t pin) {
+  int i = keyIdx(pin);
+  if (i >= 0 && (remoteMask >> i & 1)) {
+    if (remoteUntil[i] && (int32_t)(millis() - remoteUntil[i]) >= 0) remoteMask &= ~(1 << i);
+    else return true;
+  }
+  return digitalRead(pin) == LOW;
+}
+
 static int keyIdx(uint8_t pin) { for (int i = 0; i < 6; i++) if (KEYS[i] == pin) return i; return -1; }
 
 void uiFrameBegin() {
@@ -26,7 +44,7 @@ void uiFrameBegin() {
   static const uint16_t repRate[3]  = {130, 85, 50};
   uint8_t rs = vs.keyRepeat > 2 ? 1 : vs.keyRepeat;
   for (int i = 0; i < 6; i++) {
-    bool raw = digitalRead(KEYS[i]) == LOW;
+    bool raw = keyRawDown(KEYS[i]);
     if (raw != kRaw[i]) { kRaw[i] = raw; kChangeT[i] = now; }
     if (now - kChangeT[i] >= 5) kStable[i] = raw;
     bool s = kStable[i];

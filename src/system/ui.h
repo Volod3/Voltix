@@ -26,7 +26,10 @@ uint32_t keyHeldMs(uint8_t pin);    // скільки утримується
 bool keyTapped(uint8_t pin, uint32_t maxMs = 350); // відпущена після короткого натискання
 void keyConsume(uint8_t pin);       // «з'їсти» поточне натискання (до відпускання)
 void keyConsumeAll();
-bool keyIsConsumed(uint8_t pin);    // для старого коду: натискання вже «з'їдене» новим екраном
+bool keyIsConsumed(uint8_t pin);
+// Віддалені кнопки (веб-пульт): down=true — натиснута; ms>0 — сама відпуститься
+void keyRemote(uint8_t pin, bool down, uint16_t ms = 0);
+bool keyRawDown(uint8_t pin);       // фізична або віддалена кнопка натиснута    // для старого коду: натискання вже «з'їдене» новим екраном
 
 // ── Базові віджети ───────────────────────────────────────────────────────────
 void uiHeader(const char* title, const uint8_t* icon = nullptr); // шапка + батарея

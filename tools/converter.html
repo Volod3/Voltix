@@ -1,0 +1,302 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voltix — конвертер</title><style>
+:root{--bg:#0b0e17;--card:#141a28;--card2:#1b2335;--line:#263047;--tx:#e8eefc;--tx2:#93a0bd;--ac:#5ee1ff;--ac2:#ffd84d;--ok:#4ade80;--bad:#ff6b7a;--r:14px}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 20% -10%,#1b2a4a 0,var(--bg) 55%) fixed;color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--ac)}button,input,select,textarea{font:inherit;color:inherit}
+.app{display:flex;min-height:100vh}
+nav{width:210px;padding:18px 12px;border-right:1px solid var(--line);background:#0d1220cc;backdrop-filter:blur(8px);position:sticky;top:0;height:100vh}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px;letter-spacing:2px;margin:4px 8px 22px}
+.logo svg{filter:drop-shadow(0 0 8px #ffd84d88)}
+nav button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin:2px 0;border:0;border-radius:10px;background:none;color:var(--tx2);cursor:pointer;text-align:left}
+nav button:hover{background:var(--card)}nav button.on{background:linear-gradient(90deg,#5ee1ff22,transparent);color:var(--tx);box-shadow:inset 3px 0 var(--ac)}
+main{flex:1;padding:24px;max-width:1100px}
+h1{font-size:24px;margin:0 0 18px}h2{font-size:16px;margin:0 0 12px;color:var(--tx2);font-weight:600}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.card{background:linear-gradient(180deg,var(--card),#111624);border:1px solid var(--line);border-radius:var(--r);padding:16px;animation:in .35s ease both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.static *{animation:none!important;transition:none!important}
+.stat{font-size:28px;font-weight:700}.sub{color:var(--tx2);font-size:13px}
+.bar{height:8px;border-radius:9px;background:var(--card2);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),#8b7bff);border-radius:9px;transition:width .5s}
+.btn{border:1px solid var(--line);background:var(--card2);padding:8px 14px;border-radius:10px;cursor:pointer;transition:.15s}
+.btn:hover{border-color:var(--ac);transform:translateY(-1px)}.btn:disabled{opacity:.4;pointer-events:none}
+.btn.pri{background:linear-gradient(135deg,#2bd4ff,#7b6bff);border:0;color:#061018;font-weight:700}.btn.bad{color:var(--bad)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+input[type=text],input[type=password],input[type=number],select,textarea{background:#0e1422;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+input[type=range]{accent-color:var(--ac);flex:1}
+.sw{position:relative;width:44px;height:24px;flex:none}.sw input{opacity:0;width:0;height:0}.sw span{position:absolute;inset:0;background:var(--card2);border:1px solid var(--line);border-radius:20px;transition:.25s;cursor:pointer}
+.sw span:before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;background:var(--tx2);border-radius:50%;transition:.25s cubic-bezier(.3,1.6,.6,1)}
+.sw input:checked+span{background:#5ee1ff33;border-color:var(--ac)}.sw input:checked+span:before{transform:translateX(20px);background:var(--ac)}
+.set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
+.screen{background:#04060b;border-radius:12px;padding:10px;border:1px solid var(--line);box-shadow:0 0 40px #5ee1ff14}
+canvas{image-rendering:pixelated;width:100%;display:block}
+.pad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:6px}
+.pad button,.ab button{border-radius:14px;border:1px solid var(--line);background:var(--card2);cursor:pointer;font-weight:700;user-select:none;touch-action:none}
+.pad button:active,.ab button:active,.pad button.dn,.ab button.dn{background:var(--ac);color:#000}
+.ab{display:flex;gap:10px}.ab button{width:62px;height:62px;border-radius:50%}
+.list>div{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer}.list>div:hover{background:var(--card2)}
+.list .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ico{width:22px;text-align:center}
+.drop{border:2px dashed var(--line);border-radius:var(--r);padding:26px;text-align:center;color:var(--tx2);cursor:pointer;transition:.2s}.drop.over,.drop:hover{border-color:var(--ac);color:var(--tx)}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--card2);border:1px solid var(--ac);padding:12px 16px;border-radius:12px;animation:in .3s;z-index:9}
+.chip{display:inline-block;padding:2px 8px;border-radius:9px;background:var(--card2);font-size:12px;color:var(--tx2)}
+.prog{height:4px;background:var(--card2);border-radius:4px;overflow:hidden}.prog i{display:block;height:100%;width:0;background:var(--ac);transition:width .2s}
+.irb{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}.irb button{padding:12px 6px;border-radius:12px;border:1px solid var(--line);background:var(--card2);cursor:pointer}
+.irb button:active{background:var(--ac);color:#000}
+@media(max-width:760px){.app{flex-direction:column}nav{width:auto;height:auto;position:sticky;top:0;z-index:5;display:flex;overflow-x:auto;padding:8px;border:0;border-bottom:1px solid var(--line)}
+nav .logo{display:none}nav button{width:auto;white-space:nowrap}main{padding:14px}}
+</style></head><body><main style="margin:auto">
+<h1>⚡ Voltix — конвертер файлів</h1><p class="sub">Працює без інтернету. Готові файли закинь на приставку через веб-меню → «Файли»
+(картинки в /images, відео в /video, музику в /music).</p>
+<div class="grid" style="grid-template-columns:minmax(260px,1fr) minmax(280px,1.3fr)">
+ <div class="card">
+  <div class="drop" id="cvDrop">Перетягни фото, відео, аудіо або текст<br><span class="sub">або натисни, щоб вибрати</span></div>
+  <input type="file" id="cvFile" hidden>
+  <p class="sub" id="cvName"></p>
+  <div class="cv-img" hidden>
+   <div class="set"><span>Розмір</span><span><input type="number" id="cvW" value="128" min="8" max="512" style="width:70px" class="cv-opt"> × <input type="number" id="cvH" value="64" min="8" max="512" style="width:70px" class="cv-opt"></span></div>
+   <div class="set"><span>Вписати</span><select id="cvFit" class="cv-opt"><option value="fit">цілком</option><option value="fill">заповнити</option><option value="stretch">розтягнути</option></select></div>
+   <div class="set"><span>Дизеринг</span><select id="cvDither" class="cv-opt"><option value="fs">Флойд–Стейнберг (фото)</option><option value="atkinson">Аткінсон (контрастно)</option><option value="bayer">Байєр (відео)</option><option value="threshold">Поріг (малюнки)</option></select></div>
+   <div class="set"><span>Поріг <b id="cvThV">128</b></span><input type="range" id="cvTh" min="1" max="254" value="128" class="cv-opt"></div>
+   <div class="set"><span>Яскравість</span><input type="range" id="cvBr" min="-50" max="50" value="0" class="cv-opt"></div>
+   <div class="set"><span>Контраст</span><input type="range" id="cvCt" min="-50" max="100" value="0" class="cv-opt"></div>
+   <div class="set"><span>Гамма</span><input type="range" id="cvGm" min="5" max="25" value="10" class="cv-opt"></div>
+   <div class="set"><span>Інвертувати</span><label class="sw"><input type="checkbox" id="cvInv" class="cv-opt"><span></span></label></div>
+  </div>
+  <div class="cv-vid" hidden>
+   <div class="set"><span>Кадрів за секунду</span><select id="cvFps"><option>8</option><option>10</option><option selected>15</option><option>20</option><option>25</option></select></div>
+   <div class="set"><span>Не довше, с</span><input type="number" id="cvMax" value="20" min="1" max="300" style="width:80px"></div>
+  </div>
+  <div class="cv-aud" hidden>
+   <div class="set"><span>Частота</span><select id="cvRate"><option value="8000">8 кГц (мова)</option><option value="16000" selected>16 кГц</option><option value="22050">22 кГц (музика)</option></select></div>
+  </div>
+ </div>
+ <div class="card" id="cvOut" hidden>
+  <h2>Як буде на екрані</h2>
+  <div class="screen"><canvas id="cvPrev" width="512" height="256"></canvas></div>
+  <div class="prog" style="margin-top:8px"><i id="cvBar"></i></div>
+  <p class="sub" id="cvInfo"></p>
+  <div class="row"><button class="btn pri" id="cvGo" hidden>Конвертувати</button><button class="btn" id="cvDl" disabled>Завантажити файл</button></div>
+ </div>
+</div>
+
+</main><script>// Voltix — конвертер файлів (спільний для веб-меню і tools/converter.html)
+// Зображення → .vxi, відео → .vxv, аудіо → .wav (16 кГц, 8 біт), текст → .txt.
+// Формати: docs/FORMATS.md
+const VX = (() => {
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+  // Малює джерело (img/video/canvas) у сірий масив w×h з корекціями
+  function toGray(src, sw, sh, o) {
+    let w = o.w, h = o.h;
+    if (o.fit === 'fit') { const s = Math.min(o.w / sw, o.h / sh); w = Math.max(1, Math.round(sw * s)); h = Math.max(1, Math.round(sh * s)); }
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high';
+    x.fillStyle = o.bg || '#000'; x.fillRect(0, 0, w, h);
+    if (o.fit === 'fill') {
+      const s = Math.max(w / sw, h / sh), dw = sw * s, dh = sh * s;
+      x.drawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    } else x.drawImage(src, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+    const b = o.brightness || 0, ct = (o.contrast || 0) / 100 + 1, gm = o.gamma || 1;
+    for (let i = 0; i < w * h; i++) {
+      let v = (d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114) / 255;
+      v = Math.pow(Math.max(0, v), 1 / gm);
+      v = (v - 0.5) * ct + 0.5 + b / 100;
+      v = Math.min(1, Math.max(0, v)) * 255;
+      g[i] = o.invert ? 255 - v : v;
+    }
+    return { g, w, h };
+  }
+
+  // Дизеринг → біти (1 = світиться)
+  function dither({ g, w, h }, method, th = 128) {
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, o = g[i];
+      if (method === 'bayer') { out[i] = o > (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) * 16 ? 1 : 0; continue; }
+      if (method === 'threshold') { out[i] = o >= th ? 1 : 0; continue; }
+      const n = o >= th ? 255 : 0, e = o - n; out[i] = n ? 1 : 0;
+      const add = (dx, dy, k) => { const X = x + dx, Y = y + dy; if (X >= 0 && X < w && Y < h) g[Y * w + X] += e * k; };
+      if (method === 'atkinson') { add(1, 0, .125); add(2, 0, .125); add(-1, 1, .125); add(0, 1, .125); add(1, 1, .125); add(0, 2, .125); }
+      else { add(1, 0, 7 / 16); add(-1, 1, 3 / 16); add(0, 1, 5 / 16); add(1, 1, 1 / 16); }
+    }
+    return out;
+  }
+
+  function packRows(bits, w, h) {
+    const rb = (w + 7) >> 3, d = new Uint8Array(rb * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (bits[y * w + x]) d[y * rb + (x >> 3)] |= 1 << (x & 7);
+    return d;
+  }
+
+  function vxi(bits, w, h) {
+    const p = packRows(bits, w, h), o = new Uint8Array(8 + p.length);
+    o.set([86, 88, 73, 49, w & 255, w >> 8, h & 255, h >> 8]); o.set(p, 8); return o;
+  }
+
+  // Кадри → .vxv: 0 — повний, 1 — XOR+RLE, 2 — без змін; повний кожні 30 кадрів
+  function vxv(frames, w, h, fps) {
+    const parts = []; let prev = null, total = 14;
+    frames.forEach((bits, i) => {
+      const cur = packRows(bits, w, h);
+      let t = 0, d = cur;
+      if (prev && i % 30) {
+        const x = cur.map((v, k) => v ^ prev[k]);
+        if (!x.some(v => v)) { t = 2; d = new Uint8Array(0); }
+        else {
+          const r = []; for (let k = 0; k < x.length;) { let n = 1; while (k + n < x.length && x[k + n] === x[k] && n < 255) n++; r.push(n, x[k]); k += n; }
+          if (r.length < cur.length) { t = 1; d = Uint8Array.from(r); }
+        }
+      }
+      const f = new Uint8Array(3 + d.length); f[0] = t; f[1] = d.length & 255; f[2] = d.length >> 8; f.set(d, 3);
+      parts.push(f); total += f.length; prev = cur;
+    });
+    const o = new Uint8Array(total), n = frames.length;
+    o.set([86, 88, 86, 49, w & 255, w >> 8, h & 255, h >> 8, fps, 0, n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24]);
+    let p = 14; parts.forEach(f => { o.set(f, p); p += f.length; }); return o;
+  }
+
+  function preview(canvas, bits, w, h, scale = 4) {
+    canvas.width = 128 * scale; canvas.height = 64 * scale;
+    const x = canvas.getContext('2d');
+    x.fillStyle = '#05070d'; x.fillRect(0, 0, canvas.width, canvas.height);
+    const ox = Math.max(0, (128 - w) >> 1), oy = Math.max(0, (64 - h) >> 1);
+    x.fillStyle = '#8ee6ff';
+    for (let y = 0; y < Math.min(h, 64); y++) for (let X = 0; X < Math.min(w, 128); X++)
+      if (bits[y * w + X]) x.fillRect((X + ox) * scale, (y + oy) * scale, scale - (scale > 2 ? 1 : 0), scale - (scale > 2 ? 1 : 0));
+  }
+
+  async function loadImage(file) {
+    const url = URL.createObjectURL(file);
+    const img = new Image(); img.src = url; await img.decode(); return img;
+  }
+
+  // Відео: крокуємо по кадрах через seek (працює з mp4/webm, які вміє браузер)
+  async function videoFrames(file, o, fps, maxSec, onProg) {
+    const v = document.createElement('video');
+    v.src = URL.createObjectURL(file); v.muted = true; v.playsInline = true;
+    await new Promise((r, e) => { v.onloadeddata = r; v.onerror = () => e(new Error('Браузер не може відкрити це відео')); });
+    const dur = Math.min(v.duration, maxSec), n = Math.max(1, Math.floor(dur * fps)), out = [];
+    let w = 0, h = 0;
+    for (let i = 0; i < n; i++) {
+      v.currentTime = i / fps;
+      await new Promise(r => v.onseeked = r);
+      const g = toGray(v, v.videoWidth, v.videoHeight, o); w = g.w; h = g.h;
+      out.push(dither(g, o.dither, o.th));
+      onProg && onProg((i + 1) / n);
+    }
+    return { frames: out, w, h };
+  }
+
+  // Аудіо → WAV 8 біт моно (за замовчуванням 16 кГц) — для AUX-виходу
+  async function wav(file, rate = 16000, bits = 8) {
+    const buf = await file.arrayBuffer();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = await ctx.decodeAudioData(buf);
+    const off = new OfflineAudioContext(1, Math.ceil(src.duration * rate), rate);
+    const s = off.createBufferSource(); s.buffer = src; s.connect(off.destination); s.start();
+    const r = await off.startRendering(), d = r.getChannelData(0);
+    let peak = 0; for (const v of d) peak = Math.max(peak, Math.abs(v));
+    const k = peak > 0 ? 0.95 / peak : 1;            // нормалізація гучності
+    const bps = bits / 8, n = d.length, o = new DataView(new ArrayBuffer(44 + n * bps));
+    const str = (p, t) => [...t].forEach((c, i) => o.setUint8(p + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); o.setUint32(4, 36 + n * bps, true); str(8, 'WAVE'); str(12, 'fmt ');
+    o.setUint32(16, 16, true); o.setUint16(20, 1, true); o.setUint16(22, 1, true); o.setUint32(24, rate, true);
+    o.setUint32(28, rate * bps, true); o.setUint16(32, bps, true); o.setUint16(34, bits, true); str(36, 'data'); o.setUint32(40, n * bps, true);
+    for (let i = 0; i < n; i++) {
+      const v = Math.max(-1, Math.min(1, d[i] * k));
+      if (bits === 8) o.setUint8(44 + i, Math.round(v * 127 + 128)); else o.setInt16(44 + i * 2, Math.round(v * 32767), true);
+    }
+    return { data: new Uint8Array(o.buffer), seconds: src.duration };
+  }
+
+  return { toGray, dither, vxi, vxv, preview, loadImage, videoFrames, wav };
+})();
+
+// ─── UI конвертера (однаковий у веб-меню і в окремому файлі) ──────────────────
+function initConverter(root, sendToDevice) {
+  const $ = s => root.querySelector(s);
+  let file = null, kind = null, img = null, result = null, resultName = '', busy = false;
+  const opts = () => ({
+    w: +$('#cvW').value, h: +$('#cvH').value, fit: $('#cvFit').value, dither: $('#cvDither').value,
+    brightness: +$('#cvBr').value, contrast: +$('#cvCt').value, gamma: +$('#cvGm').value / 10, invert: $('#cvInv').checked, th: +$('#cvTh').value
+  });
+  const info = t => $('#cvInfo').textContent = t;
+  const size = n => n < 1024 ? n + ' Б' : n < 1048576 ? (n / 1024).toFixed(1) + ' КБ' : (n / 1048576).toFixed(2) + ' МБ';
+  const base = () => file.name.replace(/\.[^.]+$/, '').replace(/[^\wа-яіїєґА-ЯІЇЄҐ.-]+/g, '_').slice(0, 28);
+
+  function show(sel, on) { root.querySelectorAll(sel).forEach(e => e.hidden = !on); }
+
+  async function pick(f) {
+    file = f; result = null;
+    kind = f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'text';
+    $('#cvName').textContent = f.name + ' · ' + size(f.size);
+    show('.cv-img', kind === 'image' || kind === 'video'); show('.cv-vid', kind === 'video'); show('.cv-aud', kind === 'audio');
+    $('#cvOut').hidden = false;
+    if (kind === 'image') { img = await VX.loadImage(f); render(); }
+    else if (kind === 'video') { info('Налаштуй і натисни «Конвертувати»'); $('#cvGo').hidden = false; }
+    else if (kind === 'audio') { info('Аудіо стане WAV 16 кГц моно — грає на AUX'); $('#cvGo').hidden = false; }
+    else { result = new Uint8Array(await f.arrayBuffer()); resultName = base() + '.txt'; info('Текст передається як є: ' + size(result.length)); }
+    $('#cvGo').hidden = kind === 'image' || kind === 'text';
+    updateButtons();
+  }
+
+  function render() {
+    if (kind !== 'image' || !img) return;
+    const g = VX.toGray(img, img.naturalWidth, img.naturalHeight, opts());
+    const bits = VX.dither(g, $('#cvDither').value, +$('#cvTh').value);
+    VX.preview($('#cvPrev'), bits, g.w, g.h);
+    result = VX.vxi(bits, g.w, g.h); resultName = base() + '.vxi';
+    info(`${g.w}×${g.h} → ${resultName}, ${size(result.length)}`);
+    updateButtons();
+  }
+
+  async function convert() {
+    if (busy) return; busy = true; $('#cvGo').disabled = true;
+    try {
+      if (kind === 'video') {
+        const o = opts(), fps = +$('#cvFps').value, max = +$('#cvMax').value;
+        const r = await VX.videoFrames(file, o, fps, max, p => { info(`Кадри: ${Math.round(p * 100)}%`); $('#cvBar').style.width = p * 100 + '%'; });
+        // попередній перегляд — програємо результат
+        let i = 0; clearInterval(window._cvPlay);
+        window._cvPlay = setInterval(() => { VX.preview($('#cvPrev'), r.frames[i], r.w, r.h); i = (i + 1) % r.frames.length; }, 1000 / fps);
+        result = VX.vxv(r.frames, r.w, r.h, fps); resultName = base() + '.vxv';
+        info(`${r.frames.length} кадрів, ${r.w}×${r.h} @ ${fps} к/с → ${size(result.length)}`);
+      } else if (kind === 'audio') {
+        info('Декодую...');
+        const r = await VX.wav(file, +$('#cvRate').value, 8);
+        result = r.data; resultName = base() + '.wav';
+        info(`${r.seconds.toFixed(1)} с → ${size(result.length)}`);
+      }
+    } catch (e) { info('Помилка: ' + e.message); }
+    busy = false; $('#cvGo').disabled = false; $('#cvBar').style.width = '0';
+    updateButtons();
+  }
+
+  function updateButtons() {
+    $('#cvDl').disabled = !result;
+    if ($('#cvSend')) $('#cvSend').disabled = !result;
+  }
+
+  root.querySelectorAll('.cv-opt').forEach(e => e.addEventListener('input', () => { if (kind === 'image') render(); }));
+  $('#cvTh').addEventListener('input', () => $('#cvThV').textContent = $('#cvTh').value);
+  $('#cvFile').addEventListener('change', e => e.target.files[0] && pick(e.target.files[0]));
+  const dz = $('#cvDrop');
+  dz.addEventListener('click', () => $('#cvFile').click());
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+  dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('over'); e.dataTransfer.files[0] && pick(e.dataTransfer.files[0]); });
+  $('#cvGo').addEventListener('click', convert);
+  $('#cvDl').addEventListener('click', () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([result])); a.download = resultName; a.click();
+  });
+  if (sendToDevice && $('#cvSend')) $('#cvSend').addEventListener('click', async () => {
+    const dir = { vxi: '/images', vxv: '/video', wav: '/music', txt: '/docs' }[resultName.split('.').pop()] || '/';
+    $('#cvSend').disabled = true;
+    try { await sendToDevice(new File([result], resultName), dir); info('Надіслано в ' + dir + '/' + resultName); }
+    catch (e) { info('Не вдалося надіслати: ' + e.message); }
+    $('#cvSend').disabled = false;
+  });
+}
+
+initConverter(document, null);</script></body></html>

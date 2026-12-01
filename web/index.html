@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voltix</title>
+<style>
+:root{--bg:#0b0e17;--card:#141a28;--card2:#1b2335;--line:#263047;--tx:#e8eefc;--tx2:#93a0bd;--ac:#5ee1ff;--ac2:#ffd84d;--ok:#4ade80;--bad:#ff6b7a;--r:14px}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 20% -10%,#1b2a4a 0,var(--bg) 55%) fixed;color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--ac)}button,input,select,textarea{font:inherit;color:inherit}
+.app{display:flex;min-height:100vh}
+nav{width:210px;padding:18px 12px;border-right:1px solid var(--line);background:#0d1220cc;backdrop-filter:blur(8px);position:sticky;top:0;height:100vh}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px;letter-spacing:2px;margin:4px 8px 22px}
+.logo svg{filter:drop-shadow(0 0 8px #ffd84d88)}
+nav button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin:2px 0;border:0;border-radius:10px;background:none;color:var(--tx2);cursor:pointer;text-align:left}
+nav button:hover{background:var(--card)}nav button.on{background:linear-gradient(90deg,#5ee1ff22,transparent);color:var(--tx);box-shadow:inset 3px 0 var(--ac)}
+main{flex:1;padding:24px;max-width:1100px}
+h1{font-size:24px;margin:0 0 18px}h2{font-size:16px;margin:0 0 12px;color:var(--tx2);font-weight:600}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.card{background:linear-gradient(180deg,var(--card),#111624);border:1px solid var(--line);border-radius:var(--r);padding:16px;animation:in .35s ease both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.static *{animation:none!important;transition:none!important}
+.stat{font-size:28px;font-weight:700}.sub{color:var(--tx2);font-size:13px}
+.bar{height:8px;border-radius:9px;background:var(--card2);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),#8b7bff);border-radius:9px;transition:width .5s}
+.btn{border:1px solid var(--line);background:var(--card2);padding:8px 14px;border-radius:10px;cursor:pointer;transition:.15s}
+.btn:hover{border-color:var(--ac);transform:translateY(-1px)}.btn:disabled{opacity:.4;pointer-events:none}
+.btn.pri{background:linear-gradient(135deg,#2bd4ff,#7b6bff);border:0;color:#061018;font-weight:700}.btn.bad{color:var(--bad)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+input[type=text],input[type=password],input[type=number],select,textarea{background:#0e1422;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+input[type=range]{accent-color:var(--ac);flex:1}
+.sw{position:relative;width:44px;height:24px;flex:none}.sw input{opacity:0;width:0;height:0}.sw span{position:absolute;inset:0;background:var(--card2);border:1px solid var(--line);border-radius:20px;transition:.25s;cursor:pointer}
+.sw span:before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;background:var(--tx2);border-radius:50%;transition:.25s cubic-bezier(.3,1.6,.6,1)}
+.sw input:checked+span{background:#5ee1ff33;border-color:var(--ac)}.sw input:checked+span:before{transform:translateX(20px);background:var(--ac)}
+.set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
+.screen{background:#04060b;border-radius:12px;padding:10px;border:1px solid var(--line);box-shadow:0 0 40px #5ee1ff14}
+canvas{image-rendering:pixelated;width:100%;display:block}
+.pad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:6px}
+.pad button,.ab button{border-radius:14px;border:1px solid var(--line);background:var(--card2);cursor:pointer;font-weight:700;user-select:none;touch-action:none}
+.pad button:active,.ab button:active,.pad button.dn,.ab button.dn{background:var(--ac);color:#000}
+.ab{display:flex;gap:10px}.ab button{width:62px;height:62px;border-radius:50%}
+.list>div{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer}.list>div:hover{background:var(--card2)}
+.list .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ico{width:22px;text-align:center}
+.drop{border:2px dashed var(--line);border-radius:var(--r);padding:26px;text-align:center;color:var(--tx2);cursor:pointer;transition:.2s}.drop.over,.drop:hover{border-color:var(--ac);color:var(--tx)}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--card2);border:1px solid var(--ac);padding:12px 16px;border-radius:12px;animation:in .3s;z-index:9}
+.chip{display:inline-block;padding:2px 8px;border-radius:9px;background:var(--card2);font-size:12px;color:var(--tx2)}
+.prog{height:4px;background:var(--card2);border-radius:4px;overflow:hidden}.prog i{display:block;height:100%;width:0;background:var(--ac);transition:width .2s}
+.irb{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}.irb button{padding:12px 6px;border-radius:12px;border:1px solid var(--line);background:var(--card2);cursor:pointer}
+.irb button:active{background:var(--ac);color:#000}
+@media(max-width:760px){.app{flex-direction:column}nav{width:auto;height:auto;position:sticky;top:0;z-index:5;display:flex;overflow-x:auto;padding:8px;border:0;border-bottom:1px solid var(--line)}
+nav .logo{display:none}nav button{width:auto;white-space:nowrap}main{padding:14px}}
+</style></head><body>
+<div class="app">
+<nav id="nav">
+ <div class="logo"><svg width="22" height="30" viewBox="0 0 22 30"><path d="M14 0 3 17h8l-4 13L19 11h-8z" fill="#ffd84d"/></svg>VOLTIX</div>
+</nav>
+<main id="main"></main>
+</div>
+
+<template id="t-home">
+<h1>Огляд</h1>
+<div class="grid" id="stats"></div>
+<div class="grid" style="margin-top:14px;grid-template-columns:minmax(280px,2fr) minmax(240px,1fr)">
+ <div class="card"><h2>Екран приставки</h2><div class="screen"><canvas id="scr" width="128" height="64"></canvas></div>
+  <div class="row"><label class="sw"><input type="checkbox" id="live" checked><span></span></label><span class="sub">Трансляція</span><span class="chip" id="fps"></span></div></div>
+ <div class="card"><h2>Пульт</h2>
+  <div class="row" style="justify-content:space-between">
+   <div class="pad"><span></span><button data-k="up">▲</button><span></span><button data-k="left">◀</button><span></span><button data-k="right">▶</button><span></span><button data-k="down">▼</button><span></span></div>
+   <div class="ab"><button data-k="b">B</button><button data-k="a">A</button></div></div>
+  <p class="sub">Клавіатура: стрілки, Z = A, X = B</p>
+  <div class="row"><input type="text" id="msg" placeholder="Повідомлення на екран" style="flex:1"><button class="btn" id="msgB">Надіслати</button></div>
+ </div>
+</div>
+</template>
+
+<template id="t-files">
+<h1>Файли</h1>
+<div class="card">
+ <div class="row"><span id="path" class="chip">/</span><span style="flex:1"></span><button class="btn" id="mk">+ Тека</button><button class="btn pri" id="upB">Завантажити</button><input type="file" id="up" multiple hidden></div>
+ <div class="drop" id="fdrop">Перетягни файли сюди</div>
+ <div class="prog" style="margin:8px 0"><i id="upP"></i></div>
+ <div class="list" id="flist"></div>
+ <div class="bar" title="Заповненість"><i id="fsbar"></i></div><p class="sub" id="fsinfo"></p>
+</div>
+</template>
+
+<template id="t-conv">
+<h1>Конвертер</h1>
+<!--CONVERTER-->
+</template>
+
+<template id="t-wifi">
+<h1>Wi-Fi</h1>
+<div class="grid">
+ <div class="card"><h2>Стан</h2>
+  <div class="set"><span>Wi-Fi</span><label class="sw"><input type="checkbox" id="wRadio"><span></span></label></div>
+  <div class="set"><span>Точка доступу</span><label class="sw"><input type="checkbox" id="wAp"><span></span></label></div>
+  <div id="wState" class="sub" style="margin-top:8px"></div>
+  <div class="row"><button class="btn bad" id="wDis">Відключитись</button></div></div>
+ <div class="card"><h2>Мережі</h2><div class="row"><button class="btn pri" id="wScan">Сканувати</button></div><div class="list" id="wList"></div></div>
+</div>
+</template>
+
+<template id="t-ir">
+<h1>ІЧ-пульт</h1>
+<p class="sub">Файли з <code>/ir</code> (формат Flipper Zero). Нові пульти можна завантажити у «Файли» → /ir або записати на приставці: Tools → IR learn.</p>
+<div id="irs"></div>
+</template>
+
+<template id="t-sound">
+<h1>Звук</h1>
+<div class="grid">
+ <div class="card"><h2>Відтворити мелодію (RTTTL)</h2><textarea id="rt" rows="4" style="width:100%">tetris:d=4,o=5,b=160:e6,8b,8c6,8d6,16e6,16d6,8c6,8b,a,8a,8c6,e6,8d6,8c6,b,8b,8c6,d6,e6,c6,a,2a</textarea>
+  <div class="row"><button class="btn pri" id="rtP">Грати</button></div></div>
+ <div class="card"><h2>Теми звуків</h2><p class="sub">Файли <code>.thm</code> у теці /themes — див. docs/FORMATS.md</p>
+  <div class="row"><select id="thSel"></select><button class="btn" id="thUp">Завантажити .thm</button><input type="file" id="thF" accept=".thm" hidden></div></div>
+</div>
+</template>
+
+<template id="t-led">
+<h1>Світлодіод</h1>
+<div class="card"><div class="row"><input type="color" id="ledC" value="#5ee1ff" style="width:60px;height:40px;border:0;background:none"><button class="btn" id="ledOff">Вимкнути</button></div>
+ <h2 style="margin-top:12px">Ефекти</h2><div class="irb" id="fx"></div></div>
+</template>
+
+<template id="t-set">
+<h1>Налаштування</h1><div class="grid" id="sets" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))"></div>
+</template>
+
+<template id="t-sys">
+<h1>Система</h1>
+<div class="grid"><div class="card" id="sysInfo"></div>
+<div class="card"><h2>Дії</h2><div class="row"><button class="btn bad" id="reboot">Перезапустити</button></div>
+<p class="sub">Прошивка оновлюється через USB: <code>pio run -t upload</code>. Меню відновлення: утримати B при увімкненні.</p></div></div>
+</template>
+
+<script>
+// ─── конвертер (вбудовується скриптом tools/build_web.py) ───
+/*CONVERTER_JS*/
+</script>
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const api = async (u, o = {}) => { const r = await fetch(u, o); const t = await r.text(); let j; try { j = JSON.parse(t) } catch { j = t } if (!r.ok) throw new Error(j.error || r.status); return j };
+const post = (u, body) => api(u, { method: 'POST', body: typeof body === 'object' && !(body instanceof FormData) ? JSON.stringify(body) : body });
+const toast = t => { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 2600) };
+const size = n => n < 1024 ? n + ' Б' : n < 1048576 ? (n / 1024).toFixed(1) + ' КБ' : (n / 1048576).toFixed(2) + ' МБ';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const PAGES = [['home', '🏠', 'Огляд'], ['files', '📁', 'Файли'], ['conv', '🎞️', 'Конвертер'], ['wifi', '📶', 'Wi-Fi'], ['ir', '📡', 'ІЧ-пульт'], ['sound', '🔊', 'Звук'], ['led', '💡', 'Світлодіод'], ['set', '⚙️', 'Налаштування'], ['sys', '🔧', 'Система']];
+let timers = [];
+function go(p) {
+  timers.forEach(clearInterval); timers = [];
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
+  $('#main').replaceChildren($('#t-' + p).content.cloneNode(true));
+  ({ home, files, conv, wifi, ir, sound, led, set: settings, sys })[p]();
+  location.hash = p;
+}
+PAGES.forEach(([p, i, n]) => { const b = document.createElement('button'); b.dataset.p = p; b.innerHTML = `<span class="ico">${i}</span>${n}`; b.onclick = () => go(p); $('#nav').append(b) });
+
+// ─── огляд ───
+async function home() {
+  const st = async () => {
+    try {
+      const s = await api('/api/status');
+      const w = s.wifi;
+      $('#stats').innerHTML = `
+      <div class="card"><h2>Акумулятор</h2><div class="stat">${s.battery}%</div><div class="sub">${s.voltage} В ${s.charging ? '· заряджається ⚡' : ''}</div><div class="bar"><i style="width:${s.battery}%"></i></div></div>
+      <div class="card"><h2>Мережа</h2><div class="stat" style="font-size:20px">${w.state == 3 ? esc(w.ssid) : w.ap ? 'Точка доступу' : 'Офлайн'}</div><div class="sub">${w.state == 3 ? w.ip + ' · ' + w.rssi + ' dBm' : w.ap ? w.apIp + ' · ' + w.clients + ' пристр.' : ''}</div></div>
+      <div class="card"><h2>Пам'ять</h2><div class="stat">${(s.heap / 1024 | 0)} КБ</div><div class="sub">вільно RAM · файли ${size(s.fsUsed)} / ${size(s.fsTotal)}</div><div class="bar"><i style="width:${s.fsUsed / s.fsTotal * 100}%"></i></div></div>
+      <div class="card"><h2>Система</h2><div class="stat" style="font-size:20px">${s.fps} к/с</div><div class="sub">v${s.version} · ${s.temp}°C · працює ${Math.floor(s.uptime / 3600)} год ${Math.floor(s.uptime / 60) % 60} хв</div></div>`;
+    } catch (e) { }
+  };
+  st(); timers.push(setInterval(st, 3000));
+  const cv = $('#scr'), cx = cv.getContext('2d'), img = cx.createImageData(128, 64);
+  let busy = false, frames = 0, t0 = Date.now(), last = -1;
+  const pull = async () => {
+    if (busy || !$('#live')?.checked || document.hidden) return; busy = true;
+    try {
+      const b = new Uint8Array(await (await fetch('/api/screen')).arrayBuffer());
+      const seq = b[1024] | b[1025] << 8 | b[1026] << 16 | b[1027] << 24;
+      if (seq !== last) {
+        last = seq;
+        for (let p = 0; p < 8; p++) for (let x = 0; x < 128; x++) { const v = b[p * 128 + x]; for (let k = 0; k < 8; k++) { const i = ((p * 8 + k) * 128 + x) * 4, on = v >> k & 1; img.data[i] = on ? 142 : 4; img.data[i + 1] = on ? 230 : 6; img.data[i + 2] = on ? 255 : 11; img.data[i + 3] = 255 } }
+        cx.putImageData(img, 0, 0); frames++;
+      }
+    } catch { }
+    busy = false;
+    if (Date.now() - t0 > 1000) { $('#fps') && ($('#fps').textContent = frames + ' к/с'); frames = 0; t0 = Date.now() }
+  };
+  timers.push(setInterval(pull, 80));
+  const key = (k, a) => fetch(`/api/key?k=${k}&a=${a}`, { method: 'POST' });
+  $$('[data-k]').forEach(b => {
+    b.onpointerdown = e => { e.preventDefault(); b.classList.add('dn'); key(b.dataset.k, 'down') };
+    b.onpointerup = b.onpointerleave = () => { if (b.classList.contains('dn')) { b.classList.remove('dn'); key(b.dataset.k, 'up') } };
+  });
+  $('#msgB').onclick = async () => { await post('/api/message?text=' + encodeURIComponent($('#msg').value), ''); $('#msg').value = ''; toast('Надіслано') };
+}
+const KEYMAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', z: 'a', x: 'b', Enter: 'a', Escape: 'b' };
+const held = {};
+addEventListener('keydown', e => { const k = KEYMAP[e.key]; if (!k || location.hash !== '#home' || e.target.tagName === 'INPUT' || held[k]) return; held[k] = 1; e.preventDefault(); fetch(`/api/key?k=${k}&a=down`, { method: 'POST' }) });
+addEventListener('keyup', e => { const k = KEYMAP[e.key]; if (!k || !held[k]) return; delete held[k]; fetch(`/api/key?k=${k}&a=up`, { method: 'POST' }) });
+
+// ─── файли ───
+let cwd = '/';
+const ICONS = { vxi: '🖼️', bmp: '🖼️', pbm: '🖼️', vxv: '🎞️', wav: '🎵', rtttl: '🎵', rtx: '🎵', ir: '📡', thm: '🎨', txt: '📄', md: '📄', hex: '🎮' };
+async function upload(file, dir, onp) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest(), f = new FormData(); f.append('file', file, file.name);
+    x.open('POST', '/api/fs/upload?path=' + encodeURIComponent(dir));
+    x.upload.onprogress = e => onp && onp(e.loaded / e.total);
+    x.onload = () => x.status < 300 ? res() : rej(new Error(JSON.parse(x.responseText || '{}').error || x.status));
+    x.onerror = () => rej(new Error('мережа')); x.send(f);
+  });
+}
+async function files() {
+  const load = async () => {
+    $('#path').textContent = cwd;
+    const l = await api('/api/fs/list?path=' + encodeURIComponent(cwd));
+    l.sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name));
+    const el = $('#flist'); el.innerHTML = '';
+    if (cwd !== '/') { const d = document.createElement('div'); d.innerHTML = '<span class="ico">⬆️</span><span class="n">..</span>'; d.onclick = () => { cwd = cwd.replace(/\/[^/]+$/, '') || '/'; load() }; el.append(d) }
+    for (const f of l) {
+      const p = (cwd === '/' ? '' : cwd) + '/' + f.name, ext = f.name.split('.').pop().toLowerCase();
+      const d = document.createElement('div');
+      d.innerHTML = `<span class="ico">${f.dir ? '📁' : ICONS[ext] || '📄'}</span><span class="n">${esc(f.name)}</span><span class="sub">${f.dir ? '' : size(f.size)}</span>
+      ${f.dir ? '' : `<a class="btn" href="/api/fs/get?dl=1&path=${encodeURIComponent(p)}" onclick="event.stopPropagation()">⬇</a>`}<button class="btn" data-r>✏️</button><button class="btn bad" data-d>🗑</button>`;
+      d.onclick = () => { if (f.dir) { cwd = p; load() } };
+      $('[data-d]', d).onclick = async e => { e.stopPropagation(); if (!confirm('Видалити ' + f.name + '?')) return; try { await post('/api/fs/delete?path=' + encodeURIComponent(p), ''); load() } catch (er) { toast(er.message) } };
+      $('[data-r]', d).onclick = async e => { e.stopPropagation(); const n = prompt('Нова назва', f.name); if (!n || n === f.name) return; await post(`/api/fs/rename?from=${encodeURIComponent(p)}&to=${encodeURIComponent((cwd === '/' ? '' : cwd) + '/' + n)}`, ''); load() };
+      el.append(d);
+    }
+    const s = await api('/api/status'); $('#fsbar').style.width = s.fsUsed / s.fsTotal * 100 + '%'; $('#fsinfo').textContent = `Зайнято ${size(s.fsUsed)} з ${size(s.fsTotal)}`;
+  };
+  const send = async list => {
+    for (const f of list) { try { await upload(f, cwd, p => $('#upP').style.width = p * 100 + '%'); toast('Завантажено: ' + f.name) } catch (e) { toast('Помилка: ' + e.message) } }
+    $('#upP').style.width = 0; load();
+  };
+  $('#upB').onclick = () => $('#up').click(); $('#up').onchange = e => send([...e.target.files]);
+  const dz = $('#fdrop'); dz.onclick = () => $('#up').click();
+  dz.ondragover = e => { e.preventDefault(); dz.classList.add('over') }; dz.ondragleave = () => dz.classList.remove('over');
+  dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); send([...e.dataTransfer.files]) };
+  $('#mk').onclick = async () => { const n = prompt('Назва теки'); if (n) { await post('/api/fs/mkdir?path=' + encodeURIComponent((cwd === '/' ? '' : cwd) + '/' + n), ''); load() } };
+  load();
+}
+
+function conv() { initConverter($('#main'), (file, dir) => upload(file, dir)) }
+
+// ─── Wi-Fi ───
+async function wifi() {
+  const st = async () => {
+    const s = (await api('/api/status')).wifi;
+    $('#wRadio').checked = s.radio; $('#wAp').checked = s.ap;
+    $('#wState').innerHTML = s.state == 3 ? `Підключено до <b>${esc(s.ssid)}</b> · ${s.ip} · ${s.rssi} dBm` : s.state == 2 ? 'Підключення до ' + esc(s.ssid) + '…' : s.state == 4 ? 'Не вдалося підключитись' : 'Не підключено';
+    if (s.ap) $('#wState').innerHTML += `<br>Точка доступу <b>${esc(s.apSsid)}</b> · ${s.apIp}`;
+  };
+  $('#wRadio').onchange = e => post('/api/wifi/radio?on=' + (e.target.checked ? 1 : 0), '').then(st);
+  $('#wAp').onchange = e => post('/api/wifi/ap?on=' + (e.target.checked ? 1 : 0), '').then(st);
+  $('#wDis').onclick = () => post('/api/wifi/disconnect', '').then(st);
+  const scan = async start => {
+    const r = await api('/api/wifi/scan' + (start ? '?start=1' : ''));
+    const l = $('#wList'); l.innerHTML = r.scanning && !r.nets.length ? '<p class="sub">Сканую…</p>' : '';
+    r.nets.forEach(n => {
+      const d = document.createElement('div');
+      const bars = n.rssi > -55 ? '▂▄▆█' : n.rssi > -67 ? '▂▄▆' : n.rssi > -78 ? '▂▄' : '▂';
+      d.innerHTML = `<span class="ico">${n.open ? '📶' : '🔒'}</span><span class="n">${esc(n.ssid)}</span><span class="sub">${bars} ${n.rssi} · к.${n.ch}${n.saved ? ' · ★' : ''}</span>`;
+      d.onclick = async () => { let p = null; if (!n.open && !n.saved) { p = prompt('Пароль для ' + n.ssid); if (p === null) return } await post(`/api/wifi/connect?ssid=${encodeURIComponent(n.ssid)}${p !== null ? '&pass=' + encodeURIComponent(p) : ''}`, ''); toast('Підключаюсь…') };
+      l.append(d);
+    });
+    if (r.scanning) setTimeout(() => scan(false), 900);
+  };
+  $('#wScan').onclick = () => scan(true);
+  st(); timers.push(setInterval(st, 2500)); scan(false);
+}
+
+// ─── ІЧ ───
+async function ir() {
+  const l = await api('/api/ir/list');
+  $('#irs').innerHTML = l.length ? '' : '<div class="card sub">Поки немає пультів.</div>';
+  l.forEach(r => {
+    const c = document.createElement('div'); c.className = 'card'; c.style.marginBottom = '12px';
+    c.innerHTML = `<h2>${esc(r.file.replace(/\.ir$/, ''))}</h2><div class="irb"></div>`;
+    r.buttons.forEach((b, i) => { const x = document.createElement('button'); x.innerHTML = `${esc(b.name)}<br><span class="sub">${esc(b.proto)}</span>`; x.onclick = () => post(`/api/ir/send?file=${encodeURIComponent(r.file)}&idx=${i}`, '').catch(e => toast(e.message)); $('.irb', c).append(x) });
+    $('#irs').append(c);
+  });
+}
+
+// ─── звук, LED ───
+async function sound() {
+  const s = await api('/api/settings');
+  $('#thSel').innerHTML = s.themes.map(t => `<option ${t == s.theme ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  $('#thSel').onchange = e => post('/api/settings', { theme: e.target.value }).then(() => toast('Тему застосовано'));
+  $('#rtP').onclick = () => post('/api/sound/play', $('#rt').value).catch(e => toast(e.message));
+  $('#thUp').onclick = () => $('#thF').click();
+  $('#thF').onchange = async e => { await upload(e.target.files[0], '/themes'); toast('Тему завантажено'); sound() };
+}
+async function led() {
+  const s = await api('/api/settings');
+  $('#ledC').oninput = e => post('/api/led', { color: e.target.value });
+  $('#ledOff').onclick = () => post('/api/led', { off: true });
+  s.ledEffects.forEach((n, i) => { const b = document.createElement('button'); b.textContent = n; b.onclick = () => post('/api/led', { effect: i }); $('#fx').append(b) });
+}
+
+// ─── налаштування ───
+const SETS = [
+  ['Екран', [['brightness', 'Яскравість', 'range', 50, 255], ['invert', 'Інверсія', 'bool'], ['dispSpeed', 'Швидкість шини', ['400 кГц', '800 кГц', '1 МГц']], ['fpsCap', 'Ліміт кадрів', ['30', '60', 'Без ліміту']], ['showFps', 'Показувати FPS', 'bool'], ['animSpeed', 'Анімації', ['Плавні', 'Звичайні', 'Швидкі', 'Вимкнено']], ['sleep', 'Заставка, с (0 — ніколи)', 'num']]],
+  ['Звук', [['volume', 'Гучність', 'range', 0, 5], ['audioOut', 'Вихід', ['Буззер', 'AUX', 'Обидва']], ['bootSound', 'Звук запуску', 'bool']]],
+  ['Світлодіод', [['led', 'RGB-світлодіод', 'bool'], ['ledBrightness', 'Яскравість', 'range', 5, 255], ['d2', 'Світлодіод плати', 'bool']]],
+  ['Мережа і час', [['autoConnect', 'Автопідключення', 'bool'], ['apOnBoot', 'Точка доступу при старті', 'bool'], ['apSsid', 'Назва точки', 'text'], ['apPass', 'Пароль точки (8+)', 'pass'], ['city', 'Місто для погоди', 'text'], ['tz', 'Часовий пояс (UTC+)', 'num'], ['dst', 'Літній час', 'bool']]],
+  ['Керування', [['keyRepeat', 'Автоповтор', ['Повільно', 'Звичайно', 'Швидко']], ['vibration', 'Тактильні кліки', 'bool'], ['irFilter', 'Фільтр шуму ІЧ', 'bool']]],
+];
+async function settings() {
+  const s = await api('/api/settings');
+  const save = (k, v) => post('/api/settings', { [k]: v }).then(() => toast('Збережено')).catch(e => toast(e.message));
+  SETS.forEach(([title, items]) => {
+    const c = document.createElement('div'); c.className = 'card'; c.innerHTML = `<h2>${title}</h2>`;
+    items.forEach(([k, n, t, a, b]) => {
+      const r = document.createElement('div'); r.className = 'set'; r.innerHTML = `<span>${n}</span>`;
+      let inp;
+      if (t === 'bool') { const l = document.createElement('label'); l.className = 'sw'; l.innerHTML = '<input type="checkbox"><span></span>'; inp = l.firstChild; inp.checked = !!s[k]; inp.onchange = () => save(k, inp.checked); r.append(l) }
+      else if (Array.isArray(t)) { inp = document.createElement('select'); inp.innerHTML = t.map((o, i) => `<option value="${i}">${o}</option>`).join(''); inp.value = s[k]; inp.onchange = () => save(k, +inp.value); r.append(inp) }
+      else if (t === 'range') { inp = document.createElement('input'); inp.type = 'range'; inp.min = a; inp.max = b; inp.value = s[k]; inp.style.width = '120px'; inp.style.flex = 'none'; inp.onchange = () => save(k, +inp.value); r.append(inp) }
+      else { inp = document.createElement('input'); inp.type = t === 'pass' ? 'password' : t === 'num' ? 'number' : 'text'; inp.value = t === 'pass' ? '' : s[k] ?? ''; inp.placeholder = t === 'pass' && s.apPassSet ? '••••••••' : ''; inp.style.width = '150px'; inp.onchange = () => save(k, t === 'num' ? +inp.value : inp.value); r.append(inp) }
+      c.append(r);
+    });
+    $('#sets').append(c);
+  });
+}
+
+async function sys() {
+  const s = await api('/api/status');
+  $('#sysInfo').innerHTML = `<h2>Voltix ${s.version}</h2><div class="set"><span>RAM вільно</span><b>${(s.heap / 1024 | 0)} / ${(s.heapTotal / 1024 | 0)} КБ</b></div>
+  <div class="set"><span>Файли</span><b>${size(s.fsUsed)} / ${size(s.fsTotal)}</b></div><div class="set"><span>Температура чипа</span><b>${s.temp} °C</b></div>
+  <div class="set"><span>Працює</span><b>${Math.floor(s.uptime / 3600)} год ${Math.floor(s.uptime / 60) % 60} хв</b></div><div class="set"><span>Кадри екрана</span><b>${s.fps} к/с</b></div>`;
+  $('#reboot').onclick = () => confirm('Перезапустити приставку?') && post('/api/reboot', '').then(() => toast('Перезапуск…'));
+}
+
+if (location.search.includes('static')) document.documentElement.classList.add('static');   // для скриншотів
+go(location.hash.slice(1) || 'home');
+</script>
+</body></html>

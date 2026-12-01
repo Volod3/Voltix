@@ -112,8 +112,10 @@ static void runRemotes() {
   else uiListDraw(btnL, btnItem);
   if (millis() - sentT < 700) {
     // анімація відправки у правому куті поверх списку
-    u8g2.setDrawColor(0); u8g2.drawBox(98, 14, 30, 40); u8g2.setDrawColor(1);
-    drawTxAnim(113, 34, millis() - sentT);
+    u8g2.setDrawColor(0); u8g2.drawBox(96, 13, 32, 51); u8g2.setDrawColor(1);
+    u8g2.setClipWindow(96, 13, 127, 63);
+    drawTxAnim(112, 42, millis() - sentT);
+    u8g2.setMaxClipWindow();
   }
   u8g2.sendBuffer();
 }
