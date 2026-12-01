@@ -159,7 +159,23 @@ static void scSettings() {
   simPress(BTN_B, st); simFrame(st, 10); simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_A, st); simFrame(st, 30); simSnap("set_10_system");
 }
 
+void appAboutRun();
+static void ab() { appAboutRun(); }
+static void scAbout() {
+  currentMode = MODE_INFORMATION; simFrame(ab, 8); simSnap("about_01_logo_anim");
+  simFrame(ab, 60); simSnap("about_02_logo");
+  for (int i = 0; i < 4; i++) simPress(BTN_A, ab); simFrame(ab, 10); simSnap("about_03_taps");
+  simPress(BTN_RIGHT, ab); simFrame(ab, 5); simSnap("about_04_swipe");
+  simFrame(ab, 30); simSnap("about_05_device");
+  simPress(BTN_RIGHT, ab); simFrame(ab, 30); simSnap("about_06_net");
+  simPress(BTN_RIGHT, ab); simFrame(ab, 30); simSnap("about_07_keys");
+  simPress(BTN_RIGHT, ab); simFrame(ab, 30); simSnap("about_08_thanks");
+  const uint8_t code[10] = {BTN_UP, BTN_UP, BTN_DOWN, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_LEFT, BTN_RIGHT, BTN_B, BTN_A};
+  for (uint8_t k : code) simPress(k, ab);
+  simFrame(ab, 40); simSnap("about_09_matrix");
+}
+
 void runScenarios(const char* only) {
-  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}, {"set", scSettings}};
+  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}, {"set", scSettings}, {"about", scAbout}};
   for (auto& s : all) if (!only || strstr(s.n, only)) s.f();
 }

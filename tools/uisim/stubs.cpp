@@ -92,3 +92,6 @@ void batteryInvalidate() {}
 int audioListThemes(char n[][24], int) { strcpy(n[0], "default"); strcpy(n[1], "retro"); strcpy(n[2], "soft"); return 3; }
 bool audioLoadTheme(const char*) { return true; }
 void audioSetPins(uint8_t, uint8_t) {}
+#include <WiFi.h>
+WiFiClass WiFi;
+float temperatureRead() { return 47.0f; }

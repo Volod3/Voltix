@@ -24,6 +24,7 @@ struct VoltixSettings {
   uint8_t keyRepeat  = 1;     // 0=повільно 1=звичайно 2=швидко
   bool    irRxFilter = true;  // відсікати шум ІЧ-приймача
   bool    eggsFound[8] = {};  // знайдені пасхалки
+  bool    devMode    = false; // «режим розробника» (7 натискань на версію в About)
 };
 
 extern VoltixSettings vs;

@@ -124,3 +124,9 @@ void navBack();                  // повернутися туди, звідк�
 bool navJustEntered();           // перший кадр після входу в режим
 void navUpdate();                // викликає loop() — переходи між екранами
 GameMode navParent(GameMode m);
+
+// ── Запуск (system/boot.cpp) ─────────────────────────────────────────────────
+void bootRecoveryCheck();        // утримати B при увімкненні — меню відновлення
+void bootIntro();                // заставка
+void bootButtonTest();           // тест кнопок (відновлення, режим розробника)
+extern bool bootSafeMode;
