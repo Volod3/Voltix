@@ -7,7 +7,9 @@ class Adafruit_NeoPixel {
   uint32_t c = 0;
   Adafruit_NeoPixel(int, int, int) {}
   void begin() {} void show() {} void clear() { c = 0; }
-  void setBrightness(uint8_t) {} void setPin(int) {} void updateLength(int) {}
+  uint8_t br = 255;
+  void setBrightness(uint8_t b) { br = b; }
+  uint8_t getBrightness() const { return br; } void setPin(int) {} void updateLength(int) {}
   void setPixelColor(int, uint32_t v) { c = v; }
   void setPixelColor(int, uint8_t r, uint8_t g, uint8_t b) { c = Color(r, g, b); }
   static uint32_t Color(uint8_t r, uint8_t g, uint8_t b) { return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b; }

@@ -6,6 +6,13 @@
 
 uint32_t simNowMs = 1000;
 bool simPins[64];
+uint32_t simMillis() { return simNowMs; }
+uint32_t simMicros() { return simNowMs * 1000; }
+void simDelay(uint32_t ms) { simNowMs += ms; }
+int simDigitalRead(int p) { return (p >= 0 && p < 64 && simPins[p]) ? LOW : HIGH; }
+void simDigitalWrite(int, int) {}
+int simAnalogRead(int) { return 2400; }
+void simRestart() { exit(0); }
 HardwareSerial Serial;
 TwoWire Wire;
 SPIClass SPI;

@@ -239,123 +239,6 @@ void audioStop() { stopReq = true; }
 bool audioBusy() { return busyFlag || (q && uxQueueMessagesWaiting(q)); }
 void audioHold(uint16_t f) { holdFreq = (vol ? f : 0); }
 
-// ── RTTTL ────────────────────────────────────────────────────────────────────
-static const uint16_t NOTE_C4[12] = {262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494};
-
-bool audioPlayRtttl(const char* s) {
-  if (!s || vol == 0) return false;
-  const char* p = strchr(s, ':');
-  if (!p) return false;
-  p++;
-  int defD = 4, defO = 6, bpm = 63;
-  while (*p && *p != ':') {
-    while (*p == ' ' || *p == ',') p++;
-    char k = tolower(*p);
-    if (k && p[1] == '=') {
-      int v = atoi(p + 2);
-      if (k == 'd' && v > 0) defD = v;
-      else if (k == 'o' && v >= 3 && v <= 8) defO = v;
-      else if (k == 'b' && v > 0) bpm = v;
-      p += 2; while (isdigit((unsigned char)*p)) p++;
-    } else if (*p && *p != ':') p++;
-  }
-  if (*p != ':') return false;
-  p++;
-  uint32_t whole = 60000UL * 4 / bpm;
-  while (*p) {
-    while (*p == ' ' || *p == ',') p++;
-    if (!*p) break;
-    int d = 0; while (isdigit((unsigned char)*p)) d = d * 10 + (*p++ - '0');
-    if (!d) d = defD;
-    char n = tolower(*p); if (!n) break; p++;
-    int idx = -1;
-    switch (n) { case 'c': idx = 0; break; case 'd': idx = 2; break; case 'e': idx = 4; break;
-                 case 'f': idx = 5; break; case 'g': idx = 7; break; case 'a': idx = 9; break;
-                 case 'b': case 'h': idx = 11; break; case 'p': idx = -1; break; default: return false; }
-    if (*p == '#') { if (idx >= 0) idx++; p++; }
-    uint32_t dur = whole / d;
-    if (*p == '.') { dur += dur / 2; p++; }
-    int o = defO; if (isdigit((unsigned char)*p)) o = *p++ - '0';
-    if (*p == '.') { dur += dur / 2; p++; }
-    if (idx < 0) audioRest(dur);
-    else {
-      if (idx == 12) { idx = 0; o++; }
-      uint32_t f = NOTE_C4[idx];
-      if (o > 4) f <<= (o - 4); else if (o < 4) f >>= (4 - o);
-      // невелика пауза між нотами, щоб однакові ноти не зливались
-      uint16_t gap = dur > 40 ? 8 : 0;
-      audioTone((uint16_t)f, dur - gap);
-      if (gap) audioRest(gap);
-    }
-  }
-  return true;
-}
-
-// ── Теми ─────────────────────────────────────────────────────────────────────
-static const char* const EV_KEYS[SND_EVENT_COUNT] = {
-  "nav", "select", "back", "error", "success", "boot", "notify", "alarm", "on", "off", "key", "shutter"};
-
-static const char* const DEFAULT_THEME[SND_EVENT_COUNT] = {
-  "n:d=64,o=7,b=200:d",
-  "s:d=32,o=7,b=200:g,32b",
-  "b:d=32,o=6,b=200:g,32d",
-  "e:d=16,o=4,b=160:c,16p,8c",
-  "o:d=16,o=6,b=180:c,e,g,8c7",
-  "v:d=16,o=5,b=140:c,e,g,c6,8p,4g6",
-  "t:d=16,o=6,b=160:e,g",
-  "a:d=8,o=6,b=180:c7,e,c7,e,c7,e,4p,c7,e,c7,e,c7,e",
-  "1:d=32,o=6,b=200:c,g",
-  "0:d=32,o=6,b=200:g,c",
-  "k:d=64,o=7,b=200:a",
-  "c:d=64,o=5,b=200:c6,g,c,16p",
-};
-
-static String themeEv[SND_EVENT_COUNT];
-static char themeName[24] = "default";
-
-bool audioLoadTheme(const char* name) {
-  for (int i = 0; i < SND_EVENT_COUNT; i++) themeEv[i] = "";
-  strlcpy(themeName, "default", sizeof(themeName));
-  if (!name || !*name || !strcmp(name, "default")) return true;
-  String path = String("/themes/") + name + ".thm";
-  File f = LittleFS.open(path, "r");
-  if (!f) return false;
-  while (f.available()) {
-    String l = f.readStringUntil('\n'); l.trim();
-    if (!l.length() || l[0] == '#') continue;
-    int eq = l.indexOf('='); if (eq < 1) continue;
-    String k = l.substring(0, eq); k.trim(); k.toLowerCase();
-    String v = l.substring(eq + 1); v.trim();
-    for (int i = 0; i < SND_EVENT_COUNT; i++)
-      if (k == EV_KEYS[i]) themeEv[i] = v.indexOf(':') >= 0 ? v : String("x:") + v;
-  }
-  f.close();
-  strlcpy(themeName, name, sizeof(themeName));
-  return true;
-}
-const char* audioThemeName() { return themeName; }
-
-int audioListThemes(char names[][24], int max) {
-  int n = 0;
-  if (n < max) strlcpy(names[n++], "default", 24);
-  File d = LittleFS.open("/themes");
-  if (!d) return n;
-  for (File f = d.openNextFile(); f && n < max; f = d.openNextFile()) {
-    String s = f.name();
-    int sl = s.lastIndexOf('/'); if (sl >= 0) s = s.substring(sl + 1);
-    if (s.endsWith(".thm")) { s.remove(s.length() - 4); strlcpy(names[n++], s.c_str(), 24); }
-  }
-  return n;
-}
-
-void audioEvent(SoundEvent ev) {
-  if (ev >= SND_EVENT_COUNT || vol == 0) return;
-  // навігація не має накопичуватись у черзі при швидкому гортанні
-  if ((ev == SND_NAV || ev == SND_KEY) && uxQueueMessagesWaiting(q) > 2) return;
-  const char* s = themeEv[ev].length() ? themeEv[ev].c_str() : DEFAULT_THEME[ev];
-  audioPlayRtttl(s);
-}
-
 // ── WAV API ──────────────────────────────────────────────────────────────────
 bool audioPlayWav(const char* path) {
   if (!wantAux()) return false;
@@ -379,3 +262,5 @@ uint8_t audioLevel() { return level; }
 uint16_t audioCurrentFreq() { return curFreq; }
 void audioWavStop() { audioStop(); }
 void audioReclaimPins() { buzAttached = false; }
+
+int audioQueued() { return q ? uxQueueMessagesWaiting(q) : 0; }

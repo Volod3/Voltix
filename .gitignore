@@ -6,3 +6,7 @@
 tools/uisim/build/
 tools/uisim/out/
 tools/uisim/fs/
+tools/emulator/build/
+tools/emulator/data/
+tools/emulator/shots/
+tools/emulator/__pycache__/

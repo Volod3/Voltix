@@ -100,6 +100,7 @@ bool audioPlayWav(const char*) { return true; } bool audioWavPlaying() { return 
 uint32_t audioWavPosMs() { return 63000; } uint32_t audioWavLenMs() { return 182000; }
 uint8_t audioLevel() { return 180; } uint16_t audioCurrentFreq() { return 880; } void audioWavStop() {}
 #include "../../src/system/ir.h"
+#include <IRrecv.h>
 int irLoadRemote(const char*, IrSignal* o, int) {
   const char* n[4] = {"Power", "Vol +", "Vol -", "Канал +"}; const char* p[4] = {"NEC", "NEC", "NEC", "Samsung32"};
   for (int i = 0; i < 4; i++) { memset(&o[i], 0, sizeof(IrSignal)); strcpy(o[i].name, n[i]); strcpy(o[i].protocol, p[i]); }
@@ -117,3 +118,10 @@ bool irRxPoll(IrCapture& c) {
 }
 bool irSaveCapture(const char*, const char*, const IrCapture&) { return true; }
 ToolMode toolMode = TOOL_MENU; void legacyToolStart(int) {} bool legacyToolRun() { return false; } void bootButtonTest() {}
+volatile bool emuBleConnected = false;
+void emuIrCarrier(bool) {}
+bool emuIrPoll(decode_results*) { return false; }
+void emuIrSent(const char*) {}
+void emuWireTx(uint8_t, const uint8_t*, size_t) {}
+bool emuWirePresent(uint8_t a) { return a == 0x3C; }
+void emuEepromCommit() {}

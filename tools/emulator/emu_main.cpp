@@ -1,0 +1,203 @@
+// GameOS — емулятор: справжня прошивка, зібрана для ПК (build.sh → build/libgameos.so)
+// ──────────────────────────────────────────────────────────────────────────────
+// Керує нею Python (emulator.py — вікно в браузері, shoot.py — знімки за сценарієм)
+// через C-функції emu_* нижче. Два режими часу:
+//   реальний  — прошивка крутиться у своєму потоці, як на залізі;
+//   віртуальний — час іде лише в emu_run(), натискання розкладені за часом заздалегідь
+//                 (кадри однакові при кожному запуску — зручно для перевірок).
+#include "../../src/voltix.h"
+#include <Wire.h>
+#include <SPI.h>
+#include <WiFi.h>
+#include <Preferences.h>
+#include <NimBLEDevice.h>
+#include <IRrecv.h>
+#include <thread>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <vector>
+#include <fstream>
+#include <sstream>
+
+void setup();
+void loop();
+extern uint8_t builtinPin;
+
+// ── глобальні об'єкти «заліза» ───────────────────────────────────────────────
+HardwareSerial Serial;
+TwoWire Wire;
+SPIClass SPI;
+EEPROMClass EEPROM;
+FSClass LittleFS;
+EspClass ESP;
+WiFiClass WiFi;
+std::string simFsRoot = "fs";
+volatile bool emuBleConnected = false;
+
+static std::string dataDir;
+static bool realtime = true;
+static std::atomic<bool> running{false};
+static std::thread fw;
+static const auto T0 = std::chrono::steady_clock::now();
+static std::atomic<uint64_t> vus{0};           // віртуальний час, мкс
+static std::atomic<uint8_t> keys{0};           // біт на кнопку: ↑ ↓ ← → A B
+static const uint8_t PINS[6] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B};
+struct KeyEv { uint64_t at; uint8_t idx; bool down; };
+static std::vector<KeyEv> sched; static std::mutex schedMu;
+static std::atomic<int> battery{76};
+static std::atomic<int> contrast{255};
+static std::atomic<bool> inverted{false}, sleeping{false}, d2{false};
+static std::atomic<bool> irCarrier{false};
+static char irLast[16] = "";
+static std::atomic<uint32_t> irSentAt{0};
+struct EmuRestart {};
+
+// ── час ──────────────────────────────────────────────────────────────────────
+static uint64_t nowUs() {
+  if (realtime) return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - T0).count() + 1000000;
+  return vus += 3;                              // кожен запит часу — «кроки процесора», цикли не зависають
+}
+uint32_t simMillis() { return (uint32_t)(nowUs() / 1000); }
+uint32_t simMicros() { return (uint32_t)nowUs(); }
+void simDelay(uint32_t ms) {
+  if (!running) throw EmuRestart();             // зупинка емулятора посеред довгої дії
+  if (realtime) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+  else vus += (uint64_t)ms * 1000;
+}
+
+// ── піни ─────────────────────────────────────────────────────────────────────
+static void applySched() {
+  if (realtime || sched.empty()) return;
+  std::lock_guard<std::mutex> l(schedMu);
+  uint64_t t = vus;
+  for (auto it = sched.begin(); it != sched.end();) {
+    if (it->at <= t) { if (it->down) keys |= 1 << it->idx; else keys &= ~(1 << it->idx); it = sched.erase(it); }
+    else ++it;
+  }
+}
+int simDigitalRead(int pin) {
+  applySched();
+  for (int i = 0; i < 6; i++) if (PINS[i] == pin) return (keys >> i & 1) ? LOW : HIGH;
+  return HIGH;
+}
+void simDigitalWrite(int pin, int v) { if (pin == builtinPin) d2 = v; }
+int simAnalogRead(int pin) {
+  if (pin == BAT_ADC) {                         // напруга акумулятора за рівнем заряду з панелі
+    float pct = battery / 100.0f;
+    float v = pct >= 0.8f ? 4.0f + (pct - 0.8f) : pct >= 0.6f ? 3.8f + (pct - 0.6f) : pct >= 0.3f ? 3.6f + (pct - 0.3f) * 0.667f : 3.4f + pct * 0.667f;
+    return (int)(v / (3.3f * 2 * 1.067f) * 4095);
+  }
+  return 1800 + rand() % 20;
+}
+void simRestart() { throw EmuRestart(); }
+float temperatureRead() { return 46.5f + (rand() % 20) / 10.0f; }
+
+// ── I2C: розбір команд SH1106 ────────────────────────────────────────────────
+void emuWireTx(uint8_t addr, const uint8_t* b, size_t n) {
+  if (addr != 0x3C || n < 2) return;
+  if (b[0] != 0x00 && b[0] != 0x80) return;     // 0x40 — дані кадру
+  for (size_t i = 1; i < n; i++) {
+    uint8_t c = b[i];
+    if (c == 0x81 && i + 1 < n) contrast = b[++i];
+    else if (c == 0xA6) inverted = false;
+    else if (c == 0xA7) inverted = true;
+    else if (c == 0xAE) sleeping = true;
+    else if (c == 0xAF) sleeping = false;
+  }
+}
+bool emuWirePresent(uint8_t a) { return a == 0x3C; }
+
+// ── ІЧ ───────────────────────────────────────────────────────────────────────
+void emuIrCarrier(bool on) { irCarrier = on; if (on) irSentAt = simMillis(); }
+void emuIrSent(const char* what) { strlcpy(irLast, what, sizeof irLast); irSentAt = simMillis(); }
+static std::atomic<int> irPending{0};
+bool emuIrPoll(decode_results* r) {
+  int k = irPending.exchange(0);
+  if (!k) return false;
+  *r = decode_results();
+  if (k == 1) { r->decode_type = NEC; r->value = 0x20DF10EF; r->address = 0x04; r->command = 0x08; r->bits = 32; r->rawlen = 67; }
+  else { r->decode_type = UNKNOWN; r->rawlen = 99; }
+  return true;
+}
+
+// ── збереження між запусками ─────────────────────────────────────────────────
+static std::string path(const char* f) { return dataDir + "/" + f; }
+void emuEepromCommit() { std::ofstream o(path("eeprom.bin"), std::ios::binary); o.write((const char*)EEPROM.d, sizeof EEPROM.d); }
+static void loadState() {
+  std::ifstream e(path("eeprom.bin"), std::ios::binary); if (e) e.read((char*)EEPROM.d, sizeof EEPROM.d);
+  std::ifstream p(path("prefs.txt"));
+  std::string k, hex;
+  while (p >> k >> hex) { std::vector<uint8_t> v; for (size_t i = 0; i + 1 < hex.size(); i += 2) v.push_back(std::stoi(hex.substr(i, 2), nullptr, 16)); Preferences::db()[k] = v; }
+}
+static void savePrefs() {
+  std::ofstream o(path("prefs.txt"));
+  for (auto& kv : Preferences::db()) { o << kv.first << ' '; char h[3]; for (uint8_t b : kv.second) { snprintf(h, 3, "%02x", b); o << h; } if (kv.second.empty()) o << "00"; o << '\n'; }
+}
+
+// ── потік прошивки ───────────────────────────────────────────────────────────
+static void firmware() {
+  while (running) {
+    try {
+      setup();
+      while (running) {
+        loop();
+        if (NimBLEDevice::srv()) NimBLEDevice::srv()->poll();
+        static uint32_t saveT = 0;
+        if (simMillis() - saveT > 2000) { saveT = simMillis(); savePrefs(); }
+      }
+    } catch (EmuRestart&) {
+      savePrefs();
+      if (running) fprintf(stderr, "[emu] restart\n");
+    }
+  }
+}
+
+extern "C" {
+int emu_start(const char* dir, int rt) {
+  if (running) return 0;
+  dataDir = dir; realtime = rt;
+  simFsRoot = dataDir + "/fs";
+  mkdir(dataDir.c_str(), 0755); mkdir(simFsRoot.c_str(), 0755);
+  loadState();
+  running = true;
+  if (realtime) fw = std::thread(firmware);
+  return 1;
+}
+void emu_stop() { running = false; if (fw.joinable()) fw.join(); savePrefs(); }
+
+// Віртуальний режим: прокрутити прошивку на ms мілісекунд
+static bool vStarted = false;
+void emu_run(int ms) {
+  uint64_t until = vus + (uint64_t)ms * 1000;
+  try {
+    if (!vStarted) { vStarted = true; setup(); }
+    while (vus < until) { loop(); if (NimBLEDevice::srv()) NimBLEDevice::srv()->poll(); }
+  } catch (EmuRestart&) { vStarted = false; }
+}
+// Натиснути/відпустити кнопку: idx 0..5 = ↑ ↓ ← → A B; delayMs — через скільки (віртуальний режим)
+void emu_key(int idx, int down, int delayMs) {
+  if (idx < 0 || idx > 5) return;
+  if (realtime || delayMs <= 0) { if (down) keys |= 1 << idx; else keys &= ~(1 << idx); return; }
+  std::lock_guard<std::mutex> l(schedMu);
+  sched.push_back({vus + (uint64_t)delayMs * 1000, (uint8_t)idx, (bool)down});
+}
+uint32_t emu_frame(uint8_t* out) { memcpy(out, u8g2.lastFrame(), 1024); return u8g2.frameSeq(); }
+void emu_set(const char* what, int v) {
+  if (!strcmp(what, "battery")) battery = v;
+  else if (!strcmp(what, "ble")) emuBleConnected = v;
+  else if (!strcmp(what, "ir")) irPending = v;
+  else if (!strcmp(what, "home")) { currentMode = MODE_MENU; toolMode = TOOL_MENU; keys = 0; }
+}
+int emu_state(char* out, int n) {
+  uint32_t c = 0;
+#if CFG_USE_NEOPIXEL
+  c = strip.getPixelColor(0);
+#endif
+  return snprintf(out, n,
+    "{\"led\":[%u,%u,%u],\"contrast\":%d,\"invert\":%d,\"sleep\":%d,\"tone\":%u,\"d2\":%d,\"mode\":%d,\"fps\":%u,\"battery\":%d,\"ble\":%d,\"ir\":%d,\"irLast\":\"%s\",\"t\":%u}",
+    (unsigned)(c >> 16 & 255), (unsigned)(c >> 8 & 255), (unsigned)(c & 255), (int)contrast, (int)inverted, (int)sleeping,
+    audioCurrentFreq(), (int)d2, (int)currentMode, u8g2.fps(), (int)battery, (int)emuBleConnected,
+    (int)(simMillis() - irSentAt < 300), irLast, simMillis());
+}
+}

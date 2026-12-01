@@ -7,6 +7,7 @@ class EEPROMClass {
   bool begin(size_t) { return true; }
   uint8_t read(int a) { return d[a & 511]; }
   void write(int a, uint8_t v) { d[a & 511] = v; }
-  bool commit() { return true; }
+  bool commit();
 };
 extern EEPROMClass EEPROM;
+inline bool EEPROMClass::commit() { extern void emuEepromCommit(); emuEepromCommit(); return true; }
