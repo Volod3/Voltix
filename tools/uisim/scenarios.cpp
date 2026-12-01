@@ -175,7 +175,27 @@ static void scAbout() {
   simFrame(ab, 40); simSnap("about_09_matrix");
 }
 
+void appFilesRun();
+static void fs() { appFilesRun(); }
+static void scFiles() {
+  currentMode = MODE_FILES; simFrame(fs, 30); simSnap("files_01_root");
+  simPress(BTN_DOWN, fs); simPress(BTN_A, fs); simFrame(fs, 30); simSnap("files_02_images");
+  simPress(BTN_DOWN, fs); simPress(BTN_A, fs); simFrame(fs, 30); simSnap("files_03_bmp_photo");
+  simPress(BTN_LEFT, fs); simFrame(fs, 30); simSnap("files_04_vxi");
+  simPress(BTN_B, fs); simFrame(fs, 10); simPress(BTN_B, fs); simFrame(fs, 20);
+  simPress(BTN_UP, fs); simPress(BTN_A, fs); simFrame(fs, 10); simPress(BTN_A, fs); simFrame(fs, 40); simSnap("files_05_text");
+  simPress(BTN_A, fs); simPress(BTN_RIGHT, fs); simFrame(fs, 30); simSnap("files_06_text_big");
+  simPress(BTN_B, fs); simFrame(fs, 10); simPress(BTN_B, fs); simFrame(fs, 20);
+  for (int i = 0; i < 4; i++) simPress(BTN_DOWN, fs);
+  simPress(BTN_A, fs); simFrame(fs, 10); simPress(BTN_A, fs); simFrame(fs, 37); simSnap("files_07_video");
+  simPress(BTN_A, fs); simFrame(fs, 10); simSnap("files_08_video_paused");
+  simPress(BTN_B, fs); simFrame(fs, 10); simPress(BTN_B, fs); simFrame(fs, 20);
+  simPress(BTN_UP, fs); simPress(BTN_A, fs); simFrame(fs, 10); simPress(BTN_A, fs); simFrame(fs, 30); simSnap("files_09_music");
+  simPress(BTN_B, fs); simFrame(fs, 10);
+  simHold(BTN_A, fs, 45); simFrame(fs, 20); simSnap("files_10_context_menu");
+}
+
 void runScenarios(const char* only) {
-  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}, {"set", scSettings}, {"about", scAbout}};
+  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}, {"set", scSettings}, {"about", scAbout}, {"files", scFiles}};
   for (auto& s : all) if (!only || strstr(s.n, only)) s.f();
 }

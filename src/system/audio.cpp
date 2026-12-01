@@ -22,6 +22,8 @@ static volatile uint8_t buzPinV = 5, auxPinV = 15;
 static volatile bool stopReq = false;
 static volatile uint16_t holdFreq = 0;
 static volatile bool busyFlag = false;
+static volatile uint8_t level = 0;
+static volatile uint16_t curFreq = 0;
 
 // ── AUX (I2S PDM) ─────────────────────────────────────────────────────────────
 static bool auxOn = false;
@@ -158,6 +160,7 @@ static void audioTask(void*) {
       }
     }
     uint16_t f = noteOn ? cur.freq : holdFreq;
+    curFreq = f;
     busyFlag = noteOn || wavOn || uxQueueMessagesWaiting(q) > 0;
 
     // буззер — просто частота
@@ -196,9 +199,13 @@ static void audioTask(void*) {
         for (int i = 0; i < n; i++) { int16_t v = volScale(renderTone(f)); buf[2*i] = v; buf[2*i+1] = v; }
       }
       if (n > 0) {
+        int pk = 0;
+        for (int i = 0; i < n; i += 4) { int a = abs(buf[2 * i]); if (a > pk) pk = a; }
+        level = (uint8_t)min(255, pk >> 7);
         size_t wr; i2s_write(AUX_PORT, buf, n * 4, &wr, pdMS_TO_TICKS(50));
       }
     } else {
+      level = f ? 120 : 0;
       if (auxOn && !wantAux()) auxStop();
       else if (auxOn) i2s_zero_dma_buffer(AUX_PORT);
       if (noteOn) vTaskDelay(1);
@@ -367,3 +374,7 @@ uint32_t audioWavLenMs() {
   uint32_t bps = wavRate * wavCh * (wavBits / 8);
   return bps ? (uint32_t)((uint64_t)wavDataLen * 1000 / bps) : 0;
 }
+
+uint8_t audioLevel() { return level; }
+uint16_t audioCurrentFreq() { return curFreq; }
+void audioWavStop() { audioStop(); }

@@ -65,5 +65,10 @@ bool audioWavPlaying();
 uint32_t audioWavPosMs();
 uint32_t audioWavLenMs();
 
+// Для візуалізаторів: пік останнього блоку (0..255) і нота, що звучить зараз
+uint8_t audioLevel();
+uint16_t audioCurrentFreq();
+void audioWavStop();
+
 // Тривала нота без автозупинки (для ігор, де звук триває кадр) — 0 = тиша
 void audioHold(uint16_t freqHz);

@@ -78,6 +78,7 @@ class String {
   String& operator+=(char c) { s += c; return *this; }
   bool operator==(const char* o) const { return s == o; }
   bool operator==(const String& o) const { return s == o.s; }
+  bool operator!=(const char* o) const { return s != o; }
   char operator[](unsigned i) const { return i < s.size() ? s[i] : 0; }
   int indexOf(char c, unsigned from = 0) const { auto p = s.find(c, from); return p == std::string::npos ? -1 : (int)p; }
   int indexOf(const char* c, unsigned from = 0) const { auto p = s.find(c, from); return p == std::string::npos ? -1 : (int)p; }

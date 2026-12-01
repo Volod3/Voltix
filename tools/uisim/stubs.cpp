@@ -95,3 +95,7 @@ void audioSetPins(uint8_t, uint8_t) {}
 #include <WiFi.h>
 WiFiClass WiFi;
 float temperatureRead() { return 47.0f; }
+bool irPlayFile(const char*) { return true; }
+bool audioPlayWav(const char*) { return true; } bool audioWavPlaying() { return true; }
+uint32_t audioWavPosMs() { return 63000; } uint32_t audioWavLenMs() { return 182000; }
+uint8_t audioLevel() { return 180; } uint16_t audioCurrentFreq() { return 880; } void audioWavStop() {}

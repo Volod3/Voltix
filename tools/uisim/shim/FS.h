@@ -2,6 +2,7 @@
 #include "Arduino.h"
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 extern std::string simFsRoot;
 class File {
  public:
@@ -49,6 +50,7 @@ class FSClass {
   bool exists(const String& p) { return exists(p.c_str()); }
   bool remove(const char* p) { return ::remove((simFsRoot + p).c_str()) == 0; }
   bool remove(const String& p) { return remove(p.c_str()); }
+  bool rmdir(const char* p) { return ::rmdir((simFsRoot + p).c_str()) == 0; }
   bool mkdir(const char* p) { return ::mkdir((simFsRoot + p).c_str(), 0755) == 0; }
   bool rename(const char* a, const char* b) { return ::rename((simFsRoot + a).c_str(), (simFsRoot + b).c_str()) == 0; }
   bool format() { return true; }
