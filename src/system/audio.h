@@ -1,0 +1,69 @@
+// Voltix — звукова система
+// ──────────────────────────────────────────────────────────────────────────────
+// Звук грає у фоновій задачі FreeRTOS, тому інтерфейс і ігри не чекають на нього.
+//
+// Виходи (Налаштування → Звук → Вихід):
+//   BUZZER — пасивний п'єзо-буззер (меандр через LEDC) на buzPin;
+//   AUX    — лінійний вихід на одному піні: I2S у режимі PDM (1-бітний потік).
+//            Між піном і гніздом потрібен RC-фільтр: 1 кОм послідовно + 10 нФ на GND
+//            (зріз ~16 кГц), далі 10 мкФ послідовно (прибрати постійну складову).
+//   BOTH   — обидва одночасно (AUX грає й WAV-файли, буззер — тільки тони).
+//
+// Формати:
+//   • тон / пауза (audioTone, audioRest) — для системних звуків;
+//   • RTTTL-мелодії ("name:d=4,o=5,b=120:c,e,g") — теми і рингтони;
+//   • WAV PCM 8/16 біт, моно/стерео, до 44.1 кГц — тільки на AUX.
+//
+// Теми звуків: /themes/<назва>.thm — рядки `подія=RTTTL`, див. audioLoadTheme().
+#pragma once
+#include <Arduino.h>
+
+enum AudioOut : uint8_t { AUDIO_OUT_BUZZER = 0, AUDIO_OUT_AUX = 1, AUDIO_OUT_BOTH = 2 };
+
+// Системні події, для яких тема задає звук
+enum SoundEvent : uint8_t {
+  SND_NAV = 0,    // переміщення курсора
+  SND_SELECT,     // вибір
+  SND_BACK,       // назад
+  SND_ERROR,      // помилка
+  SND_SUCCESS,    // успіх (збережено, підключено)
+  SND_BOOT,       // старт системи
+  SND_NOTIFY,     // сповіщення
+  SND_ALARM,      // будильник / таймер
+  SND_TOGGLE_ON,  // перемикач увімкнено
+  SND_TOGGLE_OFF, // перемикач вимкнено
+  SND_KEY,        // клавіша клавіатури
+  SND_SHUTTER,    // знімок / копія
+  SND_EVENT_COUNT
+};
+
+void audioBegin();                       // запускає фонову задачу
+void audioSetVolume(uint8_t vol);        // 0..5 (0 = тиша)
+uint8_t audioVolume();
+void audioSetOutput(AudioOut out);
+AudioOut audioOutput();
+void audioSetPins(uint8_t buzzerPin, uint8_t auxPin);
+
+// Черга: кожен виклик додає ноту; повертається одразу
+void audioTone(uint16_t freqHz, uint16_t ms);
+void audioRest(uint16_t ms);
+void audioStop();                        // очищає чергу і глушить звук
+bool audioBusy();                        // щось грає або чекає в черзі
+
+// Мелодії
+bool audioPlayRtttl(const char* rtttl);  // false — синтаксична помилка
+void audioEvent(SoundEvent ev);          // звук події з поточної теми
+
+// Теми
+bool audioLoadTheme(const char* name);   // "default" — вбудована
+const char* audioThemeName();
+int  audioListThemes(char names[][24], int max);
+
+// WAV (тільки AUX/BOTH)
+bool audioPlayWav(const char* path);
+bool audioWavPlaying();
+uint32_t audioWavPosMs();
+uint32_t audioWavLenMs();
+
+// Тривала нота без автозупинки (для ігор, де звук триває кадр) — 0 = тиша
+void audioHold(uint16_t freqHz);

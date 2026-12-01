@@ -1,0 +1,114 @@
+// Voltix — спільні оголошення системи
+// ──────────────────────────────────────────────────────────────────────────────
+// Сюди підключаються всі модулі: ігри (games/*.cpp), системні файли (system/*.cpp)
+// та ядро (vmain.cpp). Визначення змінних і функцій — у vmain.cpp та system/*.cpp,
+// тут лише extern-оголошення.
+#pragma once
+
+#include <Arduino.h>
+#include <U8g2lib.h>
+#include <EEPROM.h>
+#include <LittleFS.h>
+#include <esp_task_wdt.h>
+#include <math.h>
+#include "config.h"
+#include "system/audio.h"
+#if CFG_USE_NEOPIXEL
+ #include <Adafruit_NeoPixel.h>
+#endif
+
+// ── Режими ────────────────────────────────────────────────────────────────────
+enum GameMode {
+ MODE_MENU, MODE_GAMES, MODE_SETTINGS, MODE_OTHER,
+ MODE_SNAKE, MODE_PONG, MODE_SPACE, MODE_ARKANOID,
+ MODE_HOPPER, MODE_FLAPPY,
+ MODE_CALCULATOR, MODE_TIMER, MODE_STOPWATCH, MODE_BATTERY_INFO, MODE_FLASHLIGHT,
+ MODE_FILES, MODE_FILES_VIEW, MODE_CONNECT, MODE_INFORMATION,
+ MODE_JAMMER, MODE_WIFI
+#if CFG_USE_TOOLS
+ , MODE_TOOLS
+#endif
+};
+
+// ── Дисплей, LED ──────────────────────────────────────────────────────────────
+extern U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2;
+#if CFG_USE_NEOPIXEL
+extern Adafruit_NeoPixel strip;
+#endif
+
+// ── Стан системи ─────────────────────────────────────────────────────────────
+extern GameMode currentMode;
+extern unsigned long exitLockUntil;
+extern unsigned long lastMenuPress;
+extern int gamesMenuIndex;
+extern float gamesMenuPos;
+extern int displayBrightness;
+extern bool vibrationEnabled;
+extern bool ledEnabled;
+extern uint8_t ledBrightness;
+extern uint8_t buzVol;
+extern uint8_t buzPin;
+extern uint32_t _flashDur;
+
+// ── Кнопки, вихід ────────────────────────────────────────────────────────────
+bool btn(uint8_t pin);
+bool checkExit();
+bool isGameMode();
+
+// ── Інтерфейс ────────────────────────────────────────────────────────────────
+void drawBattery();
+float readBattery();
+int getBatteryPercent();
+void drawPageArrows(bool canUp, bool canDown);
+
+// ── LED ──────────────────────────────────────────────────────────────────────
+void setLed(uint8_t r, uint8_t g, uint8_t b);
+void resetLed();
+void ledFlash(uint8_t r, uint8_t g, uint8_t b, uint16_t ms);
+bool ledFlashUpdate();
+void ledEffectCyan();
+void ledEffectRainbow();
+void ledEffectPulse(uint16_t hue);
+void ledEffectStrobe(uint32_t color);
+void ledEffectFire();
+void ledEffectTwinkle();
+void ledEffectLava();
+void ledEffectAurora();
+void ledEffectComet();
+
+// ── Вібро (без мотора — коротким звуком) ─────────────────────────────────────
+void vibro(uint16_t ms);
+void vibroMenu(uint16_t ms);
+void vibroGame(uint16_t ms);
+
+// ── Звуки (system/sounds.cpp) ────────────────────────────────────────────────
+void _menuBeep(uint16_t freq, uint8_t vol, uint8_t ms);
+void menuNavBeep();
+void menuSelectBeep();
+void menuBackBeep();
+void buzTone(uint16_t freq, uint16_t ms);
+void buzOff();
+void buzToneRaw(uint16_t freq);
+void sndSnakeEat();   void sndSnakeDie();   void sndSnakeWin();
+void sndSnakeStart(); void sndSnakeTurn();
+void sndPongWall();   void sndPongPaddle(); void sndPongScore();
+void sndPongLose();   void sndPongStart();
+void sndSpaceShoot(); void sndSpaceKill();  void sndSpaceHit();
+void sndSpaceBreak(); void sndSpaceLevel(); void sndSpaceStart(); void sndSpaceOver();
+void sndArkBrick();   void sndArkBreak();   void sndArkPaddle();  void sndArkWall();
+void sndArkLose();    void sndArkWin();     void sndArkPowerup(); void sndArkPause();
+void sndArkStart();
+void sndCalcKey();    void sndCalcOp();     void sndCalcEqual();  void sndCalcError();
+void sndCalcClear();
+void sndTimerStart(); void sndTimerAlarm(); void sndTimerTick();
+void sndSwStart();    void sndSwStop();     void sndSwReset();
+void sndFlashOn();    void sndFlashOff();
+void sndBatLow();     void sndBatFull();
+
+// ── Ігри (games/*.cpp) ───────────────────────────────────────────────────────
+void gameSnakeReset();    void gameSnakeRun();
+void gamePongReset();     void gamePongRun();
+void gameSpaceInit();     void gameSpaceReset();    void gameSpaceRun();
+void gameArkanoidReset(); void gameArkanoidRun();   int gameArkanoidLives();
+void gameHopperReset();   void gameHopperRun();
+void gameFlappyReset();   void gameFlappyRun();
