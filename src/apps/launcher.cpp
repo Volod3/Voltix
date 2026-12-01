@@ -344,3 +344,6 @@ void launcherGamesRun() {
   }
 }
 void launcherAppsRun() { runList(appsL, APPS, sizeof(APPS) / sizeof(APPS[0]), "Other", ICON_APPS); }
+
+// Скинути позиції курсорів (емулятор перед кожним сценарієм)
+void launcherReset() { mIdx = 0; mPos = 0; topOpen = false; topY = 0; tIdx = 4; tPos = 4; gamesL = UiList(); appsL = UiList(); }

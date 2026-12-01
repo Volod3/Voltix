@@ -15,7 +15,7 @@ struct VoltixSettings {
   bool    bootSound  = true;
   bool    autoConnect = true; // підключатись до збереженої мережі при старті
   bool    apOnBoot   = false; // точка доступу при старті
-  char    apSsid[33] = "Voltix";
+  char    apSsid[33] = "GameOS";
   char    apPass[65] = "12345678";
   char    city[32]   = "";    // для погоди; порожньо — за IP
   int8_t  tzHours    = 2;     // часовий пояс (Київ = +2, влітку +3 — див. dst)

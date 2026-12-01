@@ -1233,6 +1233,14 @@ static String irProtoShort(const decode_results* res) {
 ToolMode toolMode = TOOL_MENU;
 
 // ── IR RX — рахує сигнали, при кожному новому показує код ───────────────────
+void drawTvKillerScreen(int idx, int total, bool running, bool paused);
+void drawGpioScreen(int pin, bool high);
+void drawServoScreen(int pin, int angle);
+void drawLedToolScreen(bool on, const char* effect, int idx, int count, const char* d2, int d2idx, int d2count, uint32_t color);
+void drawLedStripCount(int n);
+void drawLedStripFx(const char* fx, int idx, int cnt, int brightPct, int n);
+void drawMelodyScreen(const char* name, int idx, int cnt, bool playing, int vol, float progress);
+
 void handleIrRx() {
  static unsigned long lk = 0;
  static String proto = "", line1 = "", line2 = "", line3 = "";
@@ -1723,43 +1731,9 @@ void handleTvKiller() {
  }
 #endif
 
- if (now - lastDraw > 100) {
+ if (now - lastDraw > 40) {
  lastDraw = now;
- u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(30, 8, "TV KILLER");
- u8g2.drawHLine(0, 10, 128);
-
- int total = (int)num_EUcodes + (int)num_NAcodes;
- int pct = (total > 0) ? ((int)codeIdx * 100 / total) : 0;
- int prog = (total > 0) ? ((int)codeIdx * 100 / total) : 0; // 0..100
- int barW = prog; // 100px ширина бару
- u8g2.drawFrame(2, 13, 100, 7);
- if (barW > 0) u8g2.drawBox(2, 13, barW, 7);
- char pctBuf[6];
- sprintf(pctBuf, "%d%%", pct);
- u8g2.drawStr(105, 19, pctBuf);
-
- u8g2.setCursor(2, 30);
- if (!running) { u8g2.print("READY  "); }
- else if (paused) { u8g2.print("PAUSED "); }
- else { u8g2.print("SENDING"); }
- u8g2.print(" ");
- u8g2.print(codeIdx);
- u8g2.print("/");
- u8g2.print(total);
-
- u8g2.setFont(u8g2_font_4x6_tf);
- if (!running) {
- u8g2.drawStr(5, 44, "A:start B:exit");
- } else if (paused) {
- u8g2.drawStr(5, 44, "A:pause/stop B:exit");
- } else {
- u8g2.drawStr(5, 44, "A:pause/stop B:exit");
- }
- u8g2.drawStr(5, 54, "A:stop");
-
- drawBattery();
- u8g2.sendBuffer();
+ drawTvKillerScreen(codeIdx, (int)num_EUcodes + (int)num_NAcodes, running, paused);
  }
 
  if (running && !paused) {
@@ -1981,29 +1955,7 @@ void handleGpio16Tool() {
  toolMode = TOOL_MENU; lk = now; delay(400); return;
  }
 
- u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(47, 8, "GPIO");
- u8g2.drawHLine(0, 10, 128);
-
- char pinBuf[8]; sprintf(pinBuf, "GPIO %d", extraPin);
- u8g2.setFont(u8g2_font_10x20_tf);
- int pw = u8g2.getStrWidth(pinBuf);
- u8g2.drawStr((128 - pw) / 2, 36, pinBuf);
-
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(4, 36, "<");
- u8g2.drawStr(120, 36, ">");
-
- u8g2.setFont(u8g2_font_5x7_tf);
- const char* stateStr = gpio16State ? "HIGH" : "LOW";
- int sw = u8g2.getStrWidth(stateStr);
- u8g2.drawStr((128 - sw) / 2, 50, stateStr);
-
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(0, 63, "A:toggle </>:pin B:back");
-
- drawBattery();
- u8g2.sendBuffer();
+ drawGpioScreen(extraPin, gpio16State);
 }
 
 void handleServoTool() {
@@ -2035,17 +1987,7 @@ void handleServoTool() {
  }
  toolMode=TOOL_MENU; lk=now; delay(400); return;
  }
- u8g2.clearBuffer();
- u8g2.setFont(u8g2_font_6x10_tf);
- u8g2.drawStr(2,10,"SERVO");
- char buf[20];
- sprintf(buf,"Pin:%d Ang:%d", servoGpio, servoAngle);
- u8g2.drawStr(2,26,buf);
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(2,50,"A:center");
- u8g2.drawStr(2,58,"< > +/-1");
- drawBattery();
- u8g2.sendBuffer();
+ drawServoScreen(servoGpio, servoAngle);
 }
 
 void handleLedTool() {
@@ -2174,32 +2116,7 @@ void handleLedTool() {
  }
  }
 
- u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(40, 8, "LED CTRL");
- u8g2.drawHLine(0, 10, 128);
-
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(2,22,"WS:");
- u8g2.drawStr(24,22, ledEnabled?"ON ":"OFF");
- const char* cname = ledColorNames[ledColorIndex % ledColorCount];
- u8g2.drawStr(50,22, cname);
-
- u8g2.drawStr(2,33,"D2:");
- u8g2.drawStr(24,33, D2_FX_NAMES[d2Effect]);
-
- u8g2.drawFrame(2,36,124,4);
- int bw=(int)(122.0f*ledColorIndex/(float)(ledColorCount-1));
- if(bw>0) u8g2.drawBox(3,37,bw,2);
-
- u8g2.drawFrame(2,42,124,4);
- int bw2=(int)(122.0f*d2Effect/(float)(D2_FX_COUNT-1));
- if(bw2>0) u8g2.drawBox(3,43,bw2,2);
-
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(0,55,"A:ws </>:color UP/DN:d2");
-
- drawBattery();
- u8g2.sendBuffer();
+ drawLedToolScreen(ledEnabled, ledColorNames[ledColorIndex % ledColorCount], ledColorIndex, ledColorCount, D2_FX_NAMES[d2Effect], d2Effect, D2_FX_COUNT, 0);
 }
 #define LED2_PIN 2
 #define LED2_MAX 60 // максимум пікселів
@@ -2423,23 +2340,7 @@ void handleLed2Tool() {
  toolMode=TOOL_MENU; lk=now; delay(400); return;
  }
 
- u8g2.clearBuffer();
- u8g2.drawBox(0,0,128,10); u8g2.setDrawColor(0);
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(20,8,"LED STRIP");
- u8g2.setDrawColor(1);
-
- u8g2.setFont(u8g2_font_ncenB14_tr);
- char nb[8]; sprintf(nb,"%d",led2Count);
- int nw=u8g2.getStrWidth(nb);
- u8g2.drawStr((128-nw)/2, 40, nb);
-
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(28,52,"pixel(s)");
-
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(0,63,"</>:1 UP/DN:10 A:ok B:back");
- u8g2.sendBuffer();
+ drawLedStripCount(led2Count);
  return;
  }
 
@@ -2457,26 +2358,7 @@ void handleLed2Tool() {
  }
 
  led2RenderFx();
-
- u8g2.clearBuffer();
- u8g2.drawBox(0,0,128,10); u8g2.setDrawColor(0);
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(20,8,"LED STRIP");
- u8g2.setDrawColor(1);
-
- u8g2.setFont(u8g2_font_5x7_tf);
- const char* fn = LED2_FX_NAMES[led2Effect];
- int fw = u8g2.getStrWidth(fn);
- u8g2.drawStr((128-fw)/2, 28, fn);
-
- u8g2.setFont(u8g2_font_4x6_tf);
- char idx[12]; sprintf(idx,"%d/%d", led2Effect+1, LED2_FX_COUNT);
- u8g2.drawStr((128-u8g2.getStrWidth(idx))/2, 39, idx);
-
- char bri[16]; sprintf(bri,"Bright:%d%%", strip2.getBrightness()*100/255);
- u8g2.drawStr((128-u8g2.getStrWidth(bri))/2, 50, bri);
-
- u8g2.sendBuffer();
+ drawLedStripFx(LED2_FX_NAMES[led2Effect], led2Effect, LED2_FX_COUNT, strip2.getBrightness() * 100 / 255, led2Count);
 }
 
 
@@ -2632,9 +2514,9 @@ void handleNrf24Spectrum() {
  u8g2.clearBuffer();
 
  // Заголовок
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(35, 8, "SPECTRUM");
- u8g2.drawHLine(0, 10, 128);
+ u8g2.setFont(u8g2_font_6x10_tf);
+ u8g2.drawStr(2, 9, "2.4 GHz scan");
+ u8g2.drawHLine(0, 11, 128);
 
  // Бари
  for(int g = 0; g < 42; g++) {
@@ -2675,7 +2557,7 @@ void handleNrf24Spectrum() {
  u8g2.drawStr(1,  63, "2.4");
  u8g2.drawStr(44, 63, "2.45");
  u8g2.drawStr(97, 63, "2.5");
-
+ u8g2.drawStr(112, 63, "GHz");
  drawBattery();
  u8g2.sendBuffer();
 }
@@ -2811,15 +2693,9 @@ static bool buzPlaying=false;
 static uint16_t buzNoteIdx=0;
 static unsigned long buzNoteT=0;
 
-static void buzTone(uint16_t freq){
- if(!freq||!buzVol){if(_buzInited)ledcWriteTone(BUZZER_CH,0);return;}
- static const uint8_t D[]={0,8,32,64,128,200};
- ledcSetup(BUZZER_CH,freq,8);
- ledcAttachPin(BUZZER_PIN,BUZZER_CH);
- _buzInited=true;
- ledcWrite(BUZZER_CH,D[buzVol]);
-}
-static void buzStop(){if(!_buzInited)return;ledcWrite(BUZZER_CH,0);ledcWriteTone(BUZZER_CH,0);}
+// нота тягнеться, поки не прийде наступна — через аудіосистему (буззер і AUX)
+static void buzTone(uint16_t freq){ audioHold(buzVol ? freq : 0); }
+static void buzStop(){ audioHold(0); }
 
 void handleBuzzerTool(){
  static unsigned long lk=0;
@@ -2838,25 +2714,7 @@ void handleBuzzerTool(){
   const BzM&m=melodies[buzMelIdx];
   if(now-buzNoteT>=m.d[buzNoteIdx].ms){buzNoteIdx=(buzNoteIdx+1)%m.l;buzNoteT=now;buzTone(m.d[buzNoteIdx].f);}
  }
- u8g2.clearBuffer();
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(43,8,"BUZZER");
- u8g2.drawHLine(0,10,128);
- u8g2.setFont(u8g2_font_6x10_tf);
- const char*mn=melodies[buzMelIdx].n;
- u8g2.drawStr((128-u8g2.getStrWidth(mn))/2,28,mn);
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(4,28,"<");u8g2.drawStr(120,28,">");
- u8g2.drawStr(47,40,buzPlaying?"PLAY":"STOP");
- u8g2.drawStr(2,52,"VOL:");
- u8g2.drawFrame(26,44,62,8);
- int vw=60*buzVol/5;
- if(vw>0)u8g2.drawBox(27,45,vw,6);
- char vb[4];sprintf(vb,"%d",buzVol);u8g2.drawStr(92,52,vb);
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(0,63,"A:play UP/DN:vol <>:song");
- drawBattery();
- u8g2.sendBuffer();
+ drawMelodyScreen(melodies[buzMelIdx].n, buzMelIdx, MELODY_COUNT, buzPlaying, buzVol, buzPlaying ? (float)buzNoteIdx / melodies[buzMelIdx].l : 0);
 }
 
 void handleTools();

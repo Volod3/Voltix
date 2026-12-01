@@ -35,7 +35,7 @@ static void pageLogo(int ox) {
   float in = easeOutBack(min(1.0f, t / 0.6f));
   drawBolt(ox + 10, 12 + (int)((1 - in) * -40), in);
   u8g2.setFont(u8g2_font_logisoso18_tr);
-  const char* name = "VOLTIX";
+  const char* name = "GAMEOS";
   int x = ox + 34;
   // літери «падають» по черзі
   for (int i = 0; name[i]; i++) {
@@ -80,7 +80,7 @@ static void pageNet(int ox) {
   row(ox, 18, "Wi-Fi", s == NET_CONNECTED ? netSsid() : netRadioOn() ? "on, not connected" : "off");
   row(ox, 26, "IP", s == NET_CONNECTED ? netIp().c_str() : "-");
   row(ox, 34, "Hotspot", netApOn() ? netApIp().c_str() : "off");
-  row(ox, 42, "Web", netWebReady() ? "http://voltix.local" : "-");
+  row(ox, 42, "Web", netWebReady() ? "http://gameos.local" : "-");
   uint8_t m[6]; WiFi.macAddress(m);
   snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]); row(ox, 50, "MAC", b);
 }

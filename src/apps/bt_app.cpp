@@ -368,3 +368,4 @@ void appBluetoothRun() {
   uiListDraw(menuL, menuItem);
   u8g2.sendBuffer();
 }
+void btReset() { menuL = UiList(); scr = BS_MENU; }

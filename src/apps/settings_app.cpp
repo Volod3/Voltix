@@ -331,3 +331,4 @@ void appSettingsRun() {
   uiListDraw(itemL, itemRow);
   u8g2.sendBuffer();
 }
+void settingsReset() { catL = UiList(); itemL = UiList(); cat = -1; }

@@ -135,7 +135,7 @@ void bootIntro() {
     }
     // літери падають по черзі
     u8g2.setFont(u8g2_font_logisoso18_tr);
-    const char* name = "VOLTIX";
+    const char* name = "GAMEOS";
     int x = 38;
     for (int i = 0; name[i]; i++) {
       float li = easeOutBack(constrain((t - 0.3f - i * 0.07f) / 0.35f, 0.0f, 1.0f));

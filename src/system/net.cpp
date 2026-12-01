@@ -36,7 +36,7 @@ static void applyMode() {
 static void ensureServer() {
   if (!serverOn && (radioOn || apOn)) { server.begin(); serverOn = true; }
   if (!mdnsOn && (state == NET_CONNECTED || apOn)) {
-    if (MDNS.begin("voltix")) { MDNS.addService("http", "tcp", 80); mdnsOn = true; }
+    if (MDNS.begin("gameos")) { MDNS.addService("http", "tcp", 80); mdnsOn = true; }
   }
 }
 

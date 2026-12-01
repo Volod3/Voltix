@@ -9,6 +9,7 @@
 #include "../voltix.h"
 #include "../system/net.h"
 #include "wifi_art.h"
+#include "gameos_art.h"
 
 enum WState : uint8_t { W_MAIN, W_SCAN, W_LIST, W_INFO, W_KB, W_CONNECTING, W_RESULT, W_STATUS };
 static WState st = W_MAIN;
@@ -72,91 +73,72 @@ static void drawSearchGlyph(int x, int y, bool scanning) {
   }
 }
 
+// Головна — за макетом voltimeter (Lopaka): «Wifi» + WEB MENU [перемикач], «Click here
+// for scan», кнопка Scan Wifi. Фокус: 0 — перемикач точки доступу, 1 — кнопка, 2 — стан.
 static void drawMain() {
   u8g2.clearBuffer();
-  uiHeader("Wi-Fi", ICON_WIFI);
-
-  // цільова рамка фокуса
-  float tx = 0, ty = 13, tw = 128, th = 12;
-  if (focus == 1) { tx = 10; ty = 27; tw = 108; th = 15; }
-  if (focus == 2) { tx = 0; ty = 43; tw = 128; th = 12; }
-  if (focus == 3) { tx = 0; ty = 55; tw = 128; th = 9; }
-  springTo(fx, fvx, tx, 300, 26); springTo(fy, fvy, ty, 300, 26);
-  springTo(fw, fvw, tw, 300, 26); springTo(fh, fvh, th, 300, 26);
-
-  bool radio = netRadioOn(), ap = netApOn();
-  u8g2.setFont(u8g2_font_6x10_tf);
-  // рядок Wi-Fi
-  u8g2.drawStr(4, 23, "Wi-Fi");
-  u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(40, 22, radio ? (netState() == NET_CONNECTED ? "connected" : "on") : "off");
-  uiToggle(101, 14, radio, knobWifi);
-
-  // кнопка сканування
-  bool scanFocus = fabsf(fy - 27) < 3 && focus == 1;
-  int bx = 10, by = 27, bw = 108, bh = 15;
-  if (scanFocus) u8g2.drawRBox(bx, by, bw, bh, 4); else u8g2.drawRFrame(bx, by, bw, bh, 4);
-  u8g2.setDrawColor(scanFocus ? 0 : 1);
-  drawSearchGlyph(bx + 22, by + 2, netScanning());
-  u8g2.setFont(u8g2_font_6x10_tf);
-  u8g2.drawStr(bx + 38, by + 11, netScanning() ? "Scanning" : "Scan Wi-Fi");
-  // відблиск, що пробігає по кнопці у фокусі
-  // раз на 3 с — швидкий тонкий відблиск по краях кнопки (текст не зачіпає)
-  if (scanFocus) {
-    uint32_t ph = (millis() - stT) % 3000;
-    if (ph < 450) {
-      int sx = bx + (int)(easeInOutQuad(ph / 450.0f) * bw);
-      u8g2.drawVLine(sx, by + 1, 2); u8g2.drawVLine(sx + 1, by + 1, 1);
-      u8g2.drawVLine(sx, by + bh - 3, 2); u8g2.drawVLine(sx - 1, by + bh - 2, 1);
-    }
+  u8g2.setFontMode(1); u8g2.setBitmapMode(1);
+  uint32_t now = millis();
+  bool ap = netApOn(), conn = netState() == NET_CONNECTED;
+  // шапка
+  u8g2.setFont(u8g2_font_6x13O_tr); u8g2.drawStr(5, 13, "Wifi");
+  u8g2.setFont(u8g2_font_4x6_tr); u8g2.drawStr(32, 14, "WEB MENU");
+  u8g2.setFont(u8g2_font_t0_11_tr); u8g2.drawStr(ap ? 79 : 74, 14, ap ? "ON" : "OFF");
+  // перемикач 26×11 як у макеті: заливка росте за кулькою
+  animTo(knobAp, ap ? 1.0f : 0.0f, 0.3f);
+  int tx = 97, ty = 3;
+  u8g2.drawRFrame(tx, ty, 26, 11, 5);
+  int kx = tx + 2 + (int)roundf(knobAp * 15);
+  if (knobAp > 0.05f) u8g2.drawRBox(tx + 1, ty + 1, (int)(9 + knobAp * 15), 9, 4);
+  u8g2.setDrawColor(knobAp > 0.5f ? 0 : 1); u8g2.drawRBox(kx, ty + 2, 7, 7, 3); u8g2.setDrawColor(1);
+  if (focus == 0) u8g2.drawRFrame(tx - 2, ty - 2, 30, 15, 6);
+  u8g2.drawLine(0, 16, 127, 16);
+  // рядок стану / підказки
+  if (conn || ap) {
+    char s[48];
+    if (conn) snprintf(s, sizeof s, "%s  %s", netSsid(), netIp().c_str()); else snprintf(s, sizeof s, "AP %s  %s", vs.apSsid, netApIp().c_str());
+    u8g2.setFont(u8g2_font_5x8_t_cyrillic);
+    if (focus == 2) { u8g2.drawRBox(0, 20, 128, 12, 3); u8g2.setDrawColor(0); }
+    u8g2.drawDisc(5, 26, 2);
+    uiTextFit(10, 29, s, 108);
+    u8g2.drawStr(121, 29, ">");
+    u8g2.setDrawColor(1);
+  } else {
+    u8g2.setFont(u8g2_font_t0_11b_tr); u8g2.drawStr(7, 29, netState() == NET_CONNECTING ? "Connecting..." : "Click here for scan");
   }
+  // вказівник «тицяє» в кнопку
+  int bob = (int)roundf(sinf(now / 220.0f) * 1.5f);
+  u8g2.drawXBM(17 + bob, 32 + bob, GOS_POINTER_W, GOS_POINTER_H, GOS_POINTER);
+  // кнопка Scan Wifi: у фокусі — заливається; при скануванні — біжить смужка
+  bool bf = focus == 1;
+  if (bf) u8g2.drawRBox(33, 41, 67, 17, 2);
+  else u8g2.drawFrame(33, 41, 67, 17);
+  u8g2.drawXBM(32, 40, GOS_SCAN_BTN_W, GOS_SCAN_BTN_H, GOS_SCAN_BTN);
+  u8g2.setDrawColor(bf ? 0 : 1);
+  u8g2.setFont(u8g2_font_t0_13_tr); u8g2.drawStr(35, 54, netScanning() ? "Scanning" : "Scan Wifi");
+  if (netScanning()) { int sx = 35 + (int)((now / 12) % 60); u8g2.drawHLine(sx, 56, 8); }
   u8g2.setDrawColor(1);
-
-  // рядок Hotspot
-  u8g2.setFont(u8g2_font_6x10_tf);
-  u8g2.drawStr(4, 53, "Hotspot");
-  u8g2.setFont(u8g2_font_4x6_tf);
-  if (ap) { char c[20]; snprintf(c, sizeof c, "%d dev", netApClients()); u8g2.drawStr(52, 52, c); }
-  uiToggle(101, 44, ap, knobAp);
-
-  // рядок стану
-  u8g2.setFont(u8g2_font_4x6_tf);
-  char s[48];
-  if (netState() == NET_CONNECTED) snprintf(s, sizeof s, "%s  %s", netIp().c_str(), netSsid());
-  else if (netState() == NET_CONNECTING) snprintf(s, sizeof s, "Connecting to %s...", netSsid());
-  else if (ap) snprintf(s, sizeof s, "%s  AP %s", netApIp().c_str(), vs.apSsid);
-  else snprintf(s, sizeof s, radio ? "Not connected" : "Wi-Fi is off");
-  if (netState() == NET_CONNECTED || ap) {
-    u8g2.drawDisc(4, 60, 2);
-    uiTextFit(9, 63, s, 112);
-    u8g2.drawStr(122, 63, ">");
-  } else uiTextFit(4, 63, s, 120);
-
-  // рамка фокуса (для кнопки — сама кнопка інверсна, рамка не потрібна)
-  if (!scanFocus) u8g2.drawRFrame((int)roundf(fx), (int)roundf(fy), (int)roundf(fw), (int)roundf(fh), 3);
+  // «A» в колі — пульсує, коли кнопка у фокусі
+  int pr = bf ? 7 + (int)((now / 300) % 2) : 7;
+  u8g2.drawEllipse(12, 52, pr, pr);
+  u8g2.setFont(u8g2_font_helvB08_tr); u8g2.drawStr(9, 56, "A");
   u8g2.sendBuffer();
 }
 
 static void mainInput() {
-  if (keyRepeat(BTN_DOWN)) { int f = focus; do f = (f + 1) % 4; while (!focusAvailable(f)); if (f != focus) { focus = f; audioEvent(SND_NAV); } }
-  if (keyRepeat(BTN_UP))   { int f = focus; do f = (f + 3) % 4; while (!focusAvailable(f)); if (f != focus) { focus = f; audioEvent(SND_NAV); } }
-  if (!focusAvailable(focus)) focus = 2;
-
+  bool hasStatus = netState() == NET_CONNECTED || netApOn();
+  if (keyPressed(BTN_UP)) { focus = focus == 1 ? 0 : focus == 2 ? 1 : 0; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_DOWN)) { focus = focus == 0 ? 1 : (hasStatus ? 2 : 1); audioEvent(SND_NAV); }
+  if (focus == 2 && !hasStatus) focus = 1;
   bool a = keyPressed(BTN_A), l = keyPressed(BTN_LEFT), r = keyPressed(BTN_RIGHT);
-  if (focus == 0 && (a || l || r)) {
-    bool on = a ? !netRadioOn() : r;
-    if (on != netRadioOn()) { netSetRadio(on); audioEvent(on ? SND_TOGGLE_ON : SND_TOGGLE_OFF); }
-  }
-  if (focus == 1 && a) { netScanStart(); audioEvent(SND_SELECT); go(W_SCAN); }
-  if (focus == 2 && (a || l || r)) {
-    bool on = a ? !netApOn() : r;
+  if ((focus == 0 && a) || l || r) {
+    bool on = (l || r) ? r : !netApOn();
     if (on != netApOn()) {
-      if (on) { netApStart(); uiToast("Hotspot is on", ICON_RADIO); }
-      else netApStop();
+      if (on) { netApStart(); uiToast("Web menu: 192.168.4.1", ICON_WEB); } else netApStop();
       audioEvent(on ? SND_TOGGLE_ON : SND_TOGGLE_OFF);
     }
-  }
-  if (focus == 3 && (a || r)) { statusPage = netState() == NET_CONNECTED ? 0 : 1; audioEvent(SND_SELECT); go(W_STATUS); }
+  } else if (focus == 1 && a) { netScanStart(); audioEvent(SND_SELECT); go(W_SCAN); }
+  else if (focus == 2 && a) { statusPage = netState() == NET_CONNECTED ? 0 : 1; audioEvent(SND_SELECT); go(W_STATUS); }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); }
 }
 
@@ -384,7 +366,7 @@ static void drawStatus() {
     String ip = netIp();
     uiCenterStr(33, ip.c_str());
     u8g2.setFont(u8g2_font_5x7_tf);
-    uiCenterStr(42, "or voltix.local");
+    uiCenterStr(42, "or gameos.local");
     snprintf(b, sizeof b, "%d dBm", netRssi());
     uiSignal(3, 45, netRssi());
     u8g2.setFont(u8g2_font_4x6_tf);

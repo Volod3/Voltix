@@ -2,7 +2,7 @@
 // ──────────────────────────────────────────────────────────────────────────────
 // Сторінка — web/index.html, стиснута в src/system/web_page.h скриптом tools/build_web.py
 // (запускається автоматично перед кожною збіркою). Відкривається за адресою з вкладки
-// Wi-Fi або http://voltix.local.
+// Wi-Fi або http://gameos.local.
 #include "../voltix.h"
 #include "net.h"
 #include "ir.h"

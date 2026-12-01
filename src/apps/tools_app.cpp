@@ -61,3 +61,4 @@ void appToolsRun() {
   uiListDraw(tl, item);
   u8g2.sendBuffer();
 }
+void toolsReset() { tl = UiList(); running = -1; }

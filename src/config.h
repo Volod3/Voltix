@@ -72,7 +72,7 @@
 #define AUX_PIN_DEFAULT 15   // лінійний аудіовихід (PDM) — RC-фільтр, див. system/audio.h
 
 // ── Версія системи ───────────────────────────────────────────────────────────
-#define VOLTIX_NAME    "Voltix"
+#define VOLTIX_NAME    "GameOS"   // назва системи; пристрій/проєкт — Voltix
 #define VOLTIX_VERSION "4.0"
 
 // ── Карта EEPROM (512 байт) ──────────────────────────────────────────────────

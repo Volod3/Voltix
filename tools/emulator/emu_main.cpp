@@ -153,6 +153,8 @@ static void firmware() {
   }
 }
 
+void launcherReset(); void toolsReset(); void btReset(); void settingsReset();
+
 extern "C" {
 int emu_start(const char* dir, int rt) {
   if (running) return 0;
@@ -187,7 +189,10 @@ void emu_set(const char* what, int v) {
   if (!strcmp(what, "battery")) battery = v;
   else if (!strcmp(what, "ble")) emuBleConnected = v;
   else if (!strcmp(what, "ir")) irPending = v;
-  else if (!strcmp(what, "home")) { currentMode = MODE_MENU; toolMode = TOOL_MENU; keys = 0; }
+  else if (!strcmp(what, "home")) {
+    currentMode = MODE_MENU; toolMode = TOOL_MENU; keys = 0;
+    launcherReset(); toolsReset(); btReset(); settingsReset();
+  }
 }
 int emu_state(char* out, int n) {
   uint32_t c = 0;
