@@ -378,3 +378,4 @@ uint32_t audioWavLenMs() {
 uint8_t audioLevel() { return level; }
 uint16_t audioCurrentFreq() { return curFreq; }
 void audioWavStop() { audioStop(); }
+void audioReclaimPins() { buzAttached = false; }

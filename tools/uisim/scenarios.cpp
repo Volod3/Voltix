@@ -195,7 +195,22 @@ static void scFiles() {
   simHold(BTN_A, fs, 45); simFrame(fs, 20); simSnap("files_10_context_menu");
 }
 
+void appToolsRun();
+static void tl() { appToolsRun(); }
+static void scTools() {
+  currentMode = MODE_TOOLS; simFrame(tl, 30); simSnap("tools_01_list");
+  simPress(BTN_A, tl); simFrame(tl, 30); simSnap("tools_02_ir_files");
+  simPress(BTN_A, tl); simFrame(tl, 30); simSnap("tools_03_ir_buttons");
+  simPress(BTN_A, tl); simFrame(tl, 12); simSnap("tools_04_ir_send");
+  simPress(BTN_B, tl); simFrame(tl, 5); simPress(BTN_B, tl); simFrame(tl, 20);
+  simPress(BTN_DOWN, tl); simPress(BTN_A, tl); simFrame(tl, 40); simSnap("tools_05_learn_wait");
+  simFrame(tl, 60); simSnap("tools_06_learn_got");
+  simPress(BTN_A, tl); simFrame(tl, 20); simSnap("tools_07_learn_pick");
+  simPress(BTN_B, tl); simPress(BTN_B, tl); simFrame(tl, 4); simPress(BTN_B, tl); simFrame(tl, 20);
+  simPress(BTN_DOWN, tl); simPress(BTN_A, tl); simFrame(tl, 200); simSnap("tools_08_receiver");
+}
+
 void runScenarios(const char* only) {
-  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}, {"set", scSettings}, {"about", scAbout}, {"files", scFiles}};
+  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}, {"set", scSettings}, {"about", scAbout}, {"files", scFiles}, {"tools", scTools}};
   for (auto& s : all) if (!only || strstr(s.n, only)) s.f();
 }

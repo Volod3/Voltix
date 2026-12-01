@@ -130,3 +130,12 @@ void bootRecoveryCheck();        // утримати B при увімкненн
 void bootIntro();                // заставка
 void bootButtonTest();           // тест кнопок (відновлення, режим розробника)
 extern bool bootSafeMode;
+
+// ── Старі інструменти (vmain.cpp) ────────────────────────────────────────────
+enum ToolMode { TOOL_MENU, TOOL_TV_KILLER, TOOL_IR_BLINK, TOOL_IR_FILES,
+                TOOL_IR_RX, TOOL_IR_COPY,
+                TOOL_GPIO16, TOOL_NRF24, TOOL_NRF24_SPECTRUM,
+                TOOL_SERVO, TOOL_LED, TOOL_LED2, TOOL_BUZZER };
+extern ToolMode toolMode;
+void legacyToolStart(int m);
+bool legacyToolRun();

@@ -69,6 +69,7 @@ uint32_t audioWavLenMs();
 uint8_t audioLevel();
 uint16_t audioCurrentFreq();
 void audioWavStop();
+void audioReclaimPins();   // після старих інструментів, що самі чіпали LEDC буззера
 
 // Тривала нота без автозупинки (для ігор, де звук триває кадр) — 0 = тиша
 void audioHold(uint16_t freqHz);

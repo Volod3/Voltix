@@ -94,6 +94,7 @@ bool keyDown(uint8_t p)     { int i = keyIdx(p); return i >= 0 && kStable[i] && 
 uint32_t keyHeldMs(uint8_t p) { int i = keyIdx(p); return (i >= 0 && kStable[i] && !kConsumed[i]) ? millis() - kDownT[i] : 0; }
 bool keyTapped(uint8_t p, uint32_t maxMs) { int i = keyIdx(p); return i >= 0 && kRelEdge[i] && !kConsumed[i] && kLastHold[i] < maxMs; }
 void keyConsume(uint8_t p)  { int i = keyIdx(p); if (i >= 0 && kStable[i]) { kConsumed[i] = true; kPressEdge[i] = kRepEdge[i] = kRelEdge[i] = false; } }
+bool keyIsConsumed(uint8_t p) { int i = keyIdx(p); return i >= 0 && kConsumed[i]; }
 void keyConsumeAll()        { for (int i = 0; i < 6; i++) keyConsume(KEYS[i]); }
 
 // ══ Віджети ═══════════════════════════════════════════════════════════════════

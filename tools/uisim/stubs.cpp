@@ -99,3 +99,21 @@ bool irPlayFile(const char*) { return true; }
 bool audioPlayWav(const char*) { return true; } bool audioWavPlaying() { return true; }
 uint32_t audioWavPosMs() { return 63000; } uint32_t audioWavLenMs() { return 182000; }
 uint8_t audioLevel() { return 180; } uint16_t audioCurrentFreq() { return 880; } void audioWavStop() {}
+#include "../../src/system/ir.h"
+int irLoadRemote(const char*, IrSignal* o, int) {
+  const char* n[4] = {"Power", "Vol +", "Vol -", "Канал +"}; const char* p[4] = {"NEC", "NEC", "NEC", "Samsung32"};
+  for (int i = 0; i < 4; i++) { memset(&o[i], 0, sizeof(IrSignal)); strcpy(o[i].name, n[i]); strcpy(o[i].protocol, p[i]); }
+  o[2].raw = true; return 4;
+}
+bool irSendSignal(const char*, const IrSignal&) { return true; }
+void irRxStart() {} void irRxStop() {} uint16_t irRxNoise() { return 0; }
+static int rxCount = 0;
+bool irRxPoll(IrCapture& c) {
+  if (++rxCount % 90) return false;
+  memset(&c, 0, sizeof c); c.valid = true; c.known = rxCount % 180 == 0; strcpy(c.protocol, c.known ? "NEC" : "RAW");
+  c.address = 0x04; c.command = 0x08; c.rawLen = 67;
+  c.raw[0] = 9000; c.raw[1] = 4500; for (int i = 2; i < 67; i++) c.raw[i] = (i & 1) ? ((i * 7) % 3 ? 560 : 1690) : 560;
+  return true;
+}
+bool irSaveCapture(const char*, const char*, const IrCapture&) { return true; }
+ToolMode toolMode = TOOL_MENU; void legacyToolStart(int) {} bool legacyToolRun() { return false; } void bootButtonTest() {}

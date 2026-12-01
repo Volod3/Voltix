@@ -26,6 +26,7 @@ uint32_t keyHeldMs(uint8_t pin);    // скільки утримується
 bool keyTapped(uint8_t pin, uint32_t maxMs = 350); // відпущена після короткого натискання
 void keyConsume(uint8_t pin);       // «з'їсти» поточне натискання (до відпускання)
 void keyConsumeAll();
+bool keyIsConsumed(uint8_t pin);    // для старого коду: натискання вже «з'їдене» новим екраном
 
 // ── Базові віджети ───────────────────────────────────────────────────────────
 void uiHeader(const char* title, const uint8_t* icon = nullptr); // шапка + батарея

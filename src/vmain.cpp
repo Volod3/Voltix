@@ -247,6 +247,7 @@ bool isGameMode() {
 bool btn(uint8_t pin) {
  bool raw = digitalRead(pin) == LOW;
  if (isGameMode()) return raw;          // в іграх — миттєва реакція
+ if (raw && keyIsConsumed(pin)) return false;   // кнопка, якою відкрили екран, не спрацює вдруге
  static const uint8_t pins[6] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B};
  static bool bRaw[6], bStable[6];
  static uint32_t bT[6];
@@ -1769,9 +1770,9 @@ void tvb_xmitCodeElement(uint16_t ontime, uint16_t offtime, uint8_t PWM_code) {
  } else {
  ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
  ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
- digitalWrite(IR_PIN, HIGH);
+ digitalWrite(irPin, HIGH);
  delayMicroseconds((uint32_t)ontime * 10);
- digitalWrite(IR_PIN, LOW);
+ digitalWrite(irPin, LOW);
  }
  irSpace((uint32_t)offtime * 10);
 }
@@ -1921,139 +1922,6 @@ static void irReceiverStart() {
  }
 }
 
-bool irPlayFile(const char* filename) {
- // Зупиняємо IRrecv перед передачею — конфлікт таймерів ESP32
- irReceiverDestroy();
-
- // Підтримуємо і старий формат "name.ir" і новий "/ir/name.ir"
- String path;
- if (String(filename).startsWith("/")) {
-  path = String(filename);
- } else {
-  path = "/ir/"; path += filename;
-  if (!LittleFS.exists(path)) { path = "/"; path += filename; }
- }
- File f = LittleFS.open(path, "r");
- if (!f) return false;
-
- String protocol = "";
- uint8_t parsedBits = 32;
- String sigType = "";
- uint32_t flipAddr = 0xFFFFFFFF; // Flipper Zero: address field
- uint32_t flipCmd  = 0xFFFFFFFF; // Flipper Zero: command field
- uint32_t rawFreq  = 38000;
-
- while (f.available()) {
- String line = f.readStringUntil('\n'); line.trim();
- if (line.length() == 0 || line.startsWith("#")) continue;
-
- if (line.startsWith("type:")) {
-  sigType = line.substring(5); sigType.trim(); sigType.toLowerCase();
-  // Скидаємо поля при новому сигналі
-  flipAddr = 0xFFFFFFFF; flipCmd = 0xFFFFFFFF; rawFreq = 38000;
- }
- if (line.startsWith("protocol:")) {
-  protocol = line.substring(9); protocol.trim(); protocol.toLowerCase();
- }
- if (line.startsWith("bits:")) {
-  String tmp = line.substring(5); tmp.trim();
-  parsedBits = (uint8_t)tmp.toInt();
- }
- // Flipper Zero: address та command окремими полями
- if (line.startsWith("address:")) {
-  String tmp = line.substring(8); tmp.trim();
-  // Формат: "08 13 00 00" — перший байт = адреса, другий = ~адреса
-  tmp.replace(" ","");
-  flipAddr = strtoul(tmp.c_str(), nullptr, 16);
- }
- if (line.startsWith("command:")) {
-  String tmp = line.substring(8); tmp.trim();
-  tmp.replace(" ","");
-  flipCmd = strtoul(tmp.c_str(), nullptr, 16);
- }
-
- if (sigType == "raw" && line.startsWith("frequency:")) {
-  String tmp = line.substring(10); tmp.trim();
-  rawFreq = (uint32_t)tmp.toInt();
-  if (rawFreq < 10000 || rawFreq > 60000) rawFreq = 38000;
- }
-
- if (sigType == "raw" && line.startsWith("data:")) {
-  String d = line.substring(5); d.trim();
-  tvb_setCarrier(rawFreq);
-  bool mark = true; int s = 0;
-  for (int i = 0; i <= (int)d.length(); i++) {
-   if (i == (int)d.length() || d[i] == ' ') {
-    String ns = d.substring(s, i); ns.trim();
-    if (ns.length() > 0) {
-     uint32_t t2 = (uint32_t)ns.toInt();
-     if (t2 > 0) {
-      if (mark) {
-       irMark(t2);   // точний mark 1 в 1
-      } else {
-       irSpace(t2);  // точний space — без обрізання! паузи між кадрами важливі
-      }
-     }
-     mark = !mark; // завжди чергуємо незалежно від t2
-    }
-    s = i + 1;
-   }
-  }
-  irSpace(0); // гасимо LED після всього сигналу
-  esp_task_wdt_reset();
-  sigType = ""; protocol = ""; parsedBits = 32; rawFreq = 38000;
- }
-
- // Parsed: або через data: hex або через address: + command: (Flipper Zero)
- bool haveAddrCmd = (flipAddr != 0xFFFFFFFF && flipCmd != 0xFFFFFFFF);
- bool readyToSend = false;
- uint32_t codeToSend = 0;
-
- if (sigType == "parsed" && line.startsWith("data:")) {
-  String hex = line.substring(5); hex.trim();
-  hex.replace("0x",""); hex.replace("0X","");
-  codeToSend = strtoul(hex.c_str(), nullptr, 16);
-  readyToSend = true;
- } else if (sigType == "parsed" && haveAddrCmd) {
-  // Flipper Zero parsed format: address + command fields
-  // address: "08 13 00 00" → byte0=0x08(addr), byte1=0x13(~addr)
-  // command: "87 78 00 00" → byte0=0x87(cmd),  byte1=0x78(~cmd)
-  // NEC wire order (LSB first per byte): addr, ~addr, cmd, ~cmd
-  uint8_t addr    = (flipAddr >>  0) & 0xFF; // byte0 of address field
-  uint8_t addrInv = (flipAddr >>  8) & 0xFF; // byte1 of address field
-  uint8_t cmd     = (flipCmd  >>  0) & 0xFF; // byte0 of command field
-  uint8_t cmdInv  = (flipCmd  >>  8) & 0xFF; // byte1 of command field
-  // Pack as 32-bit: byte3=cmdInv, byte2=cmd, byte1=addrInv, byte0=addr
-  codeToSend = ((uint32_t)cmdInv << 24) | ((uint32_t)cmd << 16) |
-               ((uint32_t)addrInv << 8) | (uint32_t)addr;
-  readyToSend = true;
-  flipAddr = 0xFFFFFFFF; flipCmd = 0xFFFFFFFF;
- }
-
- if (readyToSend) {
-  if (protocol == "nec" || protocol == "nec42" || protocol == "necext" || protocol == "") {
-   irSendNEC(codeToSend);
-  } else if (protocol == "samsung32" || protocol == "samsung") {
-   irSendSamsung(codeToSend);
-  } else if (protocol == "rc5" || protocol == "rc5x") {
-   irSendRC5(codeToSend, parsedBits > 0 ? parsedBits : 12);
-  } else if (protocol == "rc6") {
-   irSendRC6(codeToSend, parsedBits > 0 ? parsedBits : 20);
-  } else if (protocol.startsWith("sirc") || protocol == "sony") {
-   uint8_t sb = (protocol == "sirc15") ? 15 : (protocol == "sirc20") ? 20 : 12;
-   if (parsedBits > 0) sb = parsedBits;
-   irSendSIRC(codeToSend, sb);
-  } else {
-   irSendNEC(codeToSend);
-  }
-  sigType = ""; protocol = ""; parsedBits = 32;
- }
- }
- f.close();
- if(builtinPin<40 && !irD2Locked)
- digitalWrite(builtinPin, builtinLedEnabled ? HIGH : LOW);
- return true;
-}
 
 bool gpio16State = false;
 int servoAngle = 90;
@@ -2200,10 +2068,6 @@ static String irProtoShort(const decode_results* res) {
 
 // ── IR RX — ловить сигнал, показує протокол і код ────────────────────────────
 
-enum ToolMode { TOOL_MENU, TOOL_TV_KILLER, TOOL_IR_BLINK, TOOL_IR_FILES,
-                TOOL_IR_RX, TOOL_IR_COPY,
-                TOOL_GPIO16, TOOL_NRF24, TOOL_NRF24_SPECTRUM,
-                TOOL_SERVO, TOOL_LED, TOOL_LED2, TOOL_BUZZER };
 ToolMode toolMode = TOOL_MENU;
 
 // ── IR RX — рахує сигнали, при кожному новому показує код ───────────────────
@@ -3833,6 +3697,18 @@ void handleBuzzerTool(){
  u8g2.sendBuffer();
 }
 
+void handleTools();
+// Новий список інструментів (apps/tools_app.cpp) запускає старі екрани через ці дві функції
+void legacyToolStart(int m) {
+ toolMode = (ToolMode)m;
+ if (toolMode == TOOL_TV_KILLER || toolMode == TOOL_IR_BLINK) irReinit(irPin);   // ІЧ знову через LEDC
+}
+bool legacyToolRun() {
+ handleTools();
+ if (toolMode == TOOL_MENU) { audioReclaimPins(); return false; }
+ return true;
+}
+
 void handleTools() {
  switch(toolMode) {
 
@@ -4791,6 +4667,7 @@ void setInvert(bool on) {
 // Лаунчер — src/apps/launcher.cpp
 void launcherMainRun(); void launcherGamesRun(); void launcherAppsRun(); bool launcherScreenOff();
 void appInternetRun();
+void appToolsRun();
 void appFilesRun();
 void appAboutRun();
 
@@ -4941,7 +4818,7 @@ void loop() {
 #if CFG_USE_TOOLS
  case MODE_TOOLS:
  if(toolMode != TOOL_LED && toolMode != TOOL_LED2) applyMenuLed();
- handleTools();
+ appToolsRun();
  break;
 #endif
  } // switch(currentMode)
