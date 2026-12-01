@@ -75,11 +75,16 @@ static const char* lTheme(int v) { return v < nThemes ? themes[v] : "default"; }
 static int gBootSnd() { return vs.bootSound; }
 static void sBootSnd(int v) { vs.bootSound = v; saveAll(); }
 static void aTest() { audioPlayRtttl("test:d=8,o=6,b=180:c,e,g,c7,4p,g,4c7"); }
+#if defined(BOARD_ULTRA)
+static const uint8_t BUZ_PINS[6] = {4, 5, 43, 44, 4, 4};    // буззер: штатний або EXT1/EXT2
+static const uint8_t AUX_PINS[5] = {5, 4, 43, 44, 5};
+#else
 static const uint8_t BUZ_PINS[6] = {5, 4, 15, 18, 19, 0};
+static const uint8_t AUX_PINS[5] = {15, 12, 2, 5, 0};
+#endif
 static int gBuzPin() { for (int i = 0; i < 6; i++) if (BUZ_PINS[i] == buzPin) return i; return 0; }
 static void sBuzPin(int v) { buzPin = BUZ_PINS[v]; audioSetPins(buzPin, vs.auxPin); audioEvent(SND_NAV); saveAll(); }
 static const char* lPinBuz(int v) { static char b[8]; snprintf(b, sizeof b, "GPIO %d", BUZ_PINS[v]); return b; }
-static const uint8_t AUX_PINS[5] = {15, 12, 2, 5, 0};
 static int gAuxPin() { for (int i = 0; i < 5; i++) if (AUX_PINS[i] == vs.auxPin) return i; return 0; }
 static void sAuxPin(int v) { vs.auxPin = AUX_PINS[v]; audioSetPins(buzPin, vs.auxPin); saveAll(); }
 static const char* lPinAux(int v) { static char b[8]; snprintf(b, sizeof b, "GPIO %d", AUX_PINS[v]); return b; }
@@ -107,7 +112,7 @@ static void sD2(int v) { builtinLedEnabled = v; extern uint8_t d2EffectGlobal; d
 
 static const Item LED_ITEMS[] = {
   {"RGB LED", T_TOGGLE, gLed, sLed, 0, 1, 1, nullptr, nullptr},
-  {"LED brightness", T_SLIDER, gLedBr, sLedBr, 1, 20, 1, lPct20, nullptr},
+  {"Brightness", T_SLIDER, gLedBr, sLedBr, 1, 20, 1, lPct20, nullptr},
   {"Menu effect", T_CHOICE, gLedFx, sLedFx, 0, 11, 1, lLedFx, nullptr},
   {"Board LED (D2)", T_TOGGLE, gD2, sD2, 0, 1, 1, nullptr, nullptr},
 };
@@ -194,7 +199,7 @@ static void aReset() {
 }
 
 static const Item SYS_ITEMS[] = {
-  {"About Voltix", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aAbout},
+  {"About GameOS", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aAbout},
   {"Storage", T_INFO, nullptr, nullptr, 0, 0, 0, lStorage, nullptr},
   {"Memory", T_INFO, nullptr, nullptr, 0, 0, 0, lRam, nullptr},
   {"Battery cal.", T_ACTION, nullptr, nullptr, 0, 0, 0, lCalib, aCalib},

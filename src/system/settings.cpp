@@ -18,7 +18,7 @@ void settingsLoad() {
   if (vs.fpsCap > 2) vs.fpsCap = 1;
   if (vs.animSpeed > 3) vs.animSpeed = 1;
   if (vs.audioOut > 2) vs.audioOut = 0;
-  if (vs.auxPin >= 40) vs.auxPin = 15;
+  if (vs.auxPin > 48) vs.auxPin = AUX_PIN_DEFAULT;
   vs.theme[sizeof(vs.theme) - 1] = 0;
   vs.apSsid[sizeof(vs.apSsid) - 1] = 0;
   vs.apPass[sizeof(vs.apPass) - 1] = 0;

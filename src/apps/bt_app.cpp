@@ -267,8 +267,14 @@ static void runKeys() {
   u8g2.clearBuffer();
   uiHeader("Keyboard", ICON_KEYBOARD);
   const char* name = lastK == 82 ? "UP" : lastK == 81 ? "DOWN" : lastK == 80 ? "LEFT" : lastK == 79 ? "RIGHT" : lastK == 40 ? "ENTER" : lastK == 42 ? "BACKSPACE" : "";
-  u8g2.setFont(u8g2_font_7x13B_tf);
-  if (millis() - kT < 600) uiCenterStr(34, name);
+  if (millis() - kT < 600) { u8g2.setFont(u8g2_font_7x13B_tf); uiCenterStr(34, name); }
+  else {                                         // клавіатура зі «стрілками», що підсвічуються по колу
+    int hl = (millis() / 300) % 4;
+    static const int KX[4] = {57, 57, 44, 70}, KY[4] = {16, 28, 28, 28};
+    for (int i = 0; i < 4; i++) { if (i == hl) u8g2.drawRBox(KX[i], KY[i], 12, 10, 2); else u8g2.drawRFrame(KX[i], KY[i], 12, 10, 2); }
+    u8g2.drawRFrame(20, 20, 20, 18, 2); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(22, 31, "ENT");
+    u8g2.drawRFrame(88, 20, 20, 18, 2); u8g2.drawStr(91, 31, "DEL");
+  }
   u8g2.setFont(u8g2_font_4x6_tf);
   u8g2.drawStr(2, 46, "arrows: arrow keys (slides)");
   u8g2.drawStr(2, 53, "A: Enter   B: Backspace");

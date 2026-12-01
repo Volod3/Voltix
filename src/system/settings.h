@@ -3,6 +3,7 @@
 // нові живуть тут: так оновлення прошивки не збиває збережене.
 #pragma once
 #include <Arduino.h>
+#include "../config.h"
 
 struct VoltixSettings {
   uint8_t dispSpeed  = 1;     // 0=400 кГц, 1=800 кГц, 2=1 МГц
@@ -10,7 +11,7 @@ struct VoltixSettings {
   bool    showFps    = false; // лічильник кадрів у куті
   uint8_t animSpeed  = 1;     // 0=плавно, 1=звичайно, 2=швидко, 3=без анімацій
   uint8_t audioOut   = 0;     // AudioOut
-  uint8_t auxPin     = 15;
+  uint8_t auxPin     = AUX_PIN_DEFAULT;
   char    theme[24]  = "default";
   bool    bootSound  = true;
   bool    autoConnect = true; // підключатись до збереженої мережі при старті

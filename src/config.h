@@ -52,24 +52,56 @@
 //   В іграх скрінсейвер НЕ активується ніколи (включаючи паузу)
 // ════════════════════════════════════════════════════════════
 
+#define AUX_PIN_DEFAULT 15   // лінійний аудіовихід (PDM) — RC-фільтр, див. system/audio.h
+
+#if defined(BOARD_ULTRA)
+// ══ GameOS Ultra — ESP32-S3 SuperMini (розпіновка: docs/ULTRA.md) ══════════
+#define PIN_WS2812_DEFAULT 48   // вбудований RGB-світлодіод плати
+#define PIN_BUILTIN_DEFAULT 255 // окремого світлодіода немає
+#define BAT_ADC 1               // дільник 100к/100к від акумулятора
+#define IR_PIN 2
+#define IR_PIN_DEFAULT 2        // ІЧ-світлодіод через транзистор
+#define IR_RX_PIN 3             // ІЧ-приймач (TSOP 38 кГц)
+#define BUZZER_PIN_DEFAULT 4    // пасивний буззер
+#undef  AUX_PIN_DEFAULT
+#define AUX_PIN_DEFAULT 5       // AUX (PDM) через RC-фільтр
+#define EEPROM_MAGIC_BYTE 0xC1
+#define PIN_EXTRA_DEFAULT 44    // EXT2 (RX) — інструмент GPIO
+#define PIN_SERVO_DEFAULT 43    // EXT1 (TX) — серво / стрічка
+#define PIN_LED2_STRIP 43
+#define PIN_I2C_SDA 8
+#define PIN_I2C_SCL 9
+#define BTN_UP 6
+#define BTN_DOWN 7
+#define BTN_LEFT 10
+#define BTN_RIGHT 11
+#define BTN_A 12
+#define BTN_B 13
+#undef  CFG_USE_NRF24
+#define CFG_USE_NRF24 0         // SPI-модулю немає вільних пінів (див. docs/ULTRA.md)
+#else
+// ══ GameOS — ESP32 WROOM 4 МБ ══════════════════════════════════════════════
 #define PIN_WS2812_DEFAULT 4
 #define PIN_BUILTIN_DEFAULT 2 // GPIO2 — builtin LED (звільняється при вході в LED2)
 #define BAT_ADC 35
 #define IR_PIN 33
 #define IR_PIN_DEFAULT 33 // дефолтний пін IR
 #define IR_RX_PIN 34      // IR receiver input pin
+#define BUZZER_PIN_DEFAULT 5
 #define EEPROM_MAGIC_BYTE 0xB5 // bumped: D2 off by default, screen2 added
 #define PIN_EXTRA_DEFAULT 5 // GPIO5 tool
 #define PIN_SERVO_DEFAULT 2  // Серво на GPIO2 (той самий пін що builtin LED — звільняється при вході в TOOL_SERVO/LED2)
+#define PIN_LED2_STRIP 2
+#define PIN_I2C_SDA 21
+#define PIN_I2C_SCL 22
 #define BTN_UP 13
 #define BTN_DOWN 14
 #define BTN_LEFT 25
 #define BTN_RIGHT 26
 #define BTN_A 27
 #define BTN_B 32
+#endif
 
-// ── Нові модулі ──────────────────────────────────────────────────────────────
-#define AUX_PIN_DEFAULT 15   // лінійний аудіовихід (PDM) — RC-фільтр, див. system/audio.h
 
 // ── Версія системи ───────────────────────────────────────────────────────────
 #define VOLTIX_NAME    "GameOS"   // назва системи; пристрій/проєкт — Voltix

@@ -40,7 +40,7 @@ const char* ssid = "GameOS";
 const char* password = "12345678";
 WebServer server(80);
 
-VoltixDisplay u8g2(U8G2_R0, U8X8_PIN_NONE);
+VoltixDisplay u8g2(U8G2_R0, U8X8_PIN_NONE, PIN_I2C_SCL, PIN_I2C_SDA);   // піни I2C — з профілю плати
 
 bool wifiEnabled = false;
 bool wifiJustEntered = false; // ігнорувати BTN_A одразу після входу
@@ -49,7 +49,7 @@ bool gNeedReset = false;   // скинути стан гри при вході
 
 uint8_t extraPin = PIN_EXTRA_DEFAULT; // GPIO tool (pin 5)
 uint8_t servoGpio = PIN_SERVO_DEFAULT; // Серво (pin 2, спільний з builtin LED)
-uint8_t wsPin = 4; // WS2812 default pin
+uint8_t wsPin = PIN_WS2812_DEFAULT; // WS2812
 uint8_t builtinPin = PIN_BUILTIN_DEFAULT;
 uint8_t irPin = IR_PIN_DEFAULT; // IR LED пін (def=33, alt=2,5)
 uint8_t irRxPin = IR_RX_PIN;   // IR receiver пін (def=34, alt=5)
@@ -439,7 +439,6 @@ bool ledFlashUpdate() {
 
 // Піни буззера — визначаємо тут щоб _vibroBuzz міг їх використовувати
 #define MENU_BUZ_CH  2
-#define BUZZER_PIN_DEFAULT 5  // змінити тут або через веб/EEPROM
 uint8_t buzPin = BUZZER_PIN_DEFAULT; // глобальна змінна, зберігається в EEPROM
 #define MENU_BUZ_PIN buzPin   // всі старі виклики автоматично беруть buzPin
 static bool _buzInited = false; // захист від ledcWrite до ledcSetup
@@ -561,13 +560,13 @@ void loadSettings() {
   builtinLedEnabled  = false;
   d2EffectGlobal     = 0;
   ledBrightness      = 128;
-  wsPin              = 4;
+  wsPin              = PIN_WS2812_DEFAULT;
   builtinPin         = PIN_BUILTIN_DEFAULT;
   irPin              = IR_PIN_DEFAULT;
   irRxPin            = IR_RX_PIN;
   buzVol             = 3;
   buzPin             = BUZZER_PIN_DEFAULT;
-  extraPin           = 5;
+  extraPin           = PIN_EXTRA_DEFAULT;
   servoGpio          = PIN_SERVO_DEFAULT;
   ssTimeoutSec       = 15;
   invertColors       = false;
@@ -624,21 +623,25 @@ void loadSettings() {
  }
 
  int wsPinByte = EEPROM.read(8);
- wsPin = (wsPinByte == 0xFF || wsPinByte == 0 || wsPinByte >= 40) ? 4 : wsPinByte;
+ wsPin = (wsPinByte == 0xFF || wsPinByte == 0 || wsPinByte > 48) ? PIN_WS2812_DEFAULT : wsPinByte;
 
  { uint8_t bp = EEPROM.read(9);
+#if defined(BOARD_ULTRA)
+   builtinPin = PIN_BUILTIN_DEFAULT; (void)bp; }
+#else
    builtinPin = (bp == 2 || bp == 5 || bp == 15 || bp == 0) ? bp : PIN_BUILTIN_DEFAULT; }
+#endif
  { uint8_t ep = EEPROM.read(10);
-   extraPin = (ep >= 1 && ep < 40) ? ep : 5; }
+   extraPin = (ep >= 1 && ep <= 48) ? ep : PIN_EXTRA_DEFAULT; }
  { uint8_t sg = EEPROM.read(11);  // ми раніше писали lang=2 сюди, тепер не чіпаємо
    servoGpio = PIN_SERVO_DEFAULT; (void)sg; } // servo завжди default — безпечно
 
  { uint8_t irPinByte = EEPROM.read(12);
-   if (irPinByte == 2 || irPinByte == 5 || irPinByte == 33) irPin = irPinByte;
+   if (irPinByte == 2 || irPinByte == 5 || irPinByte == 33 || irPinByte == IR_PIN_DEFAULT) irPin = irPinByte;
    else irPin = IR_PIN_DEFAULT; }
 
  { uint8_t rxb = EEPROM.read(15);
-   irRxPin = (rxb == 5 || rxb == 34) ? rxb : IR_RX_PIN; }
+   irRxPin = (rxb == 5 || rxb == 34 || rxb == IR_RX_PIN) ? rxb : IR_RX_PIN; }
 
  { uint8_t bv = EEPROM.read(14);
    buzVol = (bv <= 5) ? bv : 3; }
@@ -650,7 +653,7 @@ void loadSettings() {
    ssTimeoutSec = (sto == 0xFF) ? 15 : sto; }
 
  { uint8_t bp = EEPROM.read(18);
-   buzPin = (bp == 0 || bp == 5 || bp == 4 || bp == 15 || bp == 18 || bp == 19) ? bp : BUZZER_PIN_DEFAULT; }
+   buzPin = (bp == 0 || bp == 5 || bp == 4 || bp == 15 || bp == 18 || bp == 19 || bp == BUZZER_PIN_DEFAULT) ? bp : BUZZER_PIN_DEFAULT; }
 }
 
 int getBatteryPercent() {
@@ -1107,7 +1110,11 @@ void servoInit(uint8_t pin) {
  ledc_timer_config_t t = {};
  t.speed_mode = LEDC_LOW_SPEED_MODE;
  t.timer_num = LEDC_TIMER_1;
+ #if defined(BOARD_ULTRA)
+ t.duty_resolution = LEDC_TIMER_14_BIT; // на S3 максимум 14 біт
+ #else
  t.duty_resolution = LEDC_TIMER_16_BIT; // 65535 steps
+ #endif
  t.freq_hz = 50; // 50 Hz = 20ms period
  t.clk_cfg = LEDC_AUTO_CLK;
  esp_err_t err = ledc_timer_config(&t);
@@ -1131,7 +1138,11 @@ void servoWrite(int angle) {
  if (!servoInited) return;
  angle = constrain(angle, 0, 180);
  uint32_t us = (uint32_t)map(angle, 0, 180, 500, 2500);
+ #if defined(BOARD_ULTRA)
+ uint32_t duty = (uint32_t)(us * 16383UL / 20000UL);
+ #else
  uint32_t duty = (uint32_t)(us * 65535UL / 20000UL);
+ #endif
  ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty);
  ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
 }
@@ -2118,7 +2129,7 @@ void handleLedTool() {
 
  drawLedToolScreen(ledEnabled, ledColorNames[ledColorIndex % ledColorCount], ledColorIndex, ledColorCount, D2_FX_NAMES[d2Effect], d2Effect, D2_FX_COUNT, 0);
 }
-#define LED2_PIN 2
+#define LED2_PIN PIN_LED2_STRIP
 #define LED2_MAX 60 // максимум пікселів
 
 static Adafruit_NeoPixel strip2(1, LED2_PIN, NEO_GRB + NEO_KHZ800);
@@ -3280,7 +3291,9 @@ void setup() {
  audioBegin();
 
  // nRF24 треба ініціалізувати ДО serialDiagnostics() — щоб показати статус
+ #if CFG_USE_NRF24
  jamRadioReady = jamRadioObj.begin();
+ #endif
 
  // ── LittleFS — ініціалізуємо ДО serialDiagnostics() ────────────────────────
  diagLfsOk = LittleFS.begin(true);
