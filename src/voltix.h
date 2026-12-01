@@ -33,6 +33,7 @@ enum GameMode {
  , MODE_TOOLS
 #endif
  , MODE_INTERNET
+ , MODE_BLUETOOTH
 };
 
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────

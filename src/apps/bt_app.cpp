@@ -1,0 +1,370 @@
+// GameOS — Bluetooth (BLE HID): миша, медіапульт, клавіатура, сканер
+// ──────────────────────────────────────────────────────────────────────────────
+// Приставка стає Bluetooth-пристроєм «ESP-MOUSE» (миша + клавіатура + медіаклавіші).
+// Підключення: на ПК / телефоні — Bluetooth → Додати пристрій → ESP-MOUSE.
+// Air Mouse: стрілки — курсор (з прискоренням), A — лівий клік (утримати — тягнути),
+//            B — правий клік, A+B — вихід. Є MPU6050 на I2C — курсор за нахилом.
+// Примітка: ESP32 вміє і класичний Bluetooth (навушники), ESP32-S3 — лише BLE.
+#include "../voltix.h"
+#include "wifi_art.h"
+#include "bt_art.h"
+#include <NimBLEDevice.h>
+#include <NimBLEHIDDevice.h>
+#include <Wire.h>
+
+static const char* BT_NAME = "ESP-MOUSE";
+
+// ── HID: звіт 1 — клавіатура, 2 — медіа, 3 — миша ───────────────────────────
+static const uint8_t REPORT_MAP[] = {
+  0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01,             // клавіатура
+  0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+  0x95, 0x01, 0x75, 0x08, 0x81, 0x01,
+  0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
+  0xC0,
+  0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x02,             // медіа (біти)
+  0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08,
+  0x09, 0xB5, 0x09, 0xB6, 0x09, 0xCD, 0x09, 0xE2, 0x09, 0xE9, 0x09, 0xEA, 0x09, 0xB7, 0x09, 0x30,
+  0x81, 0x02, 0xC0,
+  0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x03, 0x09, 0x01, 0xA1, 0x00,   // миша
+  0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
+  0x95, 0x01, 0x75, 0x05, 0x81, 0x03,
+  0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06,
+  0xC0, 0xC0,
+};
+enum : uint8_t { MEDIA_NEXT = 1, MEDIA_PREV = 2, MEDIA_PLAY = 4, MEDIA_MUTE = 8, MEDIA_VOLUP = 16, MEDIA_VOLDN = 32, MEDIA_STOP = 64, MEDIA_POWER = 128 };
+
+static bool started = false;
+static volatile bool connected = false;
+static char peer[20] = "";
+static NimBLEServer* srv = nullptr;
+static NimBLEHIDDevice* hid = nullptr;
+static NimBLECharacteristic *inKb = nullptr, *inMedia = nullptr, *inMouse = nullptr;
+
+class SrvCb : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer*, ble_gap_conn_desc* d) override {
+    connected = true;
+    snprintf(peer, sizeof peer, "%s", NimBLEAddress(d->peer_id_addr).toString().c_str());
+  }
+  void onDisconnect(NimBLEServer*) override { connected = false; NimBLEDevice::startAdvertising(); }
+};
+
+static void hidStart() {
+  if (started) return;
+  NimBLEDevice::init(BT_NAME);
+  NimBLEDevice::setSecurityAuth(true, false, true);          // з'єднання запам'ятовується
+  NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+  srv = NimBLEDevice::createServer();
+  srv->setCallbacks(new SrvCb());
+  hid = new NimBLEHIDDevice(srv);
+  inKb = hid->inputReport(1); inMedia = hid->inputReport(2); inMouse = hid->inputReport(3);
+  hid->manufacturer()->setValue("GameOS");
+  hid->pnp(0x02, 0xe502, 0xa111, 0x0210);
+  hid->hidInfo(0x00, 0x01);
+  hid->reportMap((uint8_t*)REPORT_MAP, sizeof REPORT_MAP);
+  hid->startServices();
+  hid->setBatteryLevel(getBatteryPercent());
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  adv->setAppearance(0x03C0);                                // HID generic
+  adv->addServiceUUID(hid->hidService()->getUUID());
+  adv->setScanResponse(true);
+  adv->start();
+  started = true;
+}
+
+static void hidStop() {
+  if (!started) return;
+  NimBLEDevice::deinit(true);
+  started = false; connected = false; hid = nullptr; srv = nullptr;
+}
+
+bool btEnabled() { return started; }
+
+static void sendMouse(uint8_t btns, int dx, int dy, int wheel = 0) {
+  if (!connected) return;
+  uint8_t r[4] = {btns, (uint8_t)(int8_t)constrain(dx, -127, 127), (uint8_t)(int8_t)constrain(dy, -127, 127), (uint8_t)(int8_t)wheel};
+  inMouse->setValue(r, 4); inMouse->notify();
+}
+static void sendKey(uint8_t mod, uint8_t key) {
+  if (!connected) return;
+  uint8_t r[8] = {mod, 0, key, 0, 0, 0, 0, 0};
+  inKb->setValue(r, 8); inKb->notify();
+  delay(8);
+  memset(r, 0, 8); inKb->setValue(r, 8); inKb->notify();
+}
+static void sendMedia(uint8_t bits) {
+  if (!connected) return;
+  uint8_t r[1] = {bits}; inMedia->setValue(r, 1); inMedia->notify();
+  delay(8);
+  r[0] = 0; inMedia->setValue(r, 1); inMedia->notify();
+}
+
+// ASCII → код HID (+ Shift)
+static bool asciiToHid(char c, uint8_t& key, uint8_t& mod) {
+  mod = 0;
+  if (c >= 'a' && c <= 'z') { key = 4 + c - 'a'; return true; }
+  if (c >= 'A' && c <= 'Z') { key = 4 + c - 'A'; mod = 2; return true; }
+  if (c >= '1' && c <= '9') { key = 30 + c - '1'; return true; }
+  if (c == '0') { key = 39; return true; }
+  static const char* SHIFT_NUM = "!@#$%^&*()";
+  const char* p = strchr(SHIFT_NUM, c); if (p && c) { key = 30 + (p - SHIFT_NUM); mod = 2; return true; }
+  static const struct { char c; uint8_t k; uint8_t m; } T[] = {
+    {' ', 44, 0}, {'\n', 40, 0}, {'-', 45, 0}, {'_', 45, 2}, {'=', 46, 0}, {'+', 46, 2}, {'[', 47, 0}, {'{', 47, 2}, {']', 48, 0}, {'}', 48, 2},
+    {'\\', 49, 0}, {'|', 49, 2}, {';', 51, 0}, {':', 51, 2}, {'\'', 52, 0}, {'"', 52, 2}, {'`', 53, 0}, {'~', 53, 2}, {',', 54, 0}, {'<', 54, 2},
+    {'.', 55, 0}, {'>', 55, 2}, {'/', 56, 0}, {'?', 56, 2}};
+  for (auto& t : T) if (t.c == c) { key = t.k; mod = t.m; return true; }
+  return false;
+}
+
+// ── MPU6050 (необов'язковий) ─────────────────────────────────────────────────
+static bool imu = false, imuChecked = false;
+static void imuInit() {
+  imuChecked = true;
+  Wire.beginTransmission(0x68);
+  if (Wire.endTransmission() != 0) return;
+  Wire.beginTransmission(0x68); Wire.write(0x6B); Wire.write(0); Wire.endTransmission();   // прокинутись
+  Wire.beginTransmission(0x68); Wire.write(0x1B); Wire.write(0x08); Wire.endTransmission(); // ±500°/с
+  imu = true;
+}
+static bool imuRead(float& gx, float& gz) {
+  Wire.beginTransmission(0x68); Wire.write(0x43);
+  if (Wire.endTransmission(false) || Wire.requestFrom(0x68, 6) != 6) return false;
+  int16_t x = Wire.read() << 8 | Wire.read(), y = Wire.read() << 8 | Wire.read(), z = Wire.read() << 8 | Wire.read();
+  (void)y; gx = x / 65.5f; gz = z / 65.5f;
+  return true;
+}
+
+// ═════════════════════════ Екрани ════════════════════════════════════════════
+enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_SCAN };
+static BtScreen scr = BS_MENU;
+static UiList menuL;
+
+// очікування підключення — малюнок дельфіна з макету
+static void drawWaiting(const char* what) {
+  u8g2.clearBuffer();
+  u8g2.drawXBM(15, 1, WIFI_SCAN_ART_W, WIFI_SCAN_ART_H, WIFI_SCAN_ART);
+  int phase = (millis() / 260) % 4;                    // хвилі від дельфіна по черзі
+  u8g2.setDrawColor(0);
+  if (phase < 3) u8g2.drawBox(78, 1, 7, 24);
+  if (phase < 2) u8g2.drawBox(72, 1, 6, 24);
+  if (phase < 1) u8g2.drawBox(65, 1, 7, 24);
+  u8g2.drawBox(62, 28, 66, 20);
+  u8g2.setDrawColor(1);
+  u8g2.setFont(u8g2_font_5x7_tf);
+  u8g2.drawStr(64, 36, "Waiting");
+  char d[16] = "Connect"; int n = (millis() / 350) % 4; for (int i = 0; i < n; i++) strcat(d, ".");
+  u8g2.drawStr(67, 45, d);
+  u8g2.setFont(u8g2_font_4x6_tr);
+  u8g2.drawStr(71, 60, BT_NAME);
+  u8g2.drawStr(0, 63, what);
+  u8g2.sendBuffer();
+}
+
+// ── Air Mouse ────────────────────────────────────────────────────────────────
+static float accel = 0;
+static uint32_t lastRep = 0, clickT = 0;
+static bool dragging = false, airMode = false;
+static float curX = 0, curY = 0;
+
+static void runMouse() {
+  if (!imuChecked) imuInit();
+  if (keyDown(BTN_A) && keyDown(BTN_B)) { if (dragging) sendMouse(0, 0, 0); dragging = false; keyConsumeAll(); scr = BS_MENU; audioEvent(SND_BACK); return; }
+  if (!connected) { if (keyPressed(BTN_B)) { scr = BS_MENU; return; } drawWaiting("B: back"); return; }
+
+  int dx = 0, dy = 0;
+  bool any = keyDown(BTN_UP) || keyDown(BTN_DOWN) || keyDown(BTN_LEFT) || keyDown(BTN_RIGHT);
+  accel = any ? min(accel + uiDt() * 2.2f, 1.0f) : 0;
+  int sp = 2 + (int)(accel * accel * 14);
+  if (keyDown(BTN_UP)) dy -= sp; if (keyDown(BTN_DOWN)) dy += sp;
+  if (keyDown(BTN_LEFT)) dx -= sp; if (keyDown(BTN_RIGHT)) dx += sp;
+  if (imu && airMode) { float gx, gz; if (imuRead(gx, gz)) { dx += (int)(-gz / 6); dy += (int)(-gx / 6); } }
+  // A: короткий — клік, довгий — тягнути
+  if (keyHeldMs(BTN_A) > 350 && !dragging) { dragging = true; sendMouse(1, 0, 0); audioEvent(SND_KEY); }
+  if (keyReleased(BTN_A)) { if (dragging) { dragging = false; sendMouse(0, 0, 0); } else { sendMouse(1, 0, 0); delay(10); sendMouse(0, 0, 0); clickT = millis(); audioEvent(SND_KEY); } }
+  if (keyTapped(BTN_B, 400)) { sendMouse(2, 0, 0); delay(10); sendMouse(0, 0, 0); clickT = millis() | 1; audioEvent(SND_KEY); }
+  if (keyHeldMs(BTN_B) > 600 && imu) { airMode = !airMode; keyConsume(BTN_B); uiToast(airMode ? "Air mode on" : "Air mode off", ICON_BT); }
+  if ((dx || dy) && millis() - lastRep >= 15) { sendMouse(dragging ? 1 : 0, dx, dy); lastRep = millis(); }
+  // іконка курсора «їде» в бік руху і повертається пружинкою
+  animTo(curX, constrain(dx, -6, 6), 0.4f); animTo(curY, constrain(dy, -6, 6), 0.4f);
+
+  u8g2.clearBuffer();
+  u8g2.drawLine(0, 8, 127, 8);
+  u8g2.setFont(u8g2_font_5x7_tf);
+  u8g2.drawStr(6, 7, "Air Mouse");
+  if (imu) u8g2.drawStr(64, 7, airMode ? "[AIR]" : "[btn]");
+  drawBattery();
+  // стрілки: натиснута — заливається
+  struct { int x, y, w, h; const uint8_t* b; uint8_t pin; } arr[4] = {
+    {34, 15, BT_UP_W, BT_UP_H, BT_UP, BTN_UP}, {34, 34, BT_DOWN_W, BT_DOWN_H, BT_DOWN, BTN_DOWN},
+    {17, 25, BT_LEFT_W, BT_LEFT_H, BT_LEFT, BTN_LEFT}, {50, 25, BT_RIGHT_W, BT_RIGHT_H, BT_RIGHT, BTN_RIGHT}};
+  for (auto& a : arr) {
+    bool d = keyDown(a.pin);
+    if (d) { u8g2.drawRBox(a.x, a.y, a.w, a.h, 3); u8g2.setDrawColor(0); }
+    u8g2.drawXBM(a.x, a.y, a.w, a.h, a.b);
+    u8g2.setDrawColor(1);
+  }
+  // кнопки миші
+  bool lDown = dragging || millis() - clickT < 150 && !(clickT & 1), rDown = millis() - clickT < 150 && (clickT & 1);
+  if (lDown) { u8g2.drawRBox(70, 15, BT_MOUSE_L_W, BT_MOUSE_L_H, 3); u8g2.setDrawColor(0); }
+  u8g2.drawXBM(70, 15, BT_MOUSE_L_W, BT_MOUSE_L_H, BT_MOUSE_L); u8g2.setDrawColor(1);
+  if (rDown) { u8g2.drawRBox(70, 34, BT_MOUSE_R_W, BT_MOUSE_R_H, 3); u8g2.setDrawColor(0); }
+  u8g2.drawXBM(70, 34, BT_MOUSE_R_W, BT_MOUSE_R_H, BT_MOUSE_R); u8g2.setDrawColor(1);
+  u8g2.drawXBM(110 + (int)curX, 14 + (int)curY, BT_CURSOR_W, BT_CURSOR_H, BT_CURSOR);
+  if (dragging) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(90, 34, "drag"); }
+  u8g2.setFont(u8g2_font_5x7_tf);
+  u8g2.drawStr(89, 46, "A+B=Ex");
+  u8g2.drawLine(0, 50, 127, 50);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  char b[32]; snprintf(b, sizeof b, "connected %s", peer);
+  u8g2.drawStr(3, 60, b);
+  u8g2.sendBuffer();
+}
+
+// ── Медіапульт ───────────────────────────────────────────────────────────────
+static uint32_t mediaT = 0; static uint8_t mediaLast = 0;
+static void runMedia() {
+  bool exitF; float h = uiHold(BTN_B, 600, exitF);
+  if (exitF) { scr = BS_MENU; audioEvent(SND_BACK); return; }
+  if (!connected) { drawWaiting("hold B: back"); return; }
+  uint8_t m = 0;
+  if (keyRepeat(BTN_UP)) m = MEDIA_VOLUP; else if (keyRepeat(BTN_DOWN)) m = MEDIA_VOLDN;
+  else if (keyPressed(BTN_LEFT)) m = MEDIA_PREV; else if (keyPressed(BTN_RIGHT)) m = MEDIA_NEXT;
+  else if (keyPressed(BTN_A)) m = MEDIA_PLAY; else if (keyTapped(BTN_B, 400)) m = MEDIA_MUTE;
+  if (m) { sendMedia(m); mediaT = millis(); mediaLast = m; audioEvent(SND_KEY); }
+  bool fl = millis() - mediaT < 160;
+  u8g2.clearBuffer();
+  uiHeader("Media", ICON_MUSIC);
+  // хрестовина з функціями
+  auto box = [&](int x, int y, uint8_t code, void (*draw)(int, int)) {
+    bool on = fl && mediaLast == code;
+    if (on) u8g2.drawRBox(x, y, 22, 15, 3); else u8g2.drawRFrame(x, y, 22, 15, 3);
+    u8g2.setDrawColor(on ? 0 : 1); draw(x + 11, y + 7); u8g2.setDrawColor(1);
+  };
+  box(53, 14, MEDIA_VOLUP, [](int cx, int cy) { u8g2.drawBox(cx - 4, cy - 1, 9, 3); u8g2.drawBox(cx - 1, cy - 4, 3, 9); });
+  box(53, 46, MEDIA_VOLDN, [](int cx, int cy) { u8g2.drawBox(cx - 4, cy - 1, 9, 3); });
+  box(29, 30, MEDIA_PREV, [](int cx, int cy) { u8g2.drawTriangle(cx + 1, cy - 4, cx + 1, cy + 4, cx - 4, cy); u8g2.drawBox(cx - 6, cy - 4, 2, 9); u8g2.drawTriangle(cx + 6, cy - 4, cx + 6, cy + 4, cx + 1, cy); });
+  box(77, 30, MEDIA_NEXT, [](int cx, int cy) { u8g2.drawTriangle(cx - 1, cy - 4, cx - 1, cy + 4, cx + 4, cy); u8g2.drawBox(cx + 5, cy - 4, 2, 9); u8g2.drawTriangle(cx - 6, cy - 4, cx - 6, cy + 4, cx - 1, cy); });
+  box(53, 30, MEDIA_PLAY, [](int cx, int cy) { u8g2.drawTriangle(cx - 4, cy - 4, cx - 4, cy + 4, cx + 1, cy); u8g2.drawBox(cx + 2, cy - 4, 2, 9); u8g2.drawBox(cx + 5, cy - 4, 2, 9); });
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(2, 22, "A play"); u8g2.drawStr(2, 30, "B mute"); u8g2.drawStr(104, 22, "^ vol"); u8g2.drawStr(104, 30, "v vol");
+  u8g2.drawStr(2, 63, "hold B: back");
+  if (h > 0.05f) u8g2.drawBox(0, 12, (int)(128 * h), 2);
+  u8g2.sendBuffer();
+}
+
+// ── Клавіатура: стрілки / набір тексту ───────────────────────────────────────
+static char typeBuf[96];
+static void runKeys() {
+  bool exitF; float h = uiHold(BTN_B, 600, exitF);
+  if (exitF) { scr = BS_MENU; audioEvent(SND_BACK); return; }
+  if (!connected) { drawWaiting("hold B: back"); return; }
+  static uint8_t lastK = 0; static uint32_t kT = 0;
+  uint8_t k = 0;
+  if (keyRepeat(BTN_UP)) k = 82; else if (keyRepeat(BTN_DOWN)) k = 81;
+  else if (keyRepeat(BTN_LEFT)) k = 80; else if (keyRepeat(BTN_RIGHT)) k = 79;
+  else if (keyTapped(BTN_A, 500)) k = 40; else if (keyTapped(BTN_B, 400)) k = 42;
+  if (keyHeldMs(BTN_A) > 500) { keyConsume(BTN_A); typeBuf[0] = 0; kbOpen("Type on computer", typeBuf, sizeof typeBuf); scr = BS_TYPE; return; }
+  if (k) { sendKey(0, k); lastK = k; kT = millis(); audioEvent(SND_KEY); }
+  u8g2.clearBuffer();
+  uiHeader("Keyboard", ICON_KEYBOARD);
+  const char* name = lastK == 82 ? "UP" : lastK == 81 ? "DOWN" : lastK == 80 ? "LEFT" : lastK == 79 ? "RIGHT" : lastK == 40 ? "ENTER" : lastK == 42 ? "BACKSPACE" : "";
+  u8g2.setFont(u8g2_font_7x13B_tf);
+  if (millis() - kT < 600) uiCenterStr(34, name);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(2, 46, "arrows: arrow keys (slides)");
+  u8g2.drawStr(2, 53, "A: Enter   B: Backspace");
+  u8g2.drawStr(2, 60, "hold A: type text  hold B: back");
+  if (h > 0.05f) u8g2.drawBox(0, 12, (int)(128 * h), 2);
+  u8g2.sendBuffer();
+}
+
+static void runType() {
+  KbResult r = kbRun();
+  if (r == KB_DONE) {
+    int sent = 0;
+    for (char* p = typeBuf; *p; p++) { uint8_t k, m; if (asciiToHid(*p, k, m)) { sendKey(m, k); sent++; } esp_task_wdt_reset(); }
+    char b[32]; snprintf(b, sizeof b, "Typed %d chars", sent); uiToast(b, ICON_KEYBOARD);
+  }
+  if (r != KB_RUNNING) scr = BS_KEYS;
+}
+
+// ── Сканер BLE ───────────────────────────────────────────────────────────────
+struct BleDev { char name[20]; char addr[18]; int rssi; };
+static BleDev devs[20]; static int nDevs = 0; static bool scanning = false;
+static UiList scanL;
+
+class ScanCb : public NimBLEAdvertisedDeviceCallbacks {
+  void onResult(NimBLEAdvertisedDevice* d) override {
+    std::string a = d->getAddress().toString();
+    for (int i = 0; i < nDevs; i++) if (!strcmp(devs[i].addr, a.c_str())) { devs[i].rssi = d->getRSSI(); return; }
+    if (nDevs >= 20) return;
+    BleDev& b = devs[nDevs++];
+    strlcpy(b.addr, a.c_str(), sizeof b.addr);
+    strlcpy(b.name, d->haveName() ? d->getName().c_str() : "(no name)", sizeof b.name);
+    b.rssi = d->getRSSI();
+  }
+};
+static void scanDone(NimBLEScanResults) { scanning = false; }
+
+static void scanItem(int i, int y, bool, void*) {
+  uiSignal(2, y + 1, devs[i].rssi);
+  u8g2.setFont(u8g2_font_5x7_tf); uiTextFit(17, y + 7, devs[i].name, 80);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  char b[8]; snprintf(b, sizeof b, "%d", devs[i].rssi); u8g2.drawStr(120 - u8g2.getStrWidth(b), y + 7, b);
+}
+
+static void runScan() {
+  if (keyPressed(BTN_B)) { NimBLEDevice::getScan()->stop(); scr = BS_MENU; audioEvent(SND_BACK); return; }
+  if (keyPressed(BTN_A) && !scanning) { nDevs = 0; scanning = true; NimBLEDevice::getScan()->start(6, scanDone, false); audioEvent(SND_SELECT); }
+  // сильніші зверху
+  for (int i = 1; i < nDevs; i++) for (int j = i; j > 0 && devs[j].rssi > devs[j - 1].rssi; j--) std::swap(devs[j], devs[j - 1]);
+  scanL.count = nDevs; scanL.top = 12; scanL.rowH = 9; scanL.visible = 5;
+  uiListInput(scanL);
+  u8g2.clearBuffer();
+  char t[24]; snprintf(t, sizeof t, "BLE nearby %d", nDevs);
+  uiHeader(t, ICON_BT);
+  if (!nDevs) { if (scanning) uiSpinner(64, 36, 8); u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(56, scanning ? "Scanning..." : "A: scan"); }
+  else uiListDraw(scanL, scanItem);
+  if (scanning && nDevs) uiSpinner(122, 6, 3);
+  u8g2.sendBuffer();
+}
+
+// ── Меню ─────────────────────────────────────────────────────────────────────
+static const char* const ITEMS[] = {"Air Mouse", "Media remote", "Keyboard", "Nearby devices", "Bluetooth"};
+static void menuItem(int i, int y, bool, void*) {
+  static const uint8_t* const IC[] = {ICON_BT, ICON_MUSIC, ICON_KEYBOARD, ICON_RADIO, ICON_POWER};
+  u8g2.drawXBM(2, y + 1, 16, 16, IC[i]);
+  u8g2.setFont(u8g2_font_6x12_t_cyrillic); u8g2.drawStr(22, y + 12, ITEMS[i]);
+  if (i == 4) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(100, y + 11, started ? (connected ? "linked" : "on") : "off"); }
+}
+
+void appBluetoothRun() {
+  if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }
+  if (scr != BS_MENU) hidStart();
+  switch (scr) {
+    case BS_MOUSE: runMouse(); return;
+    case BS_MEDIA: runMedia(); return;
+    case BS_KEYS: runKeys(); return;
+    case BS_TYPE: runType(); return;
+    case BS_SCAN: runScan(); return;
+    default: break;
+  }
+  menuL.count = 5; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
+  uiListInput(menuL);
+  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
+    audioEvent(SND_SELECT);
+    switch (menuL.idx) {
+      case 0: scr = BS_MOUSE; break;
+      case 1: scr = BS_MEDIA; break;
+      case 2: scr = BS_KEYS; break;
+      case 3: hidStart(); scr = BS_SCAN; nDevs = 0; scanning = true; NimBLEDevice::getScan()->setAdvertisedDeviceCallbacks(new ScanCb(), true); NimBLEDevice::getScan()->setActiveScan(true); NimBLEDevice::getScan()->start(6, scanDone, false); break;
+      case 4: if (started) { hidStop(); uiToast("Bluetooth off", ICON_BT); } else { hidStart(); uiToast("Bluetooth on: ESP-MOUSE", ICON_BT); } break;
+    }
+    keyConsumeAll();
+    return;
+  }
+  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
+  u8g2.clearBuffer();
+  uiHeader(connected ? "Bluetooth: linked" : "Bluetooth", ICON_BT);
+  uiListDraw(menuL, menuItem);
+  u8g2.sendBuffer();
+}

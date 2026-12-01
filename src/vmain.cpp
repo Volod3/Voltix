@@ -3830,6 +3830,7 @@ void setInvert(bool on) {
 // Лаунчер — src/apps/launcher.cpp
 void launcherMainRun(); void launcherGamesRun(); void launcherAppsRun(); bool launcherScreenOff();
 void appInternetRun();
+void appBluetoothRun();
 void appToolsRun();
 void appFilesRun();
 void appAboutRun();
@@ -3967,6 +3968,11 @@ void loop() {
  
  case MODE_CONNECT:
  currentMode = MODE_WIFI;   // CONNECT з меню Other відкриває вкладку Wi-Fi
+ break;
+
+ case MODE_BLUETOOTH:
+ applyMenuLed();
+ appBluetoothRun();
  break;
 
  case MODE_INTERNET:
