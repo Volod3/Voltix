@@ -84,3 +84,11 @@ void sndCalcKey() {} void sndCalcOp() {} void sndCalcEqual() {} void sndCalcErro
 void sndTimerStart() {} void sndTimerAlarm() {} void sndTimerTick() {}
 void sndSwStart() {} void sndSwStop() {} void sndSwReset() {}
 void sndBatLow() {} void sndBatFull() {}
+EspClass ESP;
+uint8_t ssTimeoutSec = 30; int ledColorIndex = 1; float batteryCalibration = 1.067f; uint8_t d2EffectGlobal = 0;
+const char* ledColorNames[] = {"RAINBOW","OCEAN","FIRE","AURORA","PULSE","RED","GREEN","BLUE","YELLOW","CYAN","MAGENTA","WHITE"};
+const int ledColorCount = 12;
+void batteryInvalidate() {}
+int audioListThemes(char n[][24], int) { strcpy(n[0], "default"); strcpy(n[1], "retro"); strcpy(n[2], "soft"); return 3; }
+bool audioLoadTheme(const char*) { return true; }
+void audioSetPins(uint8_t, uint8_t) {}

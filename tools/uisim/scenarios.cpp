@@ -143,7 +143,23 @@ static void scBattery() {
   simPress(BTN_RIGHT, bat); simFrame(bat, 30); simSnap("bat_06_graph");
 }
 
+void appSettingsRun();
+static void st() { appSettingsRun(); }
+static void scSettings() {
+  currentMode = MODE_SETTINGS; simFrame(st, 30); simSnap("set_01_cats");
+  simPress(BTN_A, st); simFrame(st, 30); simSnap("set_02_display");
+  simPress(BTN_LEFT, st); simPress(BTN_LEFT, st); simFrame(st, 10); simSnap("set_03_slider");
+  simPress(BTN_DOWN, st); simPress(BTN_A, st); simFrame(st, 6); simSnap("set_04_toggle_anim");
+  simFrame(st, 20); simPress(BTN_DOWN, st); simFrame(st, 20); simSnap("set_05_choice");
+  simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simFrame(st, 30); simSnap("set_06_scrolled");
+  simPress(BTN_B, st); simFrame(st, 20); simPress(BTN_DOWN, st); simPress(BTN_A, st); simFrame(st, 30); simSnap("set_07_sound");
+  simPress(BTN_B, st); simFrame(st, 10); simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_A, st); simFrame(st, 30); simSnap("set_08_network");
+  simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_A, st); simFrame(st, 20); simSnap("set_09_city_kb");
+  simHold(BTN_B, st, 50); simFrame(st, 10);
+  simPress(BTN_B, st); simFrame(st, 10); simPress(BTN_DOWN, st); simPress(BTN_DOWN, st); simPress(BTN_A, st); simFrame(st, 30); simSnap("set_10_system");
+}
+
 void runScenarios(const char* only) {
-  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}};
+  struct { const char* n; void (*f)(); } all[] = {{"wifi", scWifi}, {"toast", scToast}, {"menu", scMenu}, {"inet", scInternet}, {"flash", scFlash}, {"calc", scCalc}, {"timer", scTimer}, {"sw", scStopwatch}, {"bat", scBattery}, {"set", scSettings}};
   for (auto& s : all) if (!only || strstr(s.n, only)) s.f();
 }

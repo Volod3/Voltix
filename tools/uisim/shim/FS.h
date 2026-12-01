@@ -51,6 +51,7 @@ class FSClass {
   bool remove(const String& p) { return remove(p.c_str()); }
   bool mkdir(const char* p) { return ::mkdir((simFsRoot + p).c_str(), 0755) == 0; }
   bool rename(const char* a, const char* b) { return ::rename((simFsRoot + a).c_str(), (simFsRoot + b).c_str()) == 0; }
+  bool format() { return true; }
   size_t totalBytes() { return 1408 * 1024; }
   size_t usedBytes() { return 312 * 1024; }
 };

@@ -8,6 +8,7 @@ class Preferences {
   std::string ns;
   bool begin(const char* n, bool = false) { ns = n; return true; }
   void end() {}
+  bool clear() { return true; }
   std::string k(const char* key) { return ns + "/" + key; }
   size_t getBytesLength(const char* key) { auto it = db().find(k(key)); return it == db().end() ? 0 : it->second.size(); }
   size_t getBytes(const char* key, void* b, size_t n) { auto it = db().find(k(key)); if (it == db().end()) return 0; size_t m = min(n, it->second.size()); memcpy(b, it->second.data(), m); return m; }

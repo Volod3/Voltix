@@ -50,6 +50,10 @@ inline void ledcAttachPin(int, int) {}
 inline void ledcDetachPin(int) {}
 inline void ledcWrite(int, uint32_t) {}
 
+class EspClass { public: uint32_t getFreeHeap() { return 187 * 1024; } uint32_t getHeapSize() { return 300 * 1024; } void restart() { exit(0); }
+  uint32_t getFlashChipSize() { return 4 << 20; } uint32_t getCpuFreqMHz() { return 240; } };
+extern EspClass ESP;
+
 // FreeRTOS — лише те, що використовує інтерфейс
 typedef uint32_t TickType_t;
 #define pdMS_TO_TICKS(x) (x)
