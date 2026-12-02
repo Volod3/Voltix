@@ -14,7 +14,6 @@ def shot(n): L.emu_frame(buf); shots.append((n, frame_png(buf.raw)))
 def key(k, wait=300): L.emu_key(KEYS[k], 1, 1); L.emu_key(KEYS[k], 0, 60); L.emu_run(wait)
 def hold(k, ms): L.emu_key(KEYS[k], 1, 1); L.emu_key(KEYS[k], 0, ms); L.emu_run(ms + 100)
 key("a", 500)                               # Games
-for _ in range(6): key("down", 200)
 shot("games_list"); key("a", 600); shot("arduboy_list")
 key("a", 300); shot("boot_0.3s")
 L.emu_run(3000); shot("after_3s")

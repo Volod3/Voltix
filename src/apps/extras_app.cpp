@@ -108,9 +108,14 @@ static float qrAnim = 0;
 
 static void drawQr(const char* data, int x0, int y0, int maxPx) {
   static uint8_t buf[300];
-  QRCode qr; int ver = 0;
-  for (int v = 1; v <= 6; v++) if (qrcode_getBufferSize(v) <= sizeof buf && qrcode_initText(&qr, buf, v, ECC_LOW, data) == 0) { ver = v; break; }
+  // бібліотека не перевіряє місткість і пише за межі пам'яті, якщо текст не влазить —
+  // тому розмір коду вибираємо наперед за таблицею (байти, рівень корекції LOW)
+  static const uint8_t CAP[7] = {0, 17, 32, 53, 78, 106, 134};
+  size_t len = strlen(data); int ver = 0;
+  for (int v = 1; v <= 6; v++) if (len <= CAP[v] && qrcode_getBufferSize(v) <= sizeof buf) { ver = v; break; }
   if (!ver) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x0, y0 + 20, "too long"); return; }
+  QRCode qr;
+  qrcode_initText(&qr, buf, ver, ECC_LOW, data);
   int sc = max(1, maxPx / (qr.size + 2));
   int w = (qr.size + 2) * sc;
   // світле поле (QR читається як темні модулі на світлому), з'являється «розгортанням»

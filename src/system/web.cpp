@@ -7,6 +7,7 @@
 #include "net.h"
 #include "ir.h"
 #include "web_page.h"
+#include "ai.h"
 #include <WebServer.h>
 #include <WiFi.h>
 #include <ArduinoJson.h>
@@ -194,6 +195,17 @@ static void hSaved() {
 static void hForget() { netSavedForget(server.arg("ssid").c_str()); ok(); }
 
 // ── налаштування ─────────────────────────────────────────────────────────────
+// Налаштування VoltixSettings, які веб-меню читає й пише напряму (решта — нижче вручну)
+struct WebSet { const char* key; uint8_t kind; void* ptr; int lo, hi; };   // kind: 0 bool, 1 uint8, 2 int8
+static const WebSet WSETS[] = {
+  {"listAnim", 0, &vs.listAnim, 0, 1}, {"cursorStyle", 1, &vs.cursorStyle, 0, 1}, {"transStyle", 1, &vs.transStyle, 0, 2},
+  {"ssStyle", 1, &vs.ssStyle, 0, 1}, {"batPercent", 0, &vs.batPercent, 0, 1}, {"menuStars", 0, &vs.menuStars, 0, 1},
+  {"showClock", 0, &vs.showClock, 0, 1}, {"bootLogo", 0, &vs.bootLogo, 0, 1}, {"toastTime", 1, &vs.toastTime, 0, 2},
+  {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
+  {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
+  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 6}, {"usbHost", 0, &vs.usbHost, 0, 1},
+};
+
 static void hGetSettings() {
   JsonDocument d;
   d["brightness"] = displayBrightness; d["invert"] = invertColors;
@@ -203,6 +215,14 @@ static void hGetSettings() {
   d["sleep"] = ssTimeoutSec; d["keyRepeat"] = vs.keyRepeat; d["vibration"] = vibrationEnabled;
   d["apSsid"] = vs.apSsid; d["apPassSet"] = strlen(vs.apPass) > 0; d["apOnBoot"] = vs.apOnBoot; d["autoConnect"] = vs.autoConnect;
   d["city"] = vs.city; d["tz"] = vs.tzHours; d["dst"] = vs.dst; d["irFilter"] = vs.irRxFilter;
+  for (const WebSet& w : WSETS) { if (w.kind == 0) d[w.key] = *(bool*)w.ptr; else if (w.kind == 1) d[w.key] = *(uint8_t*)w.ptr; else d[w.key] = *(int8_t*)w.ptr; }
+  d["aiModel"] = vs.aiModel; d["aiProvider"] = vs.aiProvider;
+  JsonArray bots = d["aiBots"].to<JsonArray>(); for (int i = 0; i < aiBotCount(); i++) { JsonObject b = bots.add<JsonObject>(); b["name"] = aiBot(i).name; b["by"] = aiBot(i).by; }
+  JsonObject keys = d["aiKeys"].to<JsonObject>();
+  for (int p = 1; p < AP_COUNT; p++) keys[aiProvName((AiProv)p)] = aiHasKey((AiProv)p);
+#if defined(BOARD_ULTRA)
+  d["ultra"] = true;
+#endif
   JsonArray fx = d["ledEffects"].to<JsonArray>(); for (int i = 0; i < 12; i++) fx.add(ledColorNames[i]);
   char th[8][24]; int n = audioListThemes(th, 8);
   JsonArray ta = d["themes"].to<JsonArray>(); for (int i = 0; i < n; i++) ta.add(th[i]);
@@ -237,6 +257,17 @@ static void hPostSettings() {
   if (d["tz"].is<int>()) vs.tzHours = constrain((int)d["tz"], -12, 14);
   if (d["dst"].is<bool>()) vs.dst = d["dst"];
   if (d["irFilter"].is<bool>()) vs.irRxFilter = d["irFilter"];
+  if (d["clock24"].is<bool>()) vs.clock24 = d["clock24"];
+  for (const WebSet& w : WSETS) {
+    if (!d[w.key].is<int>() && !d[w.key].is<bool>()) continue;
+    int v = constrain(d[w.key].is<bool>() ? (int)(bool)d[w.key] : (int)d[w.key], w.lo, w.hi);
+    if (w.kind == 0) *(bool*)w.ptr = v; else if (w.kind == 1) *(uint8_t*)w.ptr = v; else *(int8_t*)w.ptr = v;
+  }
+  if (d["aiModel"].is<const char*>()) strlcpy(vs.aiModel, d["aiModel"], sizeof vs.aiModel);
+  if (d["aiProvider"].is<int>()) vs.aiProvider = constrain((int)d["aiProvider"], 0, AP_COUNT - 1);
+  // ключі ШІ: {"aiKey": {"Google": "..."}}
+  if (d["aiKey"].is<JsonObject>()) for (JsonPair kv : d["aiKey"].as<JsonObject>())
+    for (int p = 1; p < AP_COUNT; p++) if (!strcmp(kv.key().c_str(), aiProvName((AiProv)p))) aiSetKey((AiProv)p, kv.value() | "");
   saveSettings(); settingsSave();
   ok();
 }

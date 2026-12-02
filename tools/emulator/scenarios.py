@@ -23,13 +23,13 @@ SCENARIOS = [
   ("menu", H + [("shot", "main"), ("key", "right"), ("wait", 300), ("shot", "settings"), ("key", "right"), ("wait", 300), ("shot", "other"),
                 ("key", "up"), ("wait", 700), ("shot", "top"), ("key", "left"), ("wait", 400), ("shot", "top_bt")]),
   ("games", H + [("key", "a"), ("wait", 500), ("shot", "list")]
-            + game(0) + [("shot", "snake"), ("key", "a"), ("wait", 900), ("shot", "snake_play")]
-            + game(1) + [("shot", "pong"), ("key", "a"), ("wait", 900), ("shot", "pong_play"), ("hold", "up", 400), ("wait", 3000), ("shot", "pong_rally"), ("key", "b"), ("wait", 300), ("shot", "pong_pause"), ("key", "b"), ("wait", 100)]
-            + game(1) + [("key", "down"), ("key", "down"), ("key", "a"), ("wait", 300), ("shot", "online_lobby"), ("key", "a"), ("wait", 400), ("shot", "online_wait"), ("wait", 1500), ("shot", "online_play")]
-            + game(2) + [("shot", "space"), ("key", "a"), ("wait", 500), ("shot", "space_2"), ("key", "a"), ("wait", 900), ("shot", "space_play")]
-            + game(3) + [("shot", "arkanoid"), ("key", "a"), ("wait", 900), ("shot", "arkanoid_play")]
-            + game(4) + [("wait", 2500), ("shot", "hopper"), ("key", "a"), ("wait", 1500), ("shot", "hopper_play")]
-            + game(5) + [("shot", "flappy"), ("key", "a"), ("wait", 700), ("shot", "flappy_play")]),
+            + game(1) + [("shot", "snake"), ("key", "a"), ("wait", 900), ("shot", "snake_play")]
+            + game(2) + [("shot", "pong"), ("key", "a"), ("wait", 900), ("shot", "pong_play"), ("hold", "up", 400), ("wait", 3000), ("shot", "pong_rally"), ("key", "b"), ("wait", 300), ("shot", "pong_pause"), ("key", "b"), ("wait", 100)]
+            + game(2) + [("key", "down"), ("key", "down"), ("key", "a"), ("wait", 300), ("shot", "online_lobby"), ("key", "a"), ("wait", 400), ("shot", "online_wait"), ("wait", 1500), ("shot", "online_play")]
+            + game(3) + [("shot", "space"), ("key", "a"), ("wait", 500), ("shot", "space_2"), ("key", "a"), ("wait", 900), ("shot", "space_play")]
+            + game(4) + [("shot", "arkanoid"), ("key", "a"), ("wait", 900), ("shot", "arkanoid_play")]
+            + game(5) + [("wait", 2500), ("shot", "hopper"), ("key", "a"), ("wait", 1500), ("shot", "hopper_play")]
+            + game(6) + [("shot", "flappy"), ("key", "a"), ("wait", 700), ("shot", "flappy_play")]),
   ("apps", other(0) + [("shot", "tools")] + other(2) + [("shot", "internet")] + other(3) + [("shot", "files")]
            + other(4) + [("shot", "wifi")] + other(5) + [("shot", "bt")] + other(6) + [("shot", "calc")]
            + other(7) + [("shot", "timer")] + other(8) + [("shot", "stopwatch")] + other(14) + [("shot", "flash")]

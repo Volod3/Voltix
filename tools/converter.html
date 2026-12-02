@@ -26,7 +26,8 @@ input[type=range]{accent-color:var(--ac);flex:1}
 .sw{position:relative;width:44px;height:24px;flex:none}.sw input{opacity:0;width:0;height:0}.sw span{position:absolute;inset:0;background:var(--card2);border:1px solid var(--line);border-radius:20px;transition:.25s;cursor:pointer}
 .sw span:before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;background:var(--tx2);border-radius:50%;transition:.25s cubic-bezier(.3,1.6,.6,1)}
 .sw input:checked+span{background:#5ee1ff33;border-color:var(--ac)}.sw input:checked+span:before{transform:translateX(20px);background:var(--ac)}
-.set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
+.masonry{columns:3 300px;column-gap:14px}.masonry .card{break-inside:avoid;margin-bottom:14px;display:inline-block;width:100%}
+select{min-width:165px}.set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
 .screen{background:#04060b;border-radius:12px;padding:10px;border:1px solid var(--line);box-shadow:0 0 40px #5ee1ff14}
 canvas{image-rendering:pixelated;width:100%;display:block}
 .pad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:6px}

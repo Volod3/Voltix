@@ -39,6 +39,15 @@ struct VoltixSettings {
   char    aiModel[48] = "openai";
   char    aiKey[120] = "";   // ключ для OpenRouter / Groq (безкоштовний)
   uint8_t aiBot      = 0;     // вибраний асистент (ai.h: ChatGPT, Gemini, …)
+  // ── v4.2: вигляд і поведінка ──
+  bool    listAnim   = true;  // пункти списків з'являються по черзі
+  uint8_t cursorStyle = 0;    // 0 — заливка, 1 — рамка
+  uint8_t transStyle = 0;     // переходи між екранами: 0 ковзання, 1 розчинення, 2 без
+  bool    keyClick   = true;  // звук навігації (клацання)
+  uint8_t toastTime  = 1;     // сповіщення: 0 коротко, 1 звичайно, 2 довго
+  uint8_t startScreen = 0;    // після запуску: 0 головне меню, 1 ігри, 2 програми
+  uint8_t ssStyle    = 0;     // заставка: 0 логотип, що літає, 1 чорний екран
+  bool    batPercent = true;  // відсоток батареї в рядку стану
 };
 
 extern VoltixSettings vs;

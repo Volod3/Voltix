@@ -55,6 +55,20 @@ static void sClock(int v) { vs.showClock = v; saveAll(); }
 static int gBootLogo() { return vs.bootLogo; }
 static void sBootLogo(int v) { vs.bootLogo = v; saveAll(); }
 
+static int gListA() { return vs.listAnim; }
+static void sListA(int v) { vs.listAnim = v; saveAll(); }
+static int gCur() { return vs.cursorStyle; }
+static void sCur(int v) { vs.cursorStyle = v; saveAll(); }
+static const char* lCur(int v) { static const char* n[] = {"Filled", "Outline"}; return n[v]; }
+static int gTrans() { return vs.transStyle; }
+static void sTrans(int v) { vs.transStyle = v; saveAll(); }
+static const char* lTrans(int v) { static const char* n[] = {"Slide", "Dissolve", "Off"}; return n[v]; }
+static int gSsSt() { return vs.ssStyle; }
+static void sSsSt(int v) { vs.ssStyle = v; saveAll(); }
+static const char* lSsSt(int v) { static const char* n[] = {"Logo", "Black"}; return n[v]; }
+static int gBatP() { return vs.batPercent; }
+static void sBatP(int v) { vs.batPercent = v; saveAll(); }
+
 static const Item DISPLAY_ITEMS[] = {
   {"Brightness", T_SLIDER, gBright, sBright, 1, 20, 1, lPct20, nullptr},
   {"Invert colors", T_TOGGLE, gInvert, sInvert, 0, 1, 1, nullptr, nullptr},
@@ -62,6 +76,11 @@ static const Item DISPLAY_ITEMS[] = {
   {"Show FPS", T_TOGGLE, gShowFps, sShowFps, 0, 1, 1, nullptr, nullptr},
   {"Animations", T_CHOICE, gAnim, sAnim, 0, 3, 1, lAnim, nullptr},
   {"Screensaver", T_CHOICE, gSleep, sSleep, 0, 5, 1, lSleep, nullptr},
+  {"Saver style", T_CHOICE, gSsSt, sSsSt, 0, 1, 1, lSsSt, nullptr},
+  {"Transitions", T_CHOICE, gTrans, sTrans, 0, 2, 1, lTrans, nullptr},
+  {"List animation", T_TOGGLE, gListA, sListA, 0, 1, 1, nullptr, nullptr},
+  {"Cursor style", T_CHOICE, gCur, sCur, 0, 1, 1, lCur, nullptr},
+  {"Battery %", T_TOGGLE, gBatP, sBatP, 0, 1, 1, nullptr, nullptr},
   {"Menu stars", T_TOGGLE, gStars, sStars, 0, 1, 1, nullptr, nullptr},
   {"Clock in menu", T_TOGGLE, gClock, sClock, 0, 1, 1, nullptr, nullptr},
   {"Boot animation", T_TOGGLE, gBootLogo, sBootLogo, 0, 1, 1, nullptr, nullptr},
@@ -81,6 +100,8 @@ static void sTheme(int v) { if (v < nThemes) { strlcpy(vs.theme, themes[v], size
 static const char* lTheme(int v) { return v < nThemes ? themes[v] : "default"; }
 static int gBootSnd() { return vs.bootSound; }
 static void sBootSnd(int v) { vs.bootSound = v; saveAll(); }
+static int gClick() { return vs.keyClick; }
+static void sClick(int v) { vs.keyClick = v; saveAll(); }
 static void aTest() { audioPlayRtttl("test:d=8,o=6,b=180:c,e,g,c7,4p,g,4c7"); }
 #if defined(BOARD_ULTRA)
 static const uint8_t BUZ_PINS[6] = {5, 2, 43, 44, 5, 5};      // звук: штатний пін або U1/U2/U3
@@ -101,6 +122,7 @@ static const Item SOUND_ITEMS[] = {
   {"Output", T_CHOICE, gOut, sOut, 0, 2, 1, lOut, nullptr},
   {"Sound theme", T_CHOICE, gTheme, sTheme, 0, 7, 1, lTheme, nullptr},
   {"Boot sound", T_TOGGLE, gBootSnd, sBootSnd, 0, 1, 1, nullptr, nullptr},
+  {"Key clicks", T_TOGGLE, gClick, sClick, 0, 1, 1, nullptr, nullptr},
   {"Play test melody", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aTest},
   {"Buzzer pin", T_CHOICE, gBuzPin, sBuzPin, 0, 5, 1, lPinBuz, nullptr},
   {"AUX pin", T_CHOICE, gAuxPin, sAuxPin, 0, 4, 1, lPinAux, nullptr},
@@ -240,6 +262,12 @@ static const char* lStorage(int) {
 static const char* lRam(int) { static char b[16]; snprintf(b, sizeof b, "%uK free", (unsigned)(ESP.getFreeHeap() / 1024)); return b; }
 static const char* lVer(int) { return "GameOS " VOLTIX_VERSION; }
 static void aAbout() { navGo(MODE_INFORMATION); }
+static int gStart() { return vs.startScreen; }
+static void sStart(int v) { vs.startScreen = v; saveAll(); }
+static const char* lStart(int v) { static const char* n[] = {"Main menu", "Games", "Apps"}; return n[v]; }
+static int gToast() { return vs.toastTime; }
+static void sToast(int v) { vs.toastTime = v; saveAll(); uiToast("Notification test"); }
+static const char* lToast(int v) { static const char* n[] = {"Short", "Normal", "Long"}; return n[v]; }
 static void aRestart() { if (uiConfirm("Restart", "Restart GameOS now?")) { saveAll(); delay(100); ESP.restart(); } }
 static void aReset() {
   if (!uiConfirm("Factory reset", "All settings will be", "reset to defaults")) return;
@@ -256,6 +284,8 @@ static void aReset() {
 
 static const Item SYS_ITEMS[] = {
   {"About", T_ACTION, nullptr, nullptr, 0, 0, 0, lVer, aAbout},
+  {"Start screen", T_CHOICE, gStart, sStart, 0, 2, 1, lStart, nullptr},
+  {"Notifications", T_CHOICE, gToast, sToast, 0, 2, 1, lToast, nullptr},
   {"Storage", T_INFO, nullptr, nullptr, 0, 0, 0, lStorage, nullptr},
   {"Memory", T_INFO, nullptr, nullptr, 0, 0, 0, lRam, nullptr},
   {"Restart", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aRestart},
@@ -291,7 +321,7 @@ static const Category CATS[] = {
 static UiList catL, itemL;
 static int cat = -1;                  // -1 — список розділів
 static bool editing = false;          // відкрита клавіатура
-static float knobs[12];
+static float knobs[20];
 static float valPop = 0;
 
 static void editText(const char* title, char* target, size_t cap, bool pass) {
@@ -316,7 +346,7 @@ static void itemRow(int i, int y, bool sel, void*) {
   int right = 120;                      // значення закінчуються тут (далі — смуга прокрутки)
   switch (it.type) {
     case T_TOGGLE:
-      uiRowToggle(y, ROW_H, v, knobs[i % 12]);
+      uiRowToggle(y, ROW_H, v, knobs[i % 20]);
       right = 100;
       break;
     case T_SLIDER: {

@@ -186,8 +186,8 @@ int uiStatus(int right) {
   else if ((millis() / 500) & 1) u8g2.drawVLine(bx + 5, 3, 5);   // порожня — блимає
   char b[6]; snprintf(b, sizeof b, "%d%%", pct);
   u8g2.setFont(u8g2_font_4x6_tf);
-  int x = bx - 2 - u8g2.getStrWidth(b);
-  u8g2.drawStr(x, 8, b);
+  int x = bx - (vs.batPercent ? 2 + u8g2.getStrWidth(b) : 0);
+  if (vs.batPercent) u8g2.drawStr(x, 8, b);
   x -= 3;
 #ifndef UI_NO_NET_STATUS
   extern bool btEnabled();
@@ -203,9 +203,30 @@ void uiHeader(const char* title, const uint8_t*) {
   u8g2.setDrawColor(1);
   u8g2.setFontMode(1);
   int sx = uiStatus(127);
+  // при відкритті екрана назва в'їжджає зліва, а лінія під нею розтягується від центру
+  static uint32_t hdrT = 0;
+  if (navJustEntered()) hdrT = millis();
+  float e = (vs.animSpeed == 3 || !hdrT) ? 1.0f : easeOutCubic(min(1.0f, (millis() - hdrT) / 280.0f));
   u8g2.setFont(UI_FONT);
-  uiTextFit(2, 9, title, sx - 4);
-  u8g2.drawHLine(0, 11, 128);
+  u8g2.setClipWindow(0, 0, max(1, sx - 2), 11);
+  uiTextFit(2 + (int)roundf((1 - e) * 14), 9, title, sx - 4 - (int)roundf((1 - e) * 14));   // x>=0: U8g2 «загортає» від'ємні координати
+  u8g2.setMaxClipWindow();
+  int lw = (int)roundf(128 * e);
+  u8g2.drawHLine(64 - lw / 2, 11, max(1, lw));
+}
+
+// Кнопка: кут радіусом 3 (без «драбинки»), жирний чіткий підпис; у фокусі — залита,
+// натиснута — на 1 px нижче і з внутрішньою рамкою
+void uiButton(int x, int y, int w, int h, const char* label, bool focused, bool pressed) {
+  if (pressed) y += 1;
+  if (focused && !pressed) u8g2.drawRBox(x, y, w, h, 3);
+  else { u8g2.drawRFrame(x, y, w, h, 3); if (pressed) u8g2.drawRFrame(x + 2, y + 2, w - 4, h - 4, 2); }
+  u8g2.setFont(u8g2_font_helvB08_tr);
+  u8g2.setFontMode(1);
+  u8g2.setDrawColor(focused && !pressed ? 0 : 1);
+  int tw = u8g2.getStrWidth(label);
+  u8g2.drawStr(x + (w - tw) / 2, y + (h + 8) / 2, label);
+  u8g2.setDrawColor(1);
 }
 
 void uiFooter(const char* left, const char* right) {
@@ -218,10 +239,15 @@ void uiFooter(const char* left, const char* right) {
 // Перемикач 17×9. Кольори беруться від поточного (у вибраному рядку — інверсні).
 void uiToggle(int x, int y, bool on, float& knob) {
   if (knob < 0) knob = on ? 1 : 0;
-  animTo(knob, on ? 1.0f : 0.0f, 0.4f);
+  // пружина з легким перельотом; швидкість кожного перемикача — у маленькій таблиці
+  static float* kp[24]; static float kv[24];
+  int slot = 0; while (slot < 24 && kp[slot] && kp[slot] != &knob) slot++;
+  if (slot == 24) slot = ((uintptr_t)&knob >> 2) % 24;
+  if (kp[slot] != &knob) { kp[slot] = &knob; kv[slot] = 0; }
+  springTo(knob, kv[slot], on ? 1.0f : 0.0f, 420, 20);
   uint8_t fg = u8g2.getDrawColor(), bg = fg ? 0 : 1;
   const int w = 17, h = 9;
-  int kx = x + 4 + (int)roundf(knob * (w - 9));
+  int kx = x + 4 + (int)roundf(constrain(knob, -0.12f, 1.12f) * (w - 9));
   if (knob > 0.5f) {
     u8g2.drawRBox(x, y, w, h, 4);
     u8g2.setDrawColor(bg); u8g2.drawDisc(kx, y + 4, 2); u8g2.setDrawColor(fg);
@@ -341,15 +367,33 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   u8g2.setFontMode(1);
   int cy = l.top + (int)roundf((l.cur - l.scroll) * l.rowH);
   u8g2.setDrawColor(1);
-  u8g2.drawRBox(0, cy, right, l.rowH, 2);
+  bool outline = vs.cursorStyle == 1;           // Settings → Display → Cursor style
+  if (outline) { u8g2.drawRFrame(0, cy, right, l.rowH, 3); u8g2.drawVLine(2, cy + 3, l.rowH - 6); }
+  else u8g2.drawRBox(0, cy, right, l.rowH, 2);
   int first = max(0, (int)floorf(l.scroll));
   for (int i = first; i < l.count && i <= first + vis; i++) {
     int y = l.top + (int)roundf((i - l.scroll) * l.rowH);
     if (y >= l.top + areaH || y + l.rowH <= l.top) continue;
     bool sel = fabsf(l.cur - i) < 0.5f;
-    u8g2.setDrawColor(sel ? 0 : 1);
+    u8g2.setDrawColor(sel && !outline ? 0 : 1);
     drawItem(i, y, sel, ctx);
     u8g2.setDrawColor(1);
+  }
+  // поява: рядки «відкриваються» зліва направо один за одним
+  if (!l.t0 || navJustEntered()) l.t0 = millis();
+  if (vs.listAnim && vs.animSpeed != 3) {
+    uint32_t e = millis() - l.t0;
+    if (e < 600) {
+      u8g2.setDrawColor(0);
+      for (int k = 0; k <= vis; k++) {
+        float p = constrain(((int)e - k * 45) / 220.0f, 0.0f, 1.0f);
+        if (p >= 1) continue;
+        int edge = (int)(easeOutCubic(p) * 128);
+        int y = l.top + k * l.rowH;
+        u8g2.drawBox(edge, y, 128 - edge, l.rowH);
+      }
+      u8g2.setDrawColor(1);
+    }
   }
   u8g2.setMaxClipWindow();
   if (bar) uiScrollbar(125, l.top + 1, areaH - 2, (int)roundf(l.scroll), vis, l.count);
@@ -443,7 +487,8 @@ static uint32_t toastStart = 0, toastDur = 0;
 
 void uiToast(const char* text, const uint8_t* icon, uint16_t ms) {
   strlcpy(toastText, text, sizeof(toastText));
-  toastIcon = icon; toastStart = millis(); toastDur = ms;
+  static const float K[3] = {0.6f, 1.0f, 1.7f};
+  toastIcon = icon; toastStart = millis(); toastDur = (uint32_t)(ms * K[vs.toastTime > 2 ? 1 : vs.toastTime]);
 }
 
 void uiOverlay() {

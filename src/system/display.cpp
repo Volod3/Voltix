@@ -59,7 +59,8 @@ void displaySetSpeed(uint8_t level) {
 }
 
 void VoltixDisplay::startTransition(int8_t dir, uint16_t ms) {
-  if (vs.animSpeed == 3 || !shadowValid) return;
+  if (vs.animSpeed == 3 || vs.transStyle == 2 || !shadowValid) return;
+  if (vs.transStyle == 1) dir = 0;     // «розчинення» замість ковзання
   memcpy(old, shadow, 1024);          // те, що зараз на екрані
   transDir = dir;
   transDur = vs.animSpeed == 0 ? ms * 3 / 2 : vs.animSpeed == 2 ? ms * 2 / 3 : ms;

@@ -2806,6 +2806,7 @@ static void ssDraw() {
   unsigned long now = millis();
   if (now - ssLastFrame < 33) return; // ~30fps
   ssLastFrame = now;
+  if (vs.ssStyle == 1) { u8g2.clearBuffer(); u8g2.sendBuffer(); return; }   // «чорний екран»
   u8g2.setFont(u8g2_font_ncenB10_tf);
   int TW = u8g2.getStrWidth("GameOS");
   const int TH = 10;
@@ -3368,6 +3369,7 @@ void setup() {
  bootIntro();
  bootLogoShow();     // стара картинка GameOS — анімована
  crashShowToast();
+ { static const GameMode SS[3] = {MODE_MENU, MODE_GAMES, MODE_OTHER}; if (!bootSafeMode) currentMode = SS[vs.startScreen % 3]; }   // екран після запуску (Settings → System)
  ssLastActivity = millis(); // починаємо відлік після інтро
 }
 

@@ -52,7 +52,7 @@ static void drawHeader(int oy) {
   }
   u8g2.setFont(u8g2_font_4x6_tf);
   char b[6]; snprintf(b, sizeof b, "%d%%", pct);
-  u8g2.drawStr(106 - u8g2.getStrWidth(b), 8 + oy, b);
+  if (vs.batPercent) u8g2.drawStr(106 - u8g2.getStrWidth(b), 8 + oy, b);
   u8g2.drawLine(0, 10 + oy, 127, 10 + oy);
 }
 
@@ -125,63 +125,60 @@ static int mIdx = 0;
 static float mPos = 0, mVel = 0;
 static int labelPrev = 0, labelDir = 1; static uint32_t labelT = 0, selT = 0;
 
-// Іконка у квадраті sz×sz (масштаб «найближчий сусід», як в оригіналі)
-static void drawItemIcon(int i, int cx, int cy, int sz, float t) {
-  if (i == 2) {                                         // Other: три крапки, що по черзі «підстрибують»
-    int r = sz <= 20 ? 2 : 3, sp = sz / 3;
+// Іконка: scale 1 — оригінал (сусіди), 2 — рівно вдвічі (кожен піксель 2×2, без «рваних» країв)
+static void drawItemIcon(int i, int cx, int cy, int scale, float t) {
+  if (i == 2) {                                         // Other: три крапки, по черзі підстрибують
+    int r = scale == 2 ? 4 : 2, sp = scale == 2 ? 13 : 6;
     for (int k = 0; k < 3; k++) {
-      int dy = 0;
-      if (t > 0) { float ph = sinf(t * 5 - k * 0.9f); dy = ph > 0.7f ? -1 : 0; }
+      int dy = (t > 0 && sinf(t * 5 - k * 0.9f) > 0.75f) ? -2 : 0;
       u8g2.drawDisc(cx + (k - 1) * sp, cy + dy, r);
     }
     return;
   }
   const uint8_t* b = i == 0 ? GOS_GAMEPAD : GOS_GEAR;
-  int sw = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, sh = 16, st = (sw + 7) / 8;
-  int dw, dh;
-  if (sw >= sh) { dw = sz; dh = sz * sh / sw; } else { dh = sz; dw = sz * sw / sh; }
-  int ox = cx - dw / 2, oy = cy - dh / 2;
-  if (i == 0 && t > 0) oy -= (int)roundf(fabsf(sinf(t * 4)) * 1.2f);     // геймпад ледь підстрибує
-  for (int py = 0; py < dh; py++) {
-    int sy = py * sh / dh;
-    for (int px = 0; px < dw; px++) {
-      int sx = px * sw / dw;
-      if (b[sy * st + sx / 8] >> (sx & 7) & 1) u8g2.drawPixel(ox + px, oy + py);
-    }
-  }
+  int w = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, h = 16, st = (w + 7) / 8;
+  int ox = cx - w * scale / 2, oy = cy - h * scale / 2;
+  if (i == 0 && t > 0) oy -= (int)roundf(fabsf(sinf(t * 4)) * 1.2f);   // геймпад ледь підстрибує
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      if (b[y * st + x / 8] >> (x & 7) & 1) {
+        if (scale == 1) u8g2.drawPixel(ox + x, oy + y); else u8g2.drawBox(ox + x * 2, oy + y * 2, 2, 2);
+      }
 }
+static int iconW(int i, int scale) { if (i == 2) return scale == 2 ? 34 : 16; return (i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W) * scale; }
 
+static float frameW = 58, frameWV = 0, frameH = 38, frameHV = 0;
 static void drawMainBody(int oy) {
   drawSky(oy);
   springTo(mPos, mVel, (float)mIdx, 190, 20);
   float t = (millis() - selT) / 1000.0f;
-  const int CX = 64, CY = 31 + oy, STEP = 40;
-  // спершу дальні, потім ближчі — центральна іконка завжди зверху
-  struct D { int i; float off; } d[5]; int n = 0;
-  for (int k = -2; k <= 2; k++) {
-    int i = (int)roundf(mPos) + k; float off = i - mPos;
-    if (fabsf(off) <= 1.6f) d[n++] = {i, off};
-  }
-  for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (fabsf(d[a].off) < fabsf(d[b].off)) { D x = d[a]; d[a] = d[b]; d[b] = x; }
-  for (int k = 0; k < n; k++) {
-    int ii = ((d[k].i % MAIN_N) + MAIN_N) % MAIN_N;
-    float ao = fabsf(d[k].off);
-    int sx = CX + (int)roundf(d[k].off * STEP);
-    int sz = max(10, (int)(28.0f - ao * 12.0f));
-    int sy = CY + (int)(ao * 3.0f);
-    if (sx - sz / 2 < 0 || sx + sz / 2 > 127) continue;   // не за край (U8g2 не любить x<0)
-    // чорна «підкладка» — метеори пролітають позаду іконок
-    u8g2.setDrawColor(0); u8g2.drawBox(sx - sz / 2 - 1, sy - sz / 2 - 1, sz + 2, sz + 2); u8g2.setDrawColor(1);
-    drawItemIcon(ii, sx, sy, sz, ao < 0.3f ? t : 0);
-    if (ao < 0.3f) {
-      // подвійна рамка як в оригіналі; з'являється, коли іконка «стала» по центру
-      // рамка 34×34 рівно між лініями шапки (y=10) і підпису (y=53): y 14..47
-      float f = 1.0f - ao / 0.3f;
-      int h = 17 + (int)roundf((1 - f) * 3);
-      u8g2.drawRFrame(sx - h, sy - h, h * 2, h * 2, 3);
-      if (f > 0.5f) u8g2.drawRFrame(sx - h - 1, sy - h - 1, h * 2 + 2, h * 2 + 2, 4);
+  const int CX = 64, CY = 31 + oy, STEP = 44;
+  // рамка пружинно підлаштовується під ширину центральної іконки (геймпад ширший)
+  int ci = ((mIdx % MAIN_N) + MAIN_N) % MAIN_N;
+  springTo(frameW, frameWV, (float)(iconW(ci, 2) + 10), 260, 18);
+  springTo(frameH, frameHV, 38.0f, 260, 18);
+  for (int pass = 0; pass < 2; pass++)                 // спершу сусіди, потім центр (поверх)
+    for (int k = -2; k <= 2; k++) {
+      int i = (int)roundf(mPos) + k;
+      float off = i - mPos;
+      if (fabsf(off) > 1.6f) continue;
+      bool center = fabsf(off) < 0.5f;
+      if ((pass == 0) == center) continue;
+      int ii = ((i % MAIN_N) + MAIN_N) % MAIN_N;
+      int cx = CX + (int)roundf(off * STEP), cy = CY + (int)roundf(fabsf(off) * 3);
+      int sc = center ? 2 : 1;
+      int hw = iconW(ii, sc) / 2 + 2;
+      if (cx - hw < 1 || cx + hw > 126) continue;      // не за край (U8g2 не любить x<0)
+      // чорна «підкладка»: метеори пролітають позаду іконок
+      u8g2.setDrawColor(0); u8g2.drawBox(cx - hw, cy - (center ? 18 : 10), hw * 2, center ? 36 : 20); u8g2.setDrawColor(1);
+      drawItemIcon(ii, cx, cy, sc, center ? t : 0);
+      if (center) {
+        int fw = (int)roundf(frameW), fh = (int)roundf(frameH);
+        int fx = cx - fw / 2, fy = CY - fh / 2;       // y 12..49 — з відступом від ліній шапки (10) і підпису (53)
+        u8g2.drawRFrame(fx, fy, fw, fh, 4);
+        u8g2.drawRFrame(fx + 1, fy + 1, fw - 2, fh - 2, 3);   // рамка товщиною 2 px — більше «повітря» навколо іконки
+      }
     }
-  }
   u8g2.drawLine(0, 53 + oy, 127, 53 + oy);
   // підпис виїжджає в напрямку гортання
   u8g2.setFont(u8g2_font_6x10_tf);
@@ -230,16 +227,17 @@ static void drawTop(int oy) {
   u8g2.setDrawColor(0); u8g2.drawBox(0, max(0, oy), 128, min(64, 64 + oy)); u8g2.setDrawColor(1);
   drawHeader(oy);
   springTo(tPos, tVel, (float)tIdx, 330, 24);
-  // плитки-рамки з макету
-  for (int i = 0; i < 5; i++) u8g2.drawXBM(TILE_X[i], 17 + oy, GOS_TILE_W, GOS_TILE_H, GOS_TILE);
-  // курсор як в оригіналі — рамка, що плавно їде між плитками (іконки не інвертуються)
+  // один курсор, що їде між іконками пружиною і в русі трохи «розтягується» в бік руху
   float fp = constrain(tPos, 0.0f, 4.0f);
   int lo = (int)floorf(fp), hi = min(4, lo + 1);
-  int hx = (int)roundf(TILE_X[lo] + (TILE_X[hi] - TILE_X[lo]) * (fp - lo));
-  u8g2.drawRFrame(hx - 2, 15 + oy, GOS_TILE_W + 4, GOS_TILE_H + 4, 4);
-  for (int i = 0; i < 5; i++) {
-    drawTileIcon(i, TILE_X[i], oy, i == tIdx);
-  }
+  float cx = TILE_X[lo] + (TILE_X[hi] - TILE_X[lo]) * (fp - lo) + 9.5f;
+  float stretch = min(10.0f, fabsf(tVel) * 6.0f);
+  int cw = 23 + (int)roundf(stretch), chh = 23;
+  int cxl = (int)roundf(cx - cw / 2.0f - (tVel > 0 ? stretch / 2 : -stretch / 2));
+  cxl = constrain(cxl, 1, 127 - cw);
+  u8g2.drawRFrame(cxl, 15 + oy, cw, chh, 5);
+  u8g2.drawRFrame(cxl + 1, 16 + oy, cw - 2, chh - 2, 4);
+  for (int i = 0; i < 5; i++) drawTileIcon(i, TILE_X[i], oy, i == tIdx);
   // підпис вибраної плитки (як «WIFI» у макеті) — виїжджає збоку
   u8g2.setFont(u8g2_font_helvB08_tr);
   float lt = min(1.0f, (millis() - tLabelT) / 200.0f), e = easeOutCubic(lt);
@@ -248,6 +246,7 @@ static void drawTop(int oy) {
   u8g2.drawStr(64 - u8g2.getStrWidth(TILE_NAMES[tIdx]) / 2 + (int)((1 - e) * 50 * tLabelDir), 53 + oy, TILE_NAMES[tIdx]);
   u8g2.setMaxClipWindow();
   // низ: лінія, стрілка вниз і «Menu»
+  u8g2.drawLine(0, 56 + oy, 127, 56 + oy);
   int bob = (int)((millis() / 400) % 2);
   u8g2.drawXBM(22, 58 + oy + bob, GOS_ARROW_DOWN_W, GOS_ARROW_DOWN_H, GOS_ARROW_DOWN);
   u8g2.setFont(u8g2_font_4x6_tr);
@@ -318,13 +317,13 @@ bool launcherScreenOff() { return false; }
 struct ListItem { const char* name; const uint8_t* icon; GameMode mode; const char* hint; };
 
 static const ListItem GAMES[] = {
+  {"Arduboy", ICON_FOLDER, MODE_ARDUBOY, "folder"},          // тека з іграми Arduboy (.hex)
   {"Snake", ICON_SNAKE, MODE_SNAKE, "classic"},
   {"Pong", ICON_PONG, MODE_PONG, "bot, online"},
   {"Invaders", ICON_INVADER, MODE_SPACE, "shooter"},
   {"Arkanoid", ICON_ARKANOID, MODE_ARKANOID, "15 levels"},
   {"Hopper", ICON_HOPPER, MODE_HOPPER, "3D hop"},
   {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "tap tap"},
-  {"Arduboy", ICON_ARDUBOY, MODE_ARDUBOY, ".hex games"},
 };
 static const ListItem APPS[] = {
   {"Tools", ICON_TOOLS, MODE_TOOLS, "IR, LED..."},

@@ -6,7 +6,12 @@
 // кнопки Arduboy; EEPROM (зберігається поруч із грою, *.eep); АЦП (для випадкових чисел).
 // Звук: рахуємо, як часто «смикається» пін динаміка, і граємо цю частоту на буззері/AUX.
 // Вихід з гри — утримати A + B півтори секунди.
+// Швидкість: на приставці процесор Arduboy емулюється на ядрі 0 з прив'язкою до реального
+// часу (рівно 16 МГц), а ядро 1 лише виводить готові кадри на екран — тож відправка кадру
+// по I2C більше не гальмує гру, і темп ідентичний справжньому Arduboy.
 #include "../voltix.h"
+#pragma GCC optimize("O2")             // гарячий цикл інтерпретатора — найшвидший код
+static void emuStart(); static void emuStop();
 
 // ═══════════════════════════ Процесор ═══════════════════════════════════════
 static uint8_t* flash = nullptr;      // 32 КБ програми
@@ -24,10 +29,12 @@ static uint16_t presc(uint8_t cs) { static const uint16_t P[8] = {0, 1, 8, 64, 2
 
 // дисплей
 static uint8_t oCol, oPage, oC0 = 0, oC1 = 127, oP0 = 0, oP1 = 7, oCmdArgs = 0, oCmd = 0;
-static bool frameReady = false;
+static uint8_t vram[1024], front[1024];        // кадр, що малюється, і готовий кадр
+static volatile uint32_t frameSeq = 0; static uint32_t shownSeq = 0;
+static volatile int16_t pendingContrast = -1; static volatile int16_t pendingInvert = -1;   // команди дисплея — виконує ядро 1
 
 // звук
-static uint32_t toggles = 0;
+static volatile uint32_t toggles = 0;
 static uint8_t lastPortC = 0;
 
 enum { C_ = 0, Z_ = 1, N_ = 2, V_ = 3, S_ = 4, H_ = 5, T_ = 6, I_ = 7 };
@@ -64,20 +71,20 @@ static void oledByte(uint8_t b) {
       oCmdArgs--;
       if (oCmd == 0x21) { if (oCmdArgs == 1) oC0 = b & 127; else { oC1 = b & 127; oCol = oC0; } }
       else if (oCmd == 0x22) { if (oCmdArgs == 1) oP0 = b & 7; else { oP1 = b & 7; oPage = oP0; } }
-      else if (oCmd == 0x81) u8g2.setContrast(b);
+      else if (oCmd == 0x81) pendingContrast = b;
       return;
     }
     oCmd = b;
     switch (b) {
       case 0x21: case 0x22: oCmdArgs = 2; break;
       case 0x81: case 0xD5: case 0xA8: case 0xD3: case 0x8D: case 0xD9: case 0xDB: case 0x20: case 0xDA: oCmdArgs = 1; break;
-      case 0xA6: case 0xA7: u8g2.sendF("c", b); break;
+      case 0xA6: case 0xA7: pendingInvert = b; break;
       default: break;
     }
     return;
   }
-  u8g2.getBufferPtr()[oPage * 128 + oCol] = b;
-  if (++oCol > oC1) { oCol = oC0; if (++oPage > oP1) { oPage = oP0; frameReady = true; } }
+  vram[oPage * 128 + oCol] = b;
+  if (++oCol > oC1) { oCol = oC0; if (++oPage > oP1) { oPage = oP0; memcpy(front, vram, 1024); frameSeq++; } }
 }
 
 static uint8_t ioRead(uint16_t a) {
@@ -391,6 +398,7 @@ static void saveEep() {
 }
 
 static void freeAll() {
+  emuStop();
   saveEep();
   free(flash); free(ram); free(eep); flash = ram = eep = nullptr;
   running = false; audioHold(0);
@@ -407,24 +415,54 @@ static bool startGame(int i) {
   memset(eep, 0xFF, 1024);
   File e = LittleFS.open(eepPath, "r"); if (e) { e.read(eep, 1024); e.close(); }
   cpuReset();
-  running = true; paused = false; lastT = millis(); sndT = millis(); eepDirty = false;
+  memset(vram, 0, 1024); memset(front, 0, 1024); frameSeq = shownSeq = 0;
+  running = true; paused = false; sndT = millis(); eepDirty = false;
   u8g2.clearBuffer(); u8g2.sendBuffer();
+  emuStart();
   return true;
 }
 
-static void runFrame() {
-  uint32_t now = millis();
-  uint32_t el = now - lastT; lastT = now;
-  if (el > 50) el = 50;                          // після паузи не «доганяємо»
-  uint32_t budget = el * 16000;                  // 16 МГц
-  cyc = 0;
-  uint32_t wdT = millis();
-  while (cyc < budget) {
-    step();
-    if (irqPending) interrupt();
-    if (frameReady) { frameReady = false; u8g2.sendBuffer(); }
-    if ((cyc & 0x3FFF) < 4 && millis() - wdT > 100) { esp_task_wdt_reset(); wdT = millis(); if (millis() - now > 60) break; }   // не «зависнути», якщо ESP не встигає
+static void runCycles(uint32_t budget) { cyc = 0; while (cyc < budget) { step(); if (irqPending) interrupt(); } }
+
+// ── Хід часу: «борг» тактів = скільки мав би виконати процесор за минулий реальний час ──
+static volatile bool emuActive = false;
+#if !defined(GAMEOS_EMU)
+static TaskHandle_t emuTask = nullptr;
+static volatile bool taskIdle = true;
+static void emuLoop(void*) {
+  uint32_t lastUs = micros(), yieldT = millis(); int32_t debt = 0;
+  for (;;) {
+    if (!emuActive) { taskIdle = true; vTaskDelay(2); lastUs = micros(); debt = 0; continue; }
+    taskIdle = false;
+    uint32_t now = micros(); debt += (int32_t)((now - lastUs) * 16); lastUs = now;
+    if (debt > 480000) debt = 480000;            // відстали більш ніж на 30 мс — не «доганяємо» ривком
+    if (debt <= 0) { vTaskDelay(1); continue; }
+    runCycles(min<int32_t>(debt, 32000)); debt -= (int32_t)cyc;
+    if (millis() - yieldT >= 8) { yieldT = millis(); vTaskDelay(1); }   // дати подихати Wi-Fi і сторожу
   }
+}
+static void emuStart() {
+  if (!emuTask) xTaskCreatePinnedToCore(emuLoop, "arduboy", 4096, nullptr, 1, &emuTask, 0);
+  emuActive = true;
+}
+static void emuStop() { emuActive = false; uint32_t t = millis(); while (!taskIdle && millis() - t < 200) delay(1); }
+#else
+static uint32_t emuLastUs = 0; static int32_t emuDebt = 0;
+static void emuStart() { emuActive = true; emuLastUs = micros(); emuDebt = 0; }
+static void emuStop() { emuActive = false; }
+#endif
+
+static void runFrame() {
+#if defined(GAMEOS_EMU)
+  // емулятор ПК: усе в одному потоці
+  uint32_t nowUs = micros(); emuDebt += (int32_t)((nowUs - emuLastUs) * 16); emuLastUs = nowUs;
+  if (emuDebt > 800000) emuDebt = 800000;
+  while (emuDebt > 0) { runCycles(min<int32_t>(emuDebt, 32000)); emuDebt -= (int32_t)cyc; }
+#endif
+  if (pendingContrast >= 0) { u8g2.setContrast(pendingContrast); pendingContrast = -1; }
+  if (pendingInvert >= 0) { u8g2.sendF("c", (uint8_t)pendingInvert); pendingInvert = -1; }
+  if (frameSeq != shownSeq) { shownSeq = frameSeq; memcpy(u8g2.getBufferPtr(), front, 1024); u8g2.sendBuffer(); }
+  uint32_t now = millis();
   // звук: частота = перемикання піна / 2 за проміжок
   if (now - sndT >= 40) {
     uint32_t f = toggles * 1000 / (now - sndT) / 2;
@@ -440,16 +478,16 @@ void appArduboyRun() {
   if (running) {
     // утримати A + B півтори секунди — меню паузи
     if (!paused) {
-      if (keyRawDown(BTN_A) && keyRawDown(BTN_B)) { if (!abHold) abHold = millis(); else if (millis() - abHold > 1500) { paused = true; pauseSel = 0; audioHold(0); keyConsumeAll(); abHold = 0; } }
+      if (keyRawDown(BTN_A) && keyRawDown(BTN_B)) { if (!abHold) abHold = millis(); else if (millis() - abHold > 1500) { emuStop(); paused = true; pauseSel = 0; audioHold(0); keyConsumeAll(); abHold = 0; } }
       else abHold = 0;
       if (!paused) { runFrame(); return; }
     }
     if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) { pauseSel = (pauseSel + (keyPressed(BTN_DOWN) ? 1 : 2)) % 3; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_B)) { paused = false; lastT = millis(); keyConsumeAll(); return; }
+    if (keyPressed(BTN_B)) { paused = false; emuStart(); keyConsumeAll(); return; }
     if (keyPressed(BTN_A)) {
       audioEvent(SND_SELECT); keyConsumeAll();
-      if (pauseSel == 0) { paused = false; lastT = millis(); }
-      else if (pauseSel == 1) { saveEep(); cpuReset(); paused = false; lastT = millis(); }
+      if (pauseSel == 0) { paused = false; emuStart(); }
+      else if (pauseSel == 1) { saveEep(); cpuReset(); paused = false; emuStart(); }
       else { freeAll(); u8g2.startTransition(-1); }
       return;
     }

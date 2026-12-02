@@ -28,7 +28,8 @@ input[type=range]{accent-color:var(--ac);flex:1}
 .sw{position:relative;width:44px;height:24px;flex:none}.sw input{opacity:0;width:0;height:0}.sw span{position:absolute;inset:0;background:var(--card2);border:1px solid var(--line);border-radius:20px;transition:.25s;cursor:pointer}
 .sw span:before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;background:var(--tx2);border-radius:50%;transition:.25s cubic-bezier(.3,1.6,.6,1)}
 .sw input:checked+span{background:#5ee1ff33;border-color:var(--ac)}.sw input:checked+span:before{transform:translateX(20px);background:var(--ac)}
-.set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
+.masonry{columns:3 300px;column-gap:14px}.masonry .card{break-inside:avoid;margin-bottom:14px;display:inline-block;width:100%}
+select{min-width:165px}.set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
 .screen{background:#04060b;border-radius:12px;padding:10px;border:1px solid var(--line);box-shadow:0 0 40px #5ee1ff14}
 canvas{image-rendering:pixelated;width:100%;display:block}
 .pad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:6px}
@@ -80,6 +81,28 @@ nav .logo{display:none}nav button{width:auto;white-space:nowrap}main{padding:14p
 </div>
 </template>
 
+<template id="t-ab">
+<h1>Ігри Arduboy</h1>
+<div class="grid" style="grid-template-columns:minmax(280px,2fr) minmax(240px,1fr)">
+ <div class="card"><h2>Ігри на приставці</h2>
+  <div class="drop" id="abDrop">Перетягни сюди файли <b>.hex</b> (або натисни, щоб вибрати)</div><input type="file" id="abF" accept=".hex" multiple hidden>
+  <div class="prog" style="margin:8px 0"><i id="abP"></i></div>
+  <div class="list" id="abList"></div></div>
+ <div class="card"><h2>Як це працює</h2><p class="sub">На приставці: <b>Games → Arduboy</b>. Пауза й вихід — утримати <b>A + B</b>.
+ Збереження ігор (<code>.eep</code>) лежать поруч. Гра у форматі <code>.arduboy</code> — це zip: розпакуй і візьми <code>.hex</code>.</p></div>
+</div>
+</template>
+
+<template id="t-ai">
+<h1>ШІ-асистент</h1>
+<div class="grid">
+ <div class="card"><h2>Асистент</h2><div class="list" id="aiBots"></div></div>
+ <div class="card"><h2>Безкоштовні ключі</h2><p class="sub">ChatGPT, Mistral і DeepSeek працюють без ключа. Для інших — вставте ключ сюди.</p><div id="aiKeys"></div>
+  <div class="set"><span>Сервіс для Custom</span><select id="aiProv"><option value="0">Pollinations</option><option value="1">OpenRouter</option><option value="2">Groq</option><option value="3">Google</option><option value="4">Mistral</option></select></div>
+  <div class="set"><span>Модель для Custom</span><input type="text" id="aiModel" style="width:170px"></div></div>
+</div>
+</template>
+
 <template id="t-conv">
 <h1>Конвертер</h1>
 <!--CONVERTER-->
@@ -120,7 +143,7 @@ nav .logo{display:none}nav button{width:auto;white-space:nowrap}main{padding:14p
 </template>
 
 <template id="t-set">
-<h1>Налаштування</h1><div class="grid" id="sets" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))"></div>
+<h1>Налаштування</h1><div id="sets" class="masonry"></div>
 </template>
 
 <template id="t-sys">
@@ -142,13 +165,13 @@ const toast = t => { const d = document.createElement('div'); d.className = 'toa
 const size = n => n < 1024 ? n + ' Б' : n < 1048576 ? (n / 1024).toFixed(1) + ' КБ' : (n / 1048576).toFixed(2) + ' МБ';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const PAGES = [['home', '🏠', 'Огляд'], ['files', '📁', 'Файли'], ['conv', '🎞️', 'Конвертер'], ['wifi', '📶', 'Wi-Fi'], ['ir', '📡', 'ІЧ-пульт'], ['sound', '🔊', 'Звук'], ['led', '💡', 'Світлодіод'], ['set', '⚙️', 'Налаштування'], ['sys', '🔧', 'Система']];
+const PAGES = [['home', '🏠', 'Огляд'], ['files', '📁', 'Файли'], ['ab', '🕹️', 'Ігри Arduboy'], ['ai', '🤖', 'ШІ'], ['conv', '🎞️', 'Конвертер'], ['wifi', '📶', 'Wi-Fi'], ['ir', '📡', 'ІЧ-пульт'], ['sound', '🔊', 'Звук'], ['led', '💡', 'Світлодіод'], ['set', '⚙️', 'Налаштування'], ['sys', '🔧', 'Система']];
 let timers = [];
 function go(p) {
   timers.forEach(clearInterval); timers = [];
   $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
   $('#main').replaceChildren($('#t-' + p).content.cloneNode(true));
-  ({ home, files, conv, wifi, ir, sound, led, set: settings, sys })[p]();
+  ({ home, files, ab, ai, conv, wifi, ir, sound, led, set: settings, sys })[p]();
   location.hash = p;
 }
 PAGES.forEach(([p, i, n]) => { const b = document.createElement('button'); b.dataset.p = p; b.innerHTML = `<span class="ico">${i}</span>${n}`; b.onclick = () => go(p); $('#nav').append(b) });
@@ -298,21 +321,33 @@ async function led() {
 
 // ─── налаштування ───
 const SETS = [
-  ['Екран', [['brightness', 'Яскравість', 'range', 50, 255], ['invert', 'Інверсія', 'bool'], ['dispSpeed', 'Швидкість шини', ['400 кГц', '800 кГц', '1 МГц']], ['fpsCap', 'Ліміт кадрів', ['30', '60', 'Без ліміту']], ['showFps', 'Показувати FPS', 'bool'], ['animSpeed', 'Анімації', ['Плавні', 'Звичайні', 'Швидкі', 'Вимкнено']], ['sleep', 'Заставка, с (0 — ніколи)', 'num']]],
-  ['Звук', [['volume', 'Гучність', 'range', 0, 5], ['audioOut', 'Вихід', ['Буззер', 'AUX', 'Обидва']], ['bootSound', 'Звук запуску', 'bool']]],
-  ['Світлодіод', [['led', 'RGB-світлодіод', 'bool'], ['ledBrightness', 'Яскравість', 'range', 5, 255], ['d2', 'Світлодіод плати', 'bool']]],
-  ['Мережа і час', [['autoConnect', 'Автопідключення', 'bool'], ['apOnBoot', 'Точка доступу при старті', 'bool'], ['apSsid', 'Назва точки', 'text'], ['apPass', 'Пароль точки (8+)', 'pass'], ['city', 'Місто для погоди', 'text'], ['tz', 'Часовий пояс (UTC+)', 'num'], ['dst', 'Літній час', 'bool']]],
-  ['Керування', [['keyRepeat', 'Автоповтор', ['Повільно', 'Звичайно', 'Швидко']], ['vibration', 'Тактильні кліки', 'bool'], ['irFilter', 'Фільтр шуму ІЧ', 'bool']]],
+  ['Екран', [['brightness', 'Яскравість', 'range', 50, 255], ['invert', 'Інверсія', 'bool'], ['fpsCap', 'Кадри за секунду', ['30', '60', 'Без ліміту']], ['showFps', 'Показувати FPS', 'bool'], ['sleepIdx', 'Заставка через', ['Ніколи', '15 с', '30 с', '1 хв', '2 хв', '4 хв']], ['ssStyle', 'Вигляд заставки', ['Логотип', 'Чорний екран']]]],
+  ['Вигляд і анімації', [['animSpeed', 'Швидкість анімацій', ['Плавні', 'Звичайні', 'Швидкі', 'Вимкнено']], ['transStyle', 'Переходи між екранами', ['Ковзання', 'Розчинення', 'Без переходу']], ['listAnim', 'Поява пунктів списку', 'bool'], ['cursorStyle', 'Курсор', ['Заливка', 'Рамка']], ['menuStars', 'Зорі в меню', 'bool'], ['bootLogo', 'Заставка запуску', 'bool'], ['batPercent', 'Відсоток батареї', 'bool'], ['showClock', 'Годинник у меню', 'bool'], ['toastTime', 'Сповіщення', ['Коротко', 'Звичайно', 'Довго']], ['startScreen', 'Екран після запуску', ['Головне меню', 'Ігри', 'Програми']]]],
+  ['Звук', [['volume', 'Гучність', 'range', 0, 5], ['audioOut', 'Вихід', ['Буззер', 'AUX', 'Обидва']], ['theme', 'Тема звуків', 'theme'], ['keyClick', 'Клацання при навігації', 'bool'], ['bootSound', 'Звук запуску', 'bool']]],
+  ['Ігри', [['gameSpeed', 'Швидкість ігор', ['Спокійно', 'Звичайно', 'Швидко']], ['gameSound', 'Звуки в іграх', 'bool'], ['gameLed', 'Світлодіод в іграх', 'bool'], ['vibration', 'Тактильні кліки', 'bool']]],
+  ['Світлодіод', [['led', 'RGB-світлодіод', 'bool'], ['ledBrightness', 'Яскравість', 'range', 5, 255], ['ledEffect', 'Ефект у меню', 'fx'], ['d2', 'Світлодіод плати', 'bool']]],
+  ['Мережа і час', [['autoConnect', 'Автопідключення', 'bool'], ['apOnBoot', 'Точка доступу при старті', 'bool'], ['apSsid', 'Назва точки', 'text'], ['apPass', 'Пароль точки (8+)', 'pass'], ['city', 'Місто для погоди', 'text'], ['tz', 'Часовий пояс (UTC+)', 'num'], ['dst', 'Літній час', 'bool'], ['clock24', '24-годинний формат', 'bool']]],
+  ['Керування і живлення', [['keyRepeat', 'Автоповтор кнопок', ['Повільно', 'Звичайно', 'Швидко']], ['irFilter', 'Фільтр шуму ІЧ', 'bool'], ['lowBatWarn', 'Попередження про батарею', 'bool'], ['usbHost', 'USB-клавіатура (Ultra, після перезапуску)', 'bool', 'ultra'], ['dispSpeed', 'Швидкість шини екрана', ['400 кГц', '800 кГц', '1 МГц']]]],
 ];
 async function settings() {
   const s = await api('/api/settings');
-  const save = (k, v) => post('/api/settings', { [k]: v }).then(() => toast('Збережено')).catch(e => toast(e.message));
+  const SL = [0, 15, 30, 60, 120, 240]; s.sleepIdx = Math.max(0, SL.indexOf(s.sleep));
+  const save = (k, v) => (k === 'sleepIdx' ? post('/api/settings', { sleep: SL[v] }) : post('/api/settings', { [k]: v })).then(() => toast('✓ Збережено')).catch(e => toast(e.message));
+  // пошук по налаштуваннях
+  const q = document.createElement('input'); q.type = 'text'; q.placeholder = '🔎 Пошук налаштування'; q.style.cssText = 'width:100%;margin-bottom:14px';
+  q.oninput = () => $$('#sets .set').forEach(r => { r.style.display = r.textContent.toLowerCase().includes(q.value.toLowerCase()) ? '' : 'none' });
+  $('#sets').before(q);
   SETS.forEach(([title, items]) => {
     const c = document.createElement('div'); c.className = 'card'; c.innerHTML = `<h2>${title}</h2>`;
     items.forEach(([k, n, t, a, b]) => {
+      if (a === 'ultra' && !s.ultra) return;
       const r = document.createElement('div'); r.className = 'set'; r.innerHTML = `<span>${n}</span>`;
       let inp;
-      if (t === 'bool') { const l = document.createElement('label'); l.className = 'sw'; l.innerHTML = '<input type="checkbox"><span></span>'; inp = l.firstChild; inp.checked = !!s[k]; inp.onchange = () => save(k, inp.checked); r.append(l) }
+      if (t === 'theme' || t === 'fx') {
+        const opts = t === 'theme' ? s.themes : s.ledEffects;
+        inp = document.createElement('select'); inp.innerHTML = opts.map((o, i) => `<option value="${t === 'theme' ? esc(o) : i}">${esc(o)}</option>`).join('');
+        inp.value = s[k]; inp.onchange = () => save(k, t === 'theme' ? inp.value : +inp.value); r.append(inp);
+      } else if (t === 'bool') { const l = document.createElement('label'); l.className = 'sw'; l.innerHTML = '<input type="checkbox"><span></span>'; inp = l.firstChild; inp.checked = !!s[k]; inp.onchange = () => save(k, inp.checked); r.append(l) }
       else if (Array.isArray(t)) { inp = document.createElement('select'); inp.innerHTML = t.map((o, i) => `<option value="${i}">${o}</option>`).join(''); inp.value = s[k]; inp.onchange = () => save(k, +inp.value); r.append(inp) }
       else if (t === 'range') { inp = document.createElement('input'); inp.type = 'range'; inp.min = a; inp.max = b; inp.value = s[k]; inp.style.width = '120px'; inp.style.flex = 'none'; inp.onchange = () => save(k, +inp.value); r.append(inp) }
       else { inp = document.createElement('input'); inp.type = t === 'pass' ? 'password' : t === 'num' ? 'number' : 'text'; inp.value = t === 'pass' ? '' : s[k] ?? ''; inp.placeholder = t === 'pass' && s.apPassSet ? '••••••••' : ''; inp.style.width = '150px'; inp.onchange = () => save(k, t === 'num' ? +inp.value : inp.value); r.append(inp) }
@@ -320,6 +355,38 @@ async function settings() {
     });
     $('#sets').append(c);
   });
+}
+
+// ─── ігри Arduboy ───
+async function ab() {
+  const load = async () => {
+    let l = []; try { l = await api('/api/fs/list?path=/arduboy') } catch { }
+    const games = (Array.isArray(l) ? l : []).filter(f => !f.dir && /\.hex$/i.test(f.name));
+    $('#abList').innerHTML = games.length ? games.map(f => `<div><span class="ico">🕹️</span><span class="n">${esc(f.name.replace(/\.hex$/i, ''))}</span><span class="chip">${size(f.size)}</span>
+      <button class="btn" data-ren="${esc(f.name)}">✏️</button><button class="btn bad" data-del="${esc(f.name)}">✕</button></div>`).join('') : '<p class="sub">Поки порожньо — додай першу гру</p>';
+    $$('[data-del]').forEach(b => b.onclick = () => confirm('Видалити гру?') && post('/api/fs/delete?path=' + encodeURIComponent('/arduboy/' + b.dataset.del), '').then(load));
+    $$('[data-ren]').forEach(b => b.onclick = () => { const n = prompt('Нова назва', b.dataset.ren.replace(/\.hex$/i, '')); n && post(`/api/fs/rename?from=${encodeURIComponent('/arduboy/' + b.dataset.ren)}&to=${encodeURIComponent('/arduboy/' + n + '.hex')}`, '').then(load) });
+  };
+  const send = async fl => { for (const f of fl) { await upload(f, '/arduboy', p => $('#abP').style.width = p * 100 + '%'); toast('✓ ' + f.name) } $('#abP').style.width = '0'; load() };
+  const d = $('#abDrop');
+  d.onclick = () => $('#abF').click(); $('#abF').onchange = e => send([...e.target.files]);
+  d.ondragover = e => { e.preventDefault(); d.classList.add('over') }; d.ondragleave = () => d.classList.toggle('over', false);
+  d.ondrop = e => { e.preventDefault(); d.classList.toggle('over', false); send([...e.dataTransfer.files].filter(f => /\.hex$/i.test(f.name))) };
+  load();
+}
+
+// ─── ШІ ───
+async function ai() {
+  const s = await api('/api/settings');
+  const draw = () => {
+    $('#aiBots').innerHTML = s.aiBots.map((b, i) => `<div data-i="${i}" style="${i === s.aiBot ? 'background:var(--card2);box-shadow:inset 3px 0 var(--ac)' : ''}"><span class="n"><b>${esc(b.name)}</b><br><span class="sub">${esc(b.by)}</span></span>${i === s.aiBot ? '<span class="chip">вибрано</span>' : ''}</div>`).join('');
+    $$('#aiBots [data-i]').forEach(r => r.onclick = () => { s.aiBot = +r.dataset.i; post('/api/settings', { aiBot: s.aiBot }).then(() => { toast('✓ ' + s.aiBots[s.aiBot].name); draw() }) });
+  };
+  draw();
+  $('#aiKeys').innerHTML = Object.entries(s.aiKeys).map(([p, has]) => `<div class="set"><span>${p} ${has ? '<span class="chip">✓ є</span>' : ''}</span><input type="password" data-p="${p}" placeholder="${has ? '••••••' : 'вставте ключ'}" style="width:170px"></div>`).join('');
+  $$('#aiKeys input').forEach(i => i.onchange = () => post('/api/settings', { aiKey: { [i.dataset.p]: i.value } }).then(() => toast('✓ Ключ збережено')));
+  $('#aiProv').value = s.aiProvider; $('#aiProv').onchange = e => post('/api/settings', { aiProvider: +e.target.value }).then(() => toast('✓ Збережено'));
+  $('#aiModel').value = s.aiModel; $('#aiModel').onchange = e => post('/api/settings', { aiModel: e.target.value }).then(() => toast('✓ Збережено'));
 }
 
 async function sys() {

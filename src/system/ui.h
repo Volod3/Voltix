@@ -45,7 +45,8 @@ int uiUTF8Width(const char* s);
 // ── Базові віджети ───────────────────────────────────────────────────────────
 void uiHeader(const char* title, const uint8_t* icon = nullptr); // назва + рядок стану (значок ігнорується)
 int  uiStatus(int right);                                        // BT, Wi-Fi, 75%, батарея; повертає лівий край
-void uiFooter(const char* left, const char* right = nullptr);    // підказки знизу
+void uiFooter(const char* left, const char* right = nullptr);
+void uiButton(int x, int y, int w, int h, const char* label, bool focused, bool pressed = false);    // підказки знизу
 void uiToggle(int x, int y, bool on, float& knob);               // перемикач 17×9 (knob<0 — без анімації)
 void uiRowToggle(int y, int rowH, bool on, float& knob);         // перемикач, вирівняний праворуч у рядку
 int  uiRowValue(int y, int rowH, const char* v, int right = 120); // значення праворуч; повертає його лівий край
@@ -70,6 +71,7 @@ struct UiList {
   int   visible = 4;
   bool  wrap = true;
   float hold = 0;         // 0..1 — смуга утримання під вибраним пунктом
+  uint32_t t0 = 0;        // коли список з'явився (для анімації появи рядків)
 };
 // Обробляє ↑/↓ (з автоповтором). Повертає true, якщо індекс змінився.
 bool uiListInput(UiList& l);

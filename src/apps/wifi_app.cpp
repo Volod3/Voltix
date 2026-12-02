@@ -119,23 +119,12 @@ static void drawMain() {
   u8g2.drawXBM(17 + bob, 29 + bob, GOS_POINTER_W, GOS_POINTER_H, GOS_POINTER);
   // кнопка Scan Wifi: у фокусі — заливається; при скануванні — біжить смужка
   bool bf = focus == 1;
-  // своя кнопка: симетрична, відступ 6 px від правого краю; у фокусі — залита,
-  // при натисканні — на мить інвертується
-  int bx = 30, by = 41, bw = 92, bh = 16;
-  bool pressed = bf && keyDown(BTN_A);
-  if (bf != pressed) u8g2.drawRBox(bx, by, bw, bh, 4);
-  else { u8g2.drawRFrame(bx, by, bw, bh, 4); if (bf) u8g2.drawRFrame(bx + 2, by + 2, bw - 4, bh - 4, 2); }
-  bf = bf != pressed;
-  u8g2.setDrawColor(bf ? 0 : 1);
-  u8g2.setFont(UI_FONT);
-  const char* lbl = netScanning() ? "Scanning..." : "Scan Wi-Fi";
-  uiDrawUTF8(bx + (bw - uiUTF8Width(lbl)) / 2, by + 11, lbl);
-  if (netScanning()) { int sx = bx + 6 + (int)((now / 12) % (bw - 20)); u8g2.drawHLine(sx, by + bh - 3, 8); }
-  u8g2.setDrawColor(1);
-  // «A» в колі — по центру висоти кнопки (y 49)
-  u8g2.drawCircle(14, 49, 7);
-  if (bf) u8g2.drawCircle(14, 49, 8, (now / 300) & 1 ? U8G2_DRAW_ALL : 0);
-  u8g2.setFont(u8g2_font_helvB08_tr); u8g2.drawStr(11, 53, "A");
+  uiButton(30, 41, 92, 16, netScanning() ? "Scanning..." : "Scan Wi-Fi", bf, bf && keyDown(BTN_A));
+  if (netScanning()) { int sx = 36 + (int)((now / 12) % 72); u8g2.setDrawColor(bf ? 0 : 1); u8g2.drawHLine(sx, 54, 8); u8g2.setDrawColor(1); }
+  // «A» — суцільне коло з інверсною літерою, по центру висоти кнопки
+  u8g2.drawDisc(14, 49, 7);
+  u8g2.setFont(u8g2_font_helvB08_tr); u8g2.setDrawColor(0); u8g2.drawStr(11, 53, "A"); u8g2.setDrawColor(1);
+  if (bf && (now / 400) & 1) u8g2.drawCircle(14, 49, 9);
   u8g2.sendBuffer();
 }
 
@@ -267,7 +256,7 @@ static void drawInfo() {
   springTo(infoBtnX, infoBtnV, (float)infoBtn, 320, 26);
   int bw = n == 1 ? 80 : 58;
   int x0 = n == 1 ? 24 : 4;
-  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.setFont(u8g2_font_helvB08_tr);
   int hx = x0 + (int)roundf(infoBtnX * (bw + 4));
   u8g2.drawRBox(hx, 50, bw, 13, 3);
   for (int i = 0; i < n; i++) {
@@ -277,8 +266,7 @@ static void drawInfo() {
     u8g2.drawStr(x + (bw - u8g2.getStrWidth(names[i])) / 2, 60, names[i]);
     u8g2.setDrawColor(1);
   }
-  // утримання A — підключення (смуга над кнопками)
-  if (list.hold > 0) u8g2.drawBox(0, 47, (int)(128 * list.hold), 2);
+  if (list.hold > 0) uiHoldShow(list.hold, "Hold A: Connect");
   u8g2.sendBuffer();
 }
 
@@ -369,17 +357,17 @@ static void drawStatus() {
   char b[48];
   if (statusPage == 0) {
     uiHeader(netSsid(), ICON_WIFI);
+    // рядок 1: підказка ліворуч, сила сигналу праворуч; далі IP великим; кнопка внизу — без накладань
     u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(2, 20, "Web menu - open in a browser:");
+    u8g2.drawStr(2, 20, "Web menu in a browser:");
+    snprintf(b, sizeof b, "%d", netRssi());
+    u8g2.drawStr(112 - u8g2.getStrWidth(b), 20, b);
+    uiSignal(115, 13, netRssi());
     u8g2.setFont(u8g2_font_7x13B_tf);
     String ip = netIp();
-    uiCenterStr(33, ip.c_str());
+    uiCenterStr(34, ip.c_str());
     u8g2.setFont(u8g2_font_5x7_tf);
-    uiCenterStr(42, "or gameos.local");
-    snprintf(b, sizeof b, "%d dBm", netRssi());
-    uiSignal(3, 45, netRssi());
-    u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(18, 52, b);
+    uiCenterStr(44, "or gameos.local");
   } else {
     uiHeader("Hotspot", ICON_RADIO);
     u8g2.setFont(u8g2_font_5x7_tf);
@@ -388,14 +376,13 @@ static void drawStatus() {
     u8g2.drawStr(2, 39, "Web"); snprintf(b, sizeof b, "http://%s", netApIp().c_str()); u8g2.drawStr(34, 39, b);
     snprintf(b, sizeof b, "%d device(s) connected", netApClients());
     u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(2, 50, b);
+    u8g2.drawStr(2, 47, b);
   }
   // кнопка внизу
   const char* btnText = statusPage == 0 ? "Disconnect" : "Turn off";
-  u8g2.setFont(u8g2_font_6x10_tf);
-  int w = u8g2.getStrWidth(btnText) + 16;
-  u8g2.drawRBox(64 - w / 2, 53, w, 11, 3);
-  u8g2.setDrawColor(0); uiCenterStr(62, btnText); u8g2.setDrawColor(1);
+  u8g2.setFont(u8g2_font_helvB08_tr);
+  int w = u8g2.getStrWidth(btnText) + 18;
+  uiButton(64 - w / 2, 51, w, 13, btnText, true, keyDown(BTN_A));
   if (sta && ap) {   // дві сторінки (Wi-Fi / точка доступу): ←/→, поточна — заповнена
     for (int p = 0; p < 2; p++) { int x = 4 + p * 7; if (p == statusPage) u8g2.drawBox(x, 56, 4, 4); else u8g2.drawFrame(x, 56, 4, 4); }
   }

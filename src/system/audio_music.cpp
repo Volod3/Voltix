@@ -2,6 +2,7 @@
 // Не залежить від заліза: ноти йдуть у чергу audioTone()/audioRest() (system/audio.cpp
 // на приставці або емулятор на ПК).
 #include "audio.h"
+#include "settings.h"
 #include <LittleFS.h>
 
 // ── RTTTL ────────────────────────────────────────────────────────────────────
@@ -117,6 +118,7 @@ void audioEvent(SoundEvent ev) {
   if (ev >= SND_EVENT_COUNT || audioVolume() == 0) return;
   // навігація не має накопичуватись у черзі при швидкому гортанні
   if ((ev == SND_NAV || ev == SND_KEY) && audioQueued() > 2) return;
+  if ((ev == SND_NAV || ev == SND_KEY) && !vs.keyClick) return;      // «Key click sound» вимкнено
   const char* s = themeEv[ev].length() ? themeEv[ev].c_str() : DEFAULT_THEME[ev];
   audioPlayRtttl(s);
 }
