@@ -241,8 +241,8 @@ bool isGameMode() {
 // Раніше тут був delay(20) на кожну перевірку — інтерфейс підвисав при натисканні.
 bool btn(uint8_t pin) {
  bool raw = keyRawDown(pin);   // фізична кнопка або веб-пульт
- if (isGameMode()) return raw;          // в іграх — миттєва реакція
  if (raw && keyIsConsumed(pin)) return false;   // кнопка, якою відкрили екран, не спрацює вдруге
+ if (isGameMode()) return raw;          // в іграх — миттєва реакція
  static const uint8_t pins[6] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B};
  static bool bRaw[6], bStable[6];
  static uint32_t bT[6];
@@ -251,7 +251,14 @@ bool btn(uint8_t pin) {
  uint32_t now = millis();
  if (raw != bRaw[i]) { bRaw[i] = raw; bT[i] = now; }
  if (now - bT[i] >= 6) bStable[i] = raw;
- return bStable[i];
+ // A і B — одне спрацювання на одне натискання: утримання більше не відкриває пункти один за одним
+ static bool fired[6];
+ if (!bStable[i]) { fired[i] = false; return false; }
+ if (pin == BTN_A || pin == BTN_B) {
+  if (fired[i]) return false;
+  fired[i] = true; keyConsume(pin);
+ }
+ return true;
 }
 
 void setLed(uint8_t r, uint8_t g, uint8_t b) {
@@ -3297,6 +3304,7 @@ void setup() {
 
  // ── LittleFS — ініціалізуємо ДО serialDiagnostics() ────────────────────────
  diagLfsOk = LittleFS.begin(true);
+ crashCheckOnBoot();   // попередній запуск упав? — запис у /logs/crash.log
 
  // ── OLED дисплей ─────────────────────────────────────────────────────────────
  u8g2.setBusClock(displayBusHz(vs.dispSpeed)); // до begin(): 800 кГц за замовчуванням
@@ -3346,6 +3354,7 @@ void setup() {
  
  gameSpaceInit();
  bootIntro();
+ crashShowToast();
  ssLastActivity = millis(); // починаємо відлік після інтро
 }
 
@@ -3712,6 +3721,7 @@ void timerService(); void batteryService();
 
 void loop() {
  uiFrameBegin();
+ crashTrack();
  navUpdate();
 
  netLoop();   // Wi-Fi, точка доступу, веб-сервер

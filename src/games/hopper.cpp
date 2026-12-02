@@ -743,8 +743,8 @@ static void hopAddFloor(uint8_t type, uint8_t pos, int16_t x, int16_t y, int16_t
 
 static void hopInitChips(void) {
     for (int i = 0; i < HOP_CHIPS; i++) {
-        hopChipAry[i].x = rand() * 2;
-        hopChipAry[i].y = rand() * 2;
+        hopChipAry[i].x = (rand() & 0x7FFF) * 2;
+        hopChipAry[i].y = (rand() & 0x7FFF) * 2;
     }
     hopChipBaseZ = 0;
 }
@@ -843,7 +843,7 @@ static void hopMoveFloors(int sx, int sy, int sz) {
         uint8_t type = (pos == HOP_FLOORS_LEVEL) ? HOP_FLRTYPE_GOAL
                                                   : hopFlrTypes[random(hopFlrTypesNum)];
         hopFloorIdxLast = hopNextFloorIdx(hopFloorIdxLast);
-        hopAddFloor(type, pos, rand()*2, rand()*2, pLast->z - (460 + hopLevel*30));
+        hopAddFloor(type, pos, (rand() & 0x7FFF)*2, (rand() & 0x7FFF)*2, pLast->z - (460 + hopLevel*30));
     }
 }
 

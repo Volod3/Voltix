@@ -20,15 +20,18 @@ for f in $SRC/*.cpp $SRC/system/*.cpp $SRC/apps/*.cpp $SRC/games/*.cpp; do
   for e in $EXCL; do [ "$rel" = "$e" ] && skip=1; done
   [ $skip = 0 ] && FILES="$FILES $f"
 done
-FLAGS="-std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU -I../uisim/shim -I$U8 -I$U8/clib -I$SRC"
+SANF=""; OUT=build/libgameos.so; OBJD=build/obj
+if [ "$SAN" = 1 ]; then SANF="-fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer"; OUT=build/libgameos_san.so; OBJD=build/obj_san; fi
+mkdir -p $OBJD
+FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU -I../uisim/shim -I$U8 -I$U8/clib -I$SRC"
 # інкрементно: перезбираємо лише змінені файли
 OBJS=""
 for f in $FILES emu_main.cpp emu_hw.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp"; do
-  o=build/obj/$(echo "$f" | tr '/.' '__').o
+  o=$OBJD/$(echo "$f" | tr '/.' '__').o
   if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ ../uisim/shim/Arduino.h -nt "$o" ] || [ $SRC/voltix.h -nt "$o" ]; then
     echo "  $f"; g++ $FLAGS -c "$f" -o "$o"
   fi
   OBJS="$OBJS $o"
 done
-g++ -shared -o build/libgameos.so $OBJS build/libu8g2.a -lpthread
-echo "Готово: tools/emulator/build/libgameos.so"
+g++ $SANF -shared -o $OUT $OBJS build/libu8g2.a -lpthread
+echo "Готово: tools/emulator/$OUT"

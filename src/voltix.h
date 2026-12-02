@@ -140,3 +140,9 @@ enum ToolMode { TOOL_MENU, TOOL_TV_KILLER, TOOL_IR_BLINK, TOOL_IR_FILES,
 extern ToolMode toolMode;
 void legacyToolStart(int m);
 bool legacyToolRun();
+
+// ── Чорний ящик (system/crash.cpp) ───────────────────────────────────────────
+void crashTrack();
+void crashCheckOnBoot();
+void crashShowToast();
+const char* modeName(int m);

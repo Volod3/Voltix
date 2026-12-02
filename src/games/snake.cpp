@@ -118,7 +118,7 @@ PROGMEM static const uint8_t msSnakeSprite[] = {
   0b00001111,
   0b00001111
 };
-// titleSprite (56x41)
+// titleSprite (56x40)
 PROGMEM static const uint8_t msTitleSprite[] = {
   0x00,0x00,0x00,0xc0,0xfc,0xfc,0xf0,0x00,0x00,0x00,0x00,0xf0,0xfc,0x1e,0x00,0x00,
   0xf0,0xf0,0x60,0x00,0x00,0x80,0xe0,0x60,0x60,0x60,0xe0,0x00,0x00,0x80,0x80,0x80,
@@ -347,7 +347,7 @@ static bool msJustPressed(uint8_t mask)  { return (msBtnState & mask) && !(msBtn
 // ============================================================
 static void stateMainIntro() {
   // draw title animation
-  msDrawBitmap(52, 0, msTitleSprite, 56, 41, 1);
+  msDrawBitmap(52, 0, msTitleSprite, 56, 40, 1);
 
   if (msEveryXFrames(GAME_FRAME_RATE)) msAnimCounter++;
 

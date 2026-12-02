@@ -14,8 +14,9 @@ KEYS = {"up": 0, "down": 1, "left": 2, "right": 3, "a": 4, "b": 5}
 S = 3
 
 def lib():
+    san = os.environ.get("SAN") == "1"
     subprocess.run(["bash", os.path.join(HERE, "build.sh")], check=True, stdout=subprocess.DEVNULL)
-    L = ctypes.CDLL(os.path.join(HERE, "build", "libgameos.so"))
+    L = ctypes.CDLL(os.path.join(HERE, "build", "libgameos_san.so" if san else "libgameos.so"))
     L.emu_start.argtypes = [ctypes.c_char_p, ctypes.c_int]
     L.emu_run.argtypes = [ctypes.c_int]
     L.emu_key.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
