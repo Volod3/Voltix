@@ -156,3 +156,96 @@ void bootIntro() {
     delay(8);
   }
 }
+
+// ── Друга частина заставки: стара картинка GameOS, ожила ────────────────────
+// Білий екран з курсивним «GameOS», як у першій версії системи. Тепер: коло-діафрагма
+// відкриває білий екран, напис влітає зі швидкісними лініями, по ньому пробігає відблиск,
+// падає номер версії, з'являється «by voltimeter», і діафрагма закривається в меню.
+#include "boot_logo.h"
+
+static bool anyKeyDown() {
+  for (uint8_t p : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}) if (digitalRead(p) == LOW) return true;
+  return false;
+}
+
+static void fillDisc(int cx, int cy, float r, uint8_t color) {
+  u8g2.setDrawColor(color);
+  for (int y = 0; y < 64; y++) {
+    float dy = y - cy; if (fabsf(dy) > r) continue;
+    int hw = (int)sqrtf(r * r - dy * dy);
+    int x0 = max(0, cx - hw), x1 = min(127, cx + hw);
+    if (x1 >= x0) u8g2.drawHLine(x0, y, x1 - x0 + 1);
+  }
+}
+
+void bootLogoShow() {
+  if (!vs.bootLogo || bootSafeMode) return;
+  const float DUR = 2.3f;
+  const int LX = 7, LY = 16;
+  uint32_t t0 = millis();
+  bool keyWasDown = anyKeyDown();
+  for (;;) {
+    float t = (millis() - t0) / 1000.0f;
+    if (t > DUR) break;
+    bool k = anyKeyDown();
+    if (k && !keyWasDown && t > 0.2f) break;          // будь-яка кнопка — пропустити
+    keyWasDown = k;
+    esp_task_wdt_reset();
+    u8g2.clearBuffer();
+    // 1) діафрагма відкривається: біле коло з центру
+    float open = easeOutCubic(min(1.0f, t / 0.35f)) * 80;
+    float close = t > DUR - 0.3f ? easeInOutQuad((t - (DUR - 0.3f)) / 0.3f) * 80 : 0;
+    fillDisc(64, 32, open, 1);
+    u8g2.setDrawColor(0);
+    // 2) напис влітає справа (курсив «їде» вперед) зі швидкісними лініями
+    float s = easeOutCubic(constrain((t - 0.2f) / 0.45f, 0.0f, 1.0f));   // без перельоту: x<0 у U8g2 «загортається»
+    int lx = LX + (int)roundf((1 - s) * 140);
+    if (lx < 128) {
+      u8g2.setBitmapMode(1);
+      u8g2.drawXBM(lx, LY, GOS_BIGLOGO_W, GOS_BIGLOGO_H, GOS_BIGLOGO);
+      if (s < 0.98f) for (int i = 0; i < 4; i++) {
+        int ly = LY + 1 + i * 3, len = (int)((1 - s) * 50) + 4 + i * 5;
+        int x0 = lx + GOS_BIGLOGO_W + 3 + i * 4;
+        if (x0 < 127) u8g2.drawHLine(x0, ly, min(len, 127 - x0));
+      }
+    }
+    // 3) відблиск: світла косa смуга пробігає по напису
+    float g = (t - 0.75f) / 0.35f;
+    if (g > 0 && g < 1) {
+      u8g2.setDrawColor(1);
+      int gx = LX - 12 + (int)(g * (GOS_BIGLOGO_W + 24));
+      for (int w = 0; w < 4; w++) u8g2.drawLine(gx + w + 6, LY - 1, gx + w, LY + GOS_BIGLOGO_H);
+      u8g2.setDrawColor(0);
+    }
+    // підкреслення росте з центру
+    float ul = easeOutCubic(constrain((t - 0.6f) / 0.4f, 0.0f, 1.0f));
+    if (ul > 0) { int w = (int)(ul * 100); u8g2.drawHLine(64 - w / 2, LY + 15, w); }
+    // 4) номер версії падає з відскоком
+    float v = easeOutBack(constrain((t - 0.85f) / 0.35f, 0.0f, 1.0f));
+    if (v > 0) {
+      u8g2.setFont(u8g2_font_helvB08_tr);
+      const char* ver = "V" VOLTIX_VERSION;
+      int vy = 46 - (int)((1 - v) * 20);
+      u8g2.setClipWindow(0, LY + 17, 127, 63);
+      u8g2.drawStr(64 - u8g2.getStrWidth(ver) / 2, vy, ver);
+      u8g2.setMaxClipWindow();
+    }
+    // 5) «by voltimeter» — літери з'являються по одній
+    if (t > 1.15f) {
+      const char* by = "by voltimeter";
+      int n = min((int)strlen(by), (int)((t - 1.15f) / 0.035f));
+      u8g2.setFont(u8g2_font_4x6_tf);
+      int bx = 64 - u8g2.getStrWidth(by) / 2;
+      char b[16]; strlcpy(b, by, n + 1);
+      u8g2.drawStr(bx, 59, b);
+      if (n < (int)strlen(by) && (millis() / 80) & 1) u8g2.drawBox(bx + u8g2.getStrWidth(b), 54, 3, 5);   // курсор друку
+    }
+    // 6) діафрагма закривається в чорне — і далі меню
+    if (close > 0) fillDisc(64, 32, close, 0);
+    u8g2.setDrawColor(1);
+    u8g2.sendBuffer();
+    delay(4);
+  }
+  u8g2.setDrawColor(1);
+  u8g2.clearBuffer(); u8g2.sendBuffer();
+}

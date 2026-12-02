@@ -136,7 +136,6 @@ void appCalculatorRun() {
   u8g2.setFont(resultPop > 0.3f ? u8g2_font_8x13B_tf : u8g2_font_7x13B_tf);
   const char* r = err ? "Error" : result;
   u8g2.drawStr(124 - u8g2.getStrWidth(r), 20, r);
-  if (hold > 0.05f) u8g2.drawBox(2, 20, (int)(124 * hold), 1);
 
   // клавіші
   const int KW = 25, KH = 10, X0 = 1, Y0 = 23;

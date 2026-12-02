@@ -676,30 +676,9 @@ int getBatteryPercent() {
 }
 
 void drawBattery() {
- int percent = getBatteryPercent();
-
- u8g2.setDrawColor(1);
-
- if (percent <= 10) {
-  // Розряджена — порожня батарейка (без заливки) + відсоток
-  u8g2.drawFrame(108, 1, 18, 8);
-  u8g2.drawBox(126, 3, 2, 4);
-  // fillW = 0, просто порожня рамка
-  u8g2.setFont(u8g2_font_4x6_tf);
-  char buf[8]; sprintf(buf, "%d%%", percent);
-  int tw = strlen(buf) * 4;
-  u8g2.drawStr(106 - tw, 8, buf);
- } else {
-  // Батарейка: рамка 18×8 + полюс
-  u8g2.drawFrame(108, 1, 18, 8);
-  u8g2.drawBox(126, 3, 2, 4);
-  int fw = (percent * 16) / 100;
-  if(fw > 0) u8g2.drawBox(109, 2, fw, 6);
-  u8g2.setFont(u8g2_font_4x6_tf);
-  char buf[8]; sprintf(buf, "%d%%", percent);
-  int tw = strlen(buf) * 4;
-  u8g2.drawStr(106 - tw, 8, buf);
- }
+ // єдиний рядок стану для всіх екранів (старих теж): BT, Wi-Fi, відсоток, батарея
+ u8g2.setDrawColor(0); u8g2.drawBox(84, 0, 44, 10); u8g2.setDrawColor(1);
+ uiStatus(127);
 }
 
 static const unsigned char image_Layer_25_bits[] PROGMEM = {0xe0,0x00,0xf0,0x07,0xff,0x00,0xf0,0x07,0xe0,0x00};
@@ -2532,9 +2511,7 @@ void handleNrf24Spectrum() {
  u8g2.clearBuffer();
 
  // Заголовок
- u8g2.setFont(u8g2_font_6x10_tf);
- u8g2.drawStr(2, 9, "2.4 GHz scan");
- u8g2.drawHLine(0, 11, 128);
+ uiHeader("2.4 GHz scan");
 
  // Бари
  for(int g = 0; g < 42; g++) {
@@ -2842,6 +2819,37 @@ static void ssDraw() {
   u8g2.sendBuffer();
 }
 
+// Анімація входу в заставку: поточний кадр стискається по вертикалі в лінію, лінія — в точку
+static void ssTvOff() {
+  if (vs.animSpeed == 3) return;
+  static uint8_t src[1024];
+  memcpy(src, u8g2.getBufferPtr(), 1024);
+  uint32_t t0 = millis();
+  for (;;) {
+    float t = (millis() - t0) / 420.0f;
+    if (t >= 1) break;
+    esp_task_wdt_reset();
+    u8g2.clearBuffer();
+    if (t < 0.55f) {
+      float k = 1 - easeInOutQuad(t / 0.55f);            // 1 → 0: висота
+      int h = max(1, (int)(64 * k));
+      int y0 = 32 - h / 2;
+      for (int y = 0; y < h; y++) {
+        int sy = y * 64 / h;
+        for (int x = 0; x < 128; x++)
+          if (src[(sy >> 3) * 128 + x] >> (sy & 7) & 1) u8g2.drawPixel(x, y0 + y);
+      }
+      if (h <= 3) u8g2.drawHLine(0, 31, 128);
+    } else {
+      float k = 1 - easeInOutQuad((t - 0.55f) / 0.45f);  // лінія стискається в точку
+      int w = (int)(128 * k);
+      if (w > 2) u8g2.drawHLine(64 - w / 2, 31, w); else u8g2.drawDisc(64, 31, 1);
+    }
+    u8g2.sendBuffer();
+    delay(5);
+  }
+}
+
 // Головна функція скрінсейвера — викликається на початку loop()
 // Повертає true якщо скрінсейвер активний (треба пропустити решту loop)
 static bool ssHandle() {
@@ -2862,6 +2870,7 @@ static bool ssHandle() {
     ssActive = true;
     ssWakeDebounce = false;
     buzOff(); // глушимо буззер при вході в режим очікування
+    ssTvOff();  // «вимкнення старого телевізора»: екран стискається в лінію, потім у точку
     if (invertColors) u8g2.sendF("c", 0xA6); // вимикаємо інверсію на час сну
 #if CFG_USE_NEOPIXEL
     strip.setBrightness(0); strip.setPixelColor(0,0); strip.show();
@@ -2892,6 +2901,7 @@ static bool ssHandle() {
       ssLastActivity = now;
       u8g2.setContrast(displayBrightness);
       if (invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію
+      uiRevealStart();  // екран «вмикається» з лінії посередині
       unsigned long wt = millis();
       while (ssAnyButton() && millis() - wt < 800) { esp_task_wdt_reset(); delay(5); }
       delay(80);
@@ -3354,6 +3364,7 @@ void setup() {
  
  gameSpaceInit();
  bootIntro();
+ bootLogoShow();     // стара картинка GameOS — анімована
  crashShowToast();
  ssLastActivity = millis(); // починаємо відлік після інтро
 }
@@ -3702,8 +3713,9 @@ void appWifiRun();
 
 // Інверсія кольорів екрана (шторка, налаштування)
 void setInvert(bool on) {
+  if (on == invertColors) return;
   invertColors = on;
-  u8g2.sendF("c", on ? 0xA7 : 0xA6);
+  uiInvertAnimate(on);     // плавна хвиля замість різкого блимання
   saveSettings();
 }
 

@@ -42,17 +42,27 @@ SCENARIOS = [
             + tool(7) + [("shot", "gpio"), ("key", "a"), ("wait", 300), ("shot", "gpio_2")]
             + tool(8) + [("wait", 1500), ("shot", "nrf")]
             + tool(9) + [("shot", "melodies"), ("key", "a"), ("wait", 500), ("shot", "melodies_play")]),
-  ("bt", other(4) + [("shot", "menu"), ("key", "a"), ("wait", 600), ("shot", "mouse_waiting"), ("set", "ble", 1), ("wait", 400),
+  ("bt", other(4) + [("shot", "menu"), ("key", "a"), ("wait", 300), ("shot", "bt_on"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "mouse_waiting"), ("set", "ble", 1), ("wait", 400),
                      ("shot", "mouse"), ("hold", "right", 500), ("shot", "mouse_moving"), ("set", "home", 1), ("wait", 100)]
-         + other(4) + [("key", "down"), ("key", "a"), ("wait", 500), ("shot", "media"), ("key", "a"), ("wait", 50), ("shot", "media_play")]
-         + other(4) + [("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "keys")]
-         + other(4) + [("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 800), ("shot", "scan")] + [("set", "ble", 0)]),
+         + other(4) + [("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "media"), ("key", "a"), ("wait", 50), ("shot", "media_play")]
+         + other(4) + [("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "keys")]
+         + other(4) + [("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 800), ("shot", "scan")] + [("set", "ble", 0)]),
   ("wifi", other(3) + [("shot", "main"), ("key", "up"), ("wait", 300), ("shot", "focus_toggle"), ("key", "a"), ("wait", 500), ("shot", "ap_on"),
             ("key", "down"), ("wait", 300), ("key", "a"), ("wait", 800), ("shot", "scanning"), ("wait", 1800), ("shot", "list"),
             ("key", "a"), ("wait", 500), ("shot", "info"), ("key", "b"), ("key", "down"), ("key", "down"), ("hold", "a", 1000), ("wait", 300), ("shot", "connect_open"),
             ("wait", 2600), ("shot", "connected"), ("wait", 2200), ("shot", "status"), ("key", "b"), ("wait", 500), ("shot", "main_connected")]),
   ("settings", H + [("key", "right"), ("key", "a"), ("wait", 500), ("shot", "cats")]
-               + [("key", "a"), ("wait", 500), ("shot", "display")] + [("key", "b"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "sound")]
-               + [("key", "b"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "led")] + [("key", "b"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "network")]
-               + [("key", "b"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "controls")] + [("key", "b"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "system")]),
+               + [("key", "a"), ("wait", 500), ("shot", "quick")]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "display")]
+               + [("key", "down"), ("key", "a"), ("wait", 120), ("shot", "toggle_anim"), ("wait", 400), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key","down"), ("wait", 400), ("shot", "display_scrolled")]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "sound")]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "games")]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "connections")]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "led")]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "controls")]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "battery")]
+               + [("key", "down"), ("key", "a"), ("wait", 500), ("shot", "calibrate"), ("hold", "b", 900), ("wait", 300), ("key", "b"), ("wait", 400)]
+               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "system")]
+               + [("hold", "b", 400), ("wait", 0), ("shot", "hold_sheet")]),
+  ("about", other(10) + [("wait", 900), ("shot", "logo"), ("key","right"), ("wait", 1400), ("shot", "author")] + sum([[("key","right"),("wait",700),("shot","p%d"%k)] for k in range(2,7)], [])),
 ]

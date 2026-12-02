@@ -60,8 +60,17 @@ static uint64_t nowUs() {
 }
 uint32_t simMillis() { return (uint32_t)(nowUs() / 1000); }
 uint32_t simMicros() { return (uint32_t)nowUs(); }
+// EMU_REC=файл — записувати кадри (раз на ~60 мс віртуального часу), щоб побачити заставку
+static void recFrame() {
+  static FILE* f = nullptr; static bool tried = false; static uint64_t lastT = 0; static uint32_t lastSeq = 0;
+  if (!tried) { tried = true; const char* p = getenv("EMU_REC"); if (p) f = fopen(p, "wb"); }
+  if (!f || vus - lastT < 60000 || u8g2.frameSeq() == lastSeq) return;
+  lastT = vus; lastSeq = u8g2.frameSeq();
+  uint32_t ms = (uint32_t)(vus / 1000); fwrite(&ms, 4, 1, f); fwrite(u8g2.lastFrame(), 1, 1024, f); fflush(f);
+}
 void simDelay(uint32_t ms) {
   if (!running) throw EmuRestart();             // зупинка емулятора посеред довгої дії
+  if (!realtime) recFrame();
   if (realtime) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
   else vus += (uint64_t)ms * 1000;
 }

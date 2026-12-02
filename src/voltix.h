@@ -129,6 +129,7 @@ GameMode navParent(GameMode m);
 // ── Запуск (system/boot.cpp) ─────────────────────────────────────────────────
 void bootRecoveryCheck();        // утримати B при увімкненні — меню відновлення
 void bootIntro();                // заставка
+void bootLogoShow();             // анімована стара заставка GameOS (після bootIntro)
 void bootButtonTest();           // тест кнопок (відновлення, режим розробника)
 extern bool bootSafeMode;
 

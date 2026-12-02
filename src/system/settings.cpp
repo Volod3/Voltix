@@ -8,9 +8,10 @@ static const uint32_t SETTINGS_VER = 1;
 
 void settingsLoad() {
   prefs.begin("voltix", true);
-  if (prefs.getUInt("ver", 0) == SETTINGS_VER &&
-      prefs.getBytesLength("s") == sizeof(VoltixSettings)) {
-    prefs.getBytes("s", &vs, sizeof(vs));
+  // нові поля додаються в кінець структури: старе (коротше) збереження читаємо як префікс
+  size_t len = prefs.getBytesLength("s");
+  if (prefs.getUInt("ver", 0) == SETTINGS_VER && len > 0 && len <= sizeof(VoltixSettings)) {
+    prefs.getBytes("s", &vs, len);
   }
   prefs.end();
   // санітарні межі — на випадок пошкодження NVS
@@ -25,6 +26,7 @@ void settingsLoad() {
   vs.city[sizeof(vs.city) - 1] = 0;
   if (!vs.apSsid[0]) strcpy(vs.apSsid, "GameOS");
   if (strlen(vs.apPass) && strlen(vs.apPass) < 8) strcpy(vs.apPass, "12345678");
+  if (vs.gameSpeed > 2) vs.gameSpeed = 1;
   if (vs.tzHours < -12 || vs.tzHours > 14) vs.tzHours = 2;
 }
 

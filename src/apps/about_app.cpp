@@ -1,115 +1,192 @@
-// Voltix — «Про систему»
-// ←/→ — сторінки: логотип, пристрій, мережа, кнопки, подяки. B — назад.
+// GameOS — «Про систему»
+// ←/→ — сторінки: стара картинка GameOS, автор, що всередині, пристрій, мережа, кнопки, подяки.
 // Пасхалки: код Konami (↑↑↓↓←→←→ B A) — секретний екран;
 //           7 разів A на першій сторінці — режим розробника.
 #include "../voltix.h"
 #include "../system/net.h"
 #include <WiFi.h>
 
+#include "../system/boot_logo.h"
+
 static int page = 0; static float pageX = 0, pageV = 0;
-static const int PAGES = 5;
+static const int PAGES = 7;
 static int tapCount = 0; static uint32_t tapT = 0;
 static uint8_t konami[10]; static int kIdx = 0;
-static bool matrix = false; static uint32_t enterT = 0;
+static bool matrix = false; static uint32_t enterT = 0, pageT = 0;
 
-// ── логотип: блискавка з іскрами + напис із відблиском ───────────────────────
-static void drawBolt(int x, int y, float glow) {
-  // зигзаг блискавки, заповнений
-  u8g2.drawTriangle(x + 10, y, x + 2, y + 16, x + 9, y + 15);
-  u8g2.drawTriangle(x + 9, y + 12, x + 15, y + 12, x + 4, y + 30);
-  u8g2.drawTriangle(x + 9, y + 12, x + 4, y + 16, x + 15, y + 12);
-  // іскри по контуру
-  uint32_t now = millis();
-  for (int k = 0; k < 4; k++) {
-    uint32_t ph = (now / 70 + k * 7) % 20;
-    if (ph < 6 && glow > 0.5f) {
-      int sx = x + (k & 1 ? 18 : -2), sy = y + 4 + k * 7;
-      u8g2.drawLine(sx, sy, sx + (k & 1 ? 3 : -3), sy - 2);
-      u8g2.drawPixel(sx + (k & 1 ? 4 : -4), sy + 1);
+// Бітмап із перевіркою меж (сторінки їдуть за край; у U8g2 x<0 «загортається»)
+static void blit(int x, int y, int w, int h, const uint8_t* bits, uint8_t color) {
+  u8g2.setDrawColor(color);
+  int st = (w + 7) / 8;
+  for (int yy = 0; yy < h; yy++) {
+    int py = y + yy; if (py < 0 || py > 63) continue;
+    for (int xx = 0; xx < w; xx++) {
+      int px = x + xx; if (px < 0 || px > 127) continue;
+      if (pgm_read_byte(bits + yy * st + xx / 8) >> (xx & 7) & 1) u8g2.drawPixel(px, py);
     }
   }
+  u8g2.setDrawColor(1);
+}
+static bool vis(int ox) { return ox > -128 && ox < 128; }
+static void title(int ox, const char* t) {
+  u8g2.setFont(UI_FONT); if (ox + 3 >= 0) u8g2.drawUTF8(ox + 3, 9, t);
+  int x0 = max(0, ox), x1 = min(127, ox + 127); if (x1 > x0) u8g2.drawHLine(x0, 11, x1 - x0);
 }
 
+// ── 1. Стара картинка GameOS: білий екран, курсивний напис, відблиск ────────
 static void pageLogo(int ox) {
   float t = (millis() - enterT) / 1000.0f;
-  float in = easeOutBack(min(1.0f, t / 0.6f));
-  drawBolt(ox + 10, 12 + (int)((1 - in) * -40), in);
-  u8g2.setFont(u8g2_font_logisoso18_tr);
-  const char* name = "GAMEOS";
-  int x = ox + 34;
-  // літери «падають» по черзі
-  for (int i = 0; name[i]; i++) {
-    float li = easeOutBack(constrain((t - 0.15f - i * 0.07f) / 0.4f, 0.0f, 1.0f));
-    char c[2] = {name[i], 0};
-    int y = 34 - (int)((1 - li) * 30);
-    if (li > 0) u8g2.drawStr(x, y, c);
-    x += u8g2.getStrWidth(c) + 1;
+  int x0 = max(0, ox), x1 = min(128, ox + 128);
+  if (x1 > x0) u8g2.drawBox(x0, 0, x1 - x0, 60);
+  float in = easeOutCubic(min(1.0f, t / 0.5f));
+  int lx = ox + 7 + (int)((1 - in) * 120);
+  blit(lx, 12, GOS_BIGLOGO_W, GOS_BIGLOGO_H, GOS_BIGLOGO, 0);
+  // відблиск раз на 2.5 с
+  float g = fmodf(t, 2.5f) / 0.45f;
+  if (g < 1 && t > 0.5f) {
+    int gx = ox + 2 + (int)(g * 124);
+    for (int w = 0; w < 3; w++) { int a = gx + w + 5, b = gx + w; if (a >= 0 && a < 128 && b >= 0 && b < 128) u8g2.drawLine(a, 11, b, 23); }
   }
-  // відблиск, що пробігає по напису раз на 3 с
-  int ph = (int)(fmodf(t, 3.0f) * 70) - 20;
-  // відблиск: тонкі «прорізи» кольором фону — видно лише на літерах
-  if (ph > 0 && ph < 90) { u8g2.setDrawColor(0); u8g2.drawLine(ox + 34 + ph, 34, ox + 40 + ph, 14); u8g2.drawLine(ox + 37 + ph, 34, ox + 43 + ph, 14); u8g2.setDrawColor(1); }
-  u8g2.setFont(u8g2_font_5x7_tf);
-  char v[32]; snprintf(v, sizeof v, "v%s  by voltimeter", VOLTIX_VERSION);
-  u8g2.drawStr(ox + 34, 46, v);
+  u8g2.setDrawColor(0);
+  int ul = (int)(easeOutCubic(constrain((t - 0.3f) / 0.5f, 0.0f, 1.0f)) * 100);
+  for (int x = 64 - ul / 2; x < 64 + ul / 2; x++) if (ox + x - 64 + 64 >= 0 && ox + x < 128 && ox + x >= 0) u8g2.drawPixel(ox + x, 27);
+  u8g2.setFont(u8g2_font_helvB08_tr);
+  const char* v = "V" VOLTIX_VERSION;
+  int vx = ox + 64 - u8g2.getStrWidth(v) / 2;
+  if (vx >= 0 && vx < 110) u8g2.drawStr(vx, 41, v);
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(ox + 34, 56, vs.devMode ? "developer mode on" : "handheld console OS");
+  const char* l = vs.devMode ? "developer mode on" : "handheld console OS";
+  int lx2 = ox + 64 - u8g2.getStrWidth(l) / 2;
+  if (lx2 >= 0 && lx2 < 100) u8g2.drawStr(lx2, 53, l);
+  u8g2.setDrawColor(1);
+}
+
+// ── 2. By voltimeter: підпис «пишеться» пером, навколо — блискавки ────────────
+static void pageAuthor(int ox) {
+  float t = (millis() - pageT) / 1000.0f;
+  u8g2.setFont(u8g2_font_4x6_tf);
+  if (ox + 44 >= 0) u8g2.drawStr(ox + 44, 14, "created by");
+  u8g2.setFont(u8g2_font_helvB10_tr);
+  const char* name = "voltimeter";
+  int w = u8g2.getStrWidth(name), nx = ox + 64 - w / 2;
+  float wr = constrain(t / 1.1f, 0.0f, 1.0f);          // перо проходить зліва направо
+  int cut = nx + (int)(wr * (w + 2));
+  if (cut > 0 && nx < 128) {
+    u8g2.setClipWindow(max(0, nx), 18, min(127, cut), 34);
+    if (nx >= 0) u8g2.drawStr(nx, 31, name);
+    else { /* частково за краєм — не малюємо, щоб не «загорталось» */ }
+    u8g2.setMaxClipWindow();
+  }
+  if (wr < 1 && cut >= 0 && cut < 126) { u8g2.drawLine(cut, 31, cut + 4, 22); u8g2.drawPixel(cut, 32); }   // перо
+  // хвиляста лінія-підпис під іменем
+  if (wr >= 1) for (int x = 0; x < w; x++) {
+    int px = nx + x, py = 35 + (int)roundf(sinf(x * 0.35f + t * 6) * 1.2f);
+    if (px >= 0 && px < 128) u8g2.drawPixel(px, py);
+  }
+  // дві блискавки по боках «б'ють» по черзі
+  for (int k = 0; k < 2; k++) {
+    int bx = ox + (k ? 112 : 6), by = 18;
+    if (bx < 0 || bx > 118) continue;
+    bool on = ((millis() / 350) + k) % 3 != 0;
+    if (on) { u8g2.drawLine(bx + 5, by, bx, by + 7); u8g2.drawLine(bx, by + 7, bx + 6, by + 7); u8g2.drawLine(bx + 6, by + 7, bx + 1, by + 15); }
+  }
+  u8g2.setFont(u8g2_font_4x6_tf);
+  const char* l1 = "Voltix console & GameOS";
+  int lx = ox + 64 - u8g2.getStrWidth(l1) / 2;
+  if (lx >= 0 && lx < 100) u8g2.drawStr(lx, 47, l1);
+  const char* l2 = "designed, drawn & built";
+  lx = ox + 64 - u8g2.getStrWidth(l2) / 2;
+  if (lx >= 0 && lx < 100) u8g2.drawStr(lx, 55, l2);
+}
+
+// ── 3. Що всередині: сітка іконок, що по черзі підстрибують ─────────────────
+static void pageFeatures(int ox) {
+  title(ox, "What's inside");
+  static const uint8_t* const IC[8] = {ICON_GAMES, ICON_WIFI, ICON_BT, ICON_REMOTE, ICON_FOLDER, ICON_GLOBE, ICON_MUSIC, ICON_CALC};
+  static const char* const NM[8] = {"Games", "Wi-Fi", "BT", "IR", "Files", "Web", "Music", "Apps"};
+  float t = (millis() - pageT) / 1000.0f;
+  u8g2.setFont(u8g2_font_4x6_tf);
+  for (int i = 0; i < 8; i++) {
+    int cx = ox + 16 + (i % 4) * 32, cy = 14 + (i / 4) * 24;
+    int hop = ((int)(t * 4) % 8 == i) ? -2 : 0;
+    if (cx - 8 < 0 || cx + 8 > 127) continue;
+    u8g2.drawXBM(cx - 8, cy + hop, 16, 16, IC[i]);
+    u8g2.drawStr(cx - u8g2.getStrWidth(NM[i]) / 2, cy + 22, NM[i]);
+  }
 }
 
 static void row(int ox, int y, const char* k, const char* v) {
+  if (ox + 3 < 0) return;
   u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(ox + 3, y, k);
-  u8g2.setFont(u8g2_font_5x7_tf); uiTextFit(ox + 44, y, v, 82);
+  u8g2.setFont(u8g2_font_5x7_tf); uiTextFit(ox + 40, y, v, 86);
 }
 
 static void pageDevice(int ox) {
   char b[40];
-  u8g2.setFont(u8g2_font_6x10_tf); u8g2.drawStr(ox + 3, 9, "Device");
-  snprintf(b, sizeof b, "ESP32 @ %u MHz", (unsigned)ESP.getCpuFreqMHz()); row(ox, 18, "CPU", b);
-  snprintf(b, sizeof b, "%uK free / %uK", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getHeapSize() / 1024)); row(ox, 26, "RAM", b);
-  snprintf(b, sizeof b, "%u MB", (unsigned)(ESP.getFlashChipSize() >> 20)); row(ox, 34, "Flash", b);
-  snprintf(b, sizeof b, "%uK / %uK", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024)); row(ox, 42, "Files", b);
+  title(ox, "Device");
+#if defined(BOARD_ULTRA)
+  const char* chip = "ESP32-S3";
+#else
+  const char* chip = "ESP32";
+#endif
+  snprintf(b, sizeof b, "%s @ %u MHz", chip, (unsigned)ESP.getCpuFreqMHz()); row(ox, 20, "CPU", b);
+  snprintf(b, sizeof b, "%uK free / %uK", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getHeapSize() / 1024)); row(ox, 28, "RAM", b);
+  snprintf(b, sizeof b, "%u MB, files %uK", (unsigned)(ESP.getFlashChipSize() >> 20), (unsigned)(LittleFS.totalBytes() / 1024)); row(ox, 36, "Flash", b);
   uint32_t up = millis() / 1000;
-  snprintf(b, sizeof b, "%uh %02um %02us", up / 3600, (up / 60) % 60, up % 60); row(ox, 50, "Uptime", b);
-  snprintf(b, sizeof b, "%u fps  %.0fC", u8g2.fps(), temperatureRead()); row(ox, 58, "Screen", b);
+  snprintf(b, sizeof b, "%uh %02um %02us", up / 3600, (up / 60) % 60, up % 60); row(ox, 44, "Uptime", b);
+  snprintf(b, sizeof b, "%.2f V, %.0f C", readBattery(), temperatureRead()); row(ox, 52, "Power", b);
 }
 
 static void pageNet(int ox) {
   char b[40];
-  u8g2.setFont(u8g2_font_6x10_tf); u8g2.drawStr(ox + 3, 9, "Network");
+  title(ox, "Network");
   NetState s = netState();
-  row(ox, 18, "Wi-Fi", s == NET_CONNECTED ? netSsid() : netRadioOn() ? "on, not connected" : "off");
-  row(ox, 26, "IP", s == NET_CONNECTED ? netIp().c_str() : "-");
-  row(ox, 34, "Hotspot", netApOn() ? netApIp().c_str() : "off");
-  row(ox, 42, "Web", netWebReady() ? "http://gameos.local" : "-");
+  row(ox, 20, "Wi-Fi", s == NET_CONNECTED ? netSsid() : netRadioOn() ? "on, not connected" : "off");
+  row(ox, 28, "IP", s == NET_CONNECTED ? netIp().c_str() : "-");
+  row(ox, 36, "Hotspot", netApOn() ? netApIp().c_str() : "off");
+  row(ox, 44, "Web", netWebReady() ? "gameos.local" : "-");
   uint8_t m[6]; WiFi.macAddress(m);
-  snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]); row(ox, 50, "MAC", b);
+  snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]); row(ox, 52, "MAC", b);
 }
 
+// ── Кнопки: намальована приставка, кнопки по черзі «натискаються» ───────────
 static void pageKeys(int ox) {
-  u8g2.setFont(u8g2_font_6x10_tf); u8g2.drawStr(ox + 3, 9, "Controls");
-  row(ox, 18, "A", "select / action");
-  row(ox, 26, "B", "back (hold=quit)");
-  row(ox, 34, "Arrows", "move (hold=fast)");
-  row(ox, 42, "Menu UP", "quick settings");
-  row(ox, 50, "A + B", "exit any game");
-  row(ox, 58, "Boot + B", "recovery menu");
+  title(ox, "Controls");
+  if (ox < 0 || ox > 60) return;
+  int x = ox + 3, y = 15;
+  int k = (millis() / 500) % 6;                // 0..5: ↑ ↓ ← → A B
+  u8g2.drawRFrame(x, y, 52, 34, 5);
+  u8g2.drawFrame(x + 14, y + 4, 24, 13);       // екран
+  u8g2.drawBox(x + 16, y + 6, 8, 2);
+  // хрестовина
+  int dx = x + 9, dy = y + 24;
+  u8g2.drawFrame(dx - 2, dy - 6, 5, 13); u8g2.drawFrame(dx - 6, dy - 2, 13, 5);
+  if (k == 0) u8g2.drawBox(dx - 1, dy - 5, 3, 4);
+  if (k == 1) u8g2.drawBox(dx - 1, dy + 2, 3, 4);
+  if (k == 2) u8g2.drawBox(dx - 5, dy - 1, 4, 3);
+  if (k == 3) u8g2.drawBox(dx + 2, dy - 1, 4, 3);
+  if (k == 4) u8g2.drawDisc(x + 43, y + 22, 3); else u8g2.drawCircle(x + 43, y + 22, 3);
+  if (k == 5) u8g2.drawDisc(x + 36, y + 27, 3); else u8g2.drawCircle(x + 36, y + 27, 3);
+  static const char* const D[6] = {"Up: top panel", "Down: next item", "Left: back, less", "Right: open, more", "A: select", "B: back, hold=quit"};
+  u8g2.setFont(u8g2_font_4x6_tf);
+  // підказка до «натиснутої» кнопки — праворуч, переноситься на 2 рядки
+  const char* d = D[k]; const char* c = strchr(d, ':');
+  char a[12]; int n = c ? c - d : 0; strlcpy(a, d, n + 1);
+  u8g2.drawStr(x + 57, 24, a);
+  if (c) uiTextFit(x + 57, 33, c + 2, 64);
+  u8g2.drawStr(x, 58, "Boot+B recovery  L+R BIOS");
 }
 
 static void pageThanks(int ox) {
-  u8g2.setFont(u8g2_font_6x10_tf); u8g2.drawStr(ox + 3, 9, "Thanks");
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(ox + 3, 20, "Made in Ukraine");
+  title(ox, "Credits");
+  if (ox + 3 < 0) return;
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(ox + 3, 30, "Games ported from Arduboy:");
-  u8g2.drawStr(ox + 3, 37, "MissSnake, Hopper (OBONO),");
-  u8g2.drawStr(ox + 3, 44, "FloatyBall. Libraries: U8g2,");
-  u8g2.drawStr(ox + 3, 51, "IRremoteESP8266, ArduinoJson,");
-  u8g2.drawStr(ox + 3, 58, "Open-Meteo, NBU API.");
-  // прапор у куті: дві смуги, що «мають»
-  for (int x = 0; x < 20; x++) {
-    int w = (int)roundf(sinf(x * 0.5f - millis() / 180.0f) * 1.2f);
-    u8g2.drawVLine(ox + 104 + x, 12 + w, 5);
-    for (int y = 17; y < 22; y += 2) u8g2.drawPixel(ox + 104 + x, y + w + (x & 1));
+  static const char* const L[] = {"Games ported from Arduboy:", "MissSnake, Hopper (OBONO),", "FloatyBall and more.",
+    "Libraries: U8g2, NimBLE,", "IRremoteESP8266, ArduinoJson.", "Data: Open-Meteo, NBU."};
+  float t = (millis() - pageT) / 1000.0f;
+  for (int i = 0; i < 6; i++) {
+    float a = constrain((t - i * 0.12f) / 0.3f, 0.0f, 1.0f);
+    if (a > 0) u8g2.drawStr(ox + 3 + (int)((1 - easeOutCubic(a)) * 30), 20 + i * 7, L[i]);
   }
 }
 
@@ -138,7 +215,7 @@ static void drawMatrix() {
 }
 
 void appAboutRun() {
-  if (navJustEntered()) { page = 0; pageX = 0; enterT = millis(); kIdx = 0; matrix = false; tapCount = 0; }
+  if (navJustEntered()) { page = 0; pageX = 0; enterT = pageT = millis(); kIdx = 0; matrix = false; tapCount = 0; }
   if (matrix) {
     setLed(0, (millis() / 4) % 120, 0);
     if (keyPressed(BTN_B) || keyPressed(BTN_A)) { matrix = false; setLed(0, 0, 0); }
@@ -159,8 +236,8 @@ void appAboutRun() {
     }
   bool konamiInProgress = kIdx >= 4;   // на ←/→ всередині коду сторінки не гортаємо
   if (!konamiInProgress) {
-    if (keyPressed(BTN_RIGHT) && page < PAGES - 1) { page++; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_LEFT) && page > 0) { page--; audioEvent(SND_NAV); }
+    if (keyPressed(BTN_RIGHT) && page < PAGES - 1) { page++; pageT = millis(); audioEvent(SND_NAV); }
+    if (keyPressed(BTN_LEFT) && page > 0) { page--; pageT = millis(); audioEvent(SND_NAV); }
   }
   if (keyPressed(BTN_B) && kIdx != 9) { audioEvent(SND_BACK); navBack(); return; }
   if (page == 0 && keyPressed(BTN_A)) {
@@ -175,8 +252,10 @@ void appAboutRun() {
   for (int p = 0; p < PAGES; p++) {
     int ox = (int)roundf((p - pageX) * 128);
     if (ox <= -128 || ox >= 128) continue;
-    switch (p) { case 0: pageLogo(ox); break; case 1: pageDevice(ox); break; case 2: pageNet(ox); break; case 3: pageKeys(ox); break; case 4: pageThanks(ox); break; }
+    switch (p) { case 0: pageLogo(ox); break; case 1: pageAuthor(ox); break; case 2: pageFeatures(ox); break; case 3: pageDevice(ox); break;
+                 case 4: pageNet(ox); break; case 5: pageKeys(ox); break; case 6: pageThanks(ox); break; }
   }
+  u8g2.setDrawColor(0); u8g2.drawBox(64 - PAGES * 3 - 2, 60, PAGES * 6 + 3, 4); u8g2.setDrawColor(1);
   for (int p = 0; p < PAGES; p++) { int x = 64 - PAGES * 3 + p * 6; if (p == page) u8g2.drawBox(x, 61, 3, 3); else u8g2.drawPixel(x + 1, 62); }
   u8g2.sendBuffer();
 }

@@ -27,7 +27,7 @@ void drawTvKillerScreen(int idx, int total, bool running, bool paused) {
   }
   // промені від приставки до ТВ
   if (running && !paused) for (int i = 0; i < 3; i++) {
-    int x = 44 + (int)((now / 6 + i * 14) % 40);
+    int x = 46 + (int)((now / 6 + i * 10) % 28);         // хвилі не заходять на текст справа
     u8g2.drawCircle(x, 29, 4, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_LOWER_LEFT);
   }
   u8g2.setFont(u8g2_font_6x10_tf);
@@ -112,7 +112,8 @@ void drawLedStripCount(int n) {
   char b[8]; snprintf(b, sizeof b, "%d", n);
   u8g2.setFont(u8g2_font_logisoso22_tn); uiCenterStr(45, b);
   // «стрічка» з кружечків — показує до 16
-  for (int i = 0; i < min(n, 16); i++) u8g2.drawCircle(8 + i * 7, 51, 2);
+  int m = min(n, 16), x0 = 64 - m * 7 / 2 + 3;
+  for (int i = 0; i < m; i++) { if ((millis() / 120) % m == (uint32_t)i) u8g2.drawDisc(x0 + i * 7, 51, 2); else u8g2.drawCircle(x0 + i * 7, 51, 2); }
   footer("</>: 1  ^v: 10  A: ok", "B: back");
   u8g2.sendBuffer();
 }

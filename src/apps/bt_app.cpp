@@ -12,7 +12,7 @@
 #include <NimBLEHIDDevice.h>
 #include <Wire.h>
 
-static const char* BT_NAME = "ESP-MOUSE";
+#define BT_NAME "ESP-MOUSE"
 
 // ── HID: звіт 1 — клавіатура, 2 — медіа, 3 — миша ───────────────────────────
 static const uint8_t REPORT_MAP[] = {
@@ -78,6 +78,8 @@ static void hidStop() {
 }
 
 bool btEnabled() { return started; }
+bool btConnected() { return started && connected; }
+void btSetEnabled(bool on) { if (on) hidStart(); else hidStop(); }
 
 static void sendMouse(uint8_t btns, int dx, int dy, int wheel = 0) {
   if (!connected) return;
@@ -247,7 +249,6 @@ static void runMedia() {
   u8g2.setFont(u8g2_font_4x6_tf);
   u8g2.drawStr(2, 22, "A play"); u8g2.drawStr(2, 30, "B mute"); u8g2.drawStr(104, 22, "^ vol"); u8g2.drawStr(104, 30, "v vol");
   u8g2.drawStr(2, 63, "hold B: back");
-  if (h > 0.05f) u8g2.drawBox(0, 12, (int)(128 * h), 2);
   u8g2.sendBuffer();
 }
 
@@ -279,7 +280,6 @@ static void runKeys() {
   u8g2.drawStr(2, 46, "arrows: arrow keys (slides)");
   u8g2.drawStr(2, 53, "A: Enter   B: Backspace");
   u8g2.drawStr(2, 60, "hold A: type text  hold B: back");
-  if (h > 0.05f) u8g2.drawBox(0, 12, (int)(128 * h), 2);
   u8g2.sendBuffer();
 }
 
@@ -330,17 +330,26 @@ static void runScan() {
   uiHeader(t, ICON_BT);
   if (!nDevs) { if (scanning) uiSpinner(64, 36, 8); u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(56, scanning ? "Scanning..." : "A: scan"); }
   else uiListDraw(scanL, scanItem);
-  if (scanning && nDevs) uiSpinner(122, 6, 3);
   u8g2.sendBuffer();
 }
 
 // ── Меню ─────────────────────────────────────────────────────────────────────
-static const char* const ITEMS[] = {"Air Mouse", "Media remote", "Keyboard", "Nearby devices", "Bluetooth"};
+static ScanCb scanCb;                  // один на весь час (раніше — new на кожне сканування)
+// Перший рядок — перемикач Bluetooth (як у телефоні), далі — режими
+static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Nearby devices"};
+static float btKnob = -1;
 static void menuItem(int i, int y, bool, void*) {
-  static const uint8_t* const IC[] = {ICON_BT, ICON_MUSIC, ICON_KEYBOARD, ICON_RADIO, ICON_POWER};
-  u8g2.drawXBM(2, y + 1, 16, 16, IC[i]);
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic); u8g2.drawStr(22, y + 12, ITEMS[i]);
-  if (i == 4) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(100, y + 11, started ? (connected ? "linked" : "on") : "off"); }
+  static const uint8_t* const IC[] = {ICON_BT, ICON_BT, ICON_MUSIC, ICON_KEYBOARD, ICON_RADIO};
+  if (i == 0) {
+    u8g2.setFont(UI_FONT); u8g2.drawUTF8(6, y + 8, "Bluetooth");
+    u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(6, y + 15, !started ? "off" : connected ? "connected" : "visible as " BT_NAME);
+    uiToggle(103, y + 4, started, btKnob);
+    return;
+  }
+  u8g2.drawXBM(4, y, 16, 16, IC[i]);
+  u8g2.setFont(UI_FONT); u8g2.drawUTF8(26, y + 11, ITEMS[i]);
+  u8g2.drawLine(116, y + 5, 119, y + 8); u8g2.drawLine(119, y + 8, 116, y + 11);
 }
 
 void appBluetoothRun() {
@@ -356,21 +365,27 @@ void appBluetoothRun() {
   }
   menuL.count = 5; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
   uiListInput(menuL);
-  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
+  bool a = keyPressed(BTN_A);
+  if (menuL.idx == 0 && (a || keyPressed(BTN_RIGHT) || (keyPressed(BTN_LEFT) && started))) {
+    if (started) { hidStop(); audioEvent(SND_TOGGLE_OFF); uiToast("Bluetooth off", ICON_BT); }
+    else { hidStart(); audioEvent(SND_TOGGLE_ON); uiToast("Visible as " BT_NAME, ICON_BT); }
+    keyConsumeAll();
+    return;
+  }
+  if (menuL.idx > 0 && (a || keyPressed(BTN_RIGHT))) {
     audioEvent(SND_SELECT);
     switch (menuL.idx) {
-      case 0: scr = BS_MOUSE; break;
-      case 1: scr = BS_MEDIA; break;
-      case 2: scr = BS_KEYS; break;
-      case 3: hidStart(); scr = BS_SCAN; nDevs = 0; scanning = true; NimBLEDevice::getScan()->setAdvertisedDeviceCallbacks(new ScanCb(), true); NimBLEDevice::getScan()->setActiveScan(true); NimBLEDevice::getScan()->start(6, scanDone, false); break;
-      case 4: if (started) { hidStop(); uiToast("Bluetooth off", ICON_BT); } else { hidStart(); uiToast("Bluetooth on: ESP-MOUSE", ICON_BT); } break;
+      case 1: scr = BS_MOUSE; break;
+      case 2: scr = BS_MEDIA; break;
+      case 3: scr = BS_KEYS; break;
+      case 4: hidStart(); scr = BS_SCAN; nDevs = 0; scanning = true; NimBLEDevice::getScan()->setAdvertisedDeviceCallbacks(&scanCb, false); NimBLEDevice::getScan()->setActiveScan(true); NimBLEDevice::getScan()->start(6, scanDone, false); break;
     }
     keyConsumeAll();
     return;
   }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   u8g2.clearBuffer();
-  uiHeader(connected ? "Bluetooth: linked" : "Bluetooth", ICON_BT);
+  uiHeader("Bluetooth");
   uiListDraw(menuL, menuItem);
   u8g2.sendBuffer();
 }

@@ -85,7 +85,7 @@ static void drawMain() {
   u8g2.setFont(u8g2_font_4x6_tr); u8g2.drawStr(32, 14, "WEB MENU");
   u8g2.setFont(u8g2_font_t0_11_tr); u8g2.drawStr(ap ? 79 : 74, 14, ap ? "ON" : "OFF");
   // перемикач 26×11 як у макеті: заливка росте за кулькою
-  animTo(knobAp, ap ? 1.0f : 0.0f, 0.3f);
+  static float knobV = 0; springTo(knobAp, knobV, ap ? 1.0f : 0.0f, 300, 20); knobAp = constrain(knobAp, 0.0f, 1.0f);
   int tx = 97, ty = 3;
   u8g2.drawRFrame(tx, ty, 26, 11, 5);
   int kx = tx + 2 + (int)roundf(knobAp * 15);
@@ -95,16 +95,24 @@ static void drawMain() {
   u8g2.drawLine(0, 16, 127, 16);
   // рядок стану / підказки
   if (conn || ap) {
-    char s[48];
-    if (conn) snprintf(s, sizeof s, "%s  %s", netSsid(), netIp().c_str()); else snprintf(s, sizeof s, "AP %s  %s", vs.apSsid, netApIp().c_str());
-    u8g2.setFont(u8g2_font_5x8_t_cyrillic);
-    if (focus == 2) { u8g2.drawRBox(0, 20, 128, 12, 3); u8g2.setDrawColor(0); }
-    u8g2.drawDisc(5, 26, 2);
-    uiTextFit(10, 29, s, 108);
-    u8g2.drawStr(121, 29, ">");
+    // підсвітка рядка виїжджає збоку, коли він у фокусі
+    static float sel = 0; animTo(sel, focus == 2 ? 1.0f : 0.0f, 0.35f);
+    if (sel > 0.02f) u8g2.drawRBox(0, 19, (int)(128 * sel), 13, 3);
+    u8g2.setDrawColor(sel > 0.5f ? 0 : 1);
+    if (conn) uiSignal(3, 21, netRssi());
+    else { u8g2.drawCircle(7, 25, 3); u8g2.drawPixel(7, 25); if ((now / 500) & 1) u8g2.drawCircle(7, 25, 5, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT); }
+    char ip[20]; strlcpy(ip, conn ? netIp().c_str() : netApIp().c_str(), sizeof ip);
+    u8g2.setFont(u8g2_font_4x6_tf);
+    int iw = u8g2.getStrWidth(ip);
+    u8g2.drawStr(116 - iw, 29, ip);
+    u8g2.setFont(UI_FONT);
+    uiTextFit(16, 29, conn ? netSsid() : vs.apSsid, 116 - iw - 20);
+    u8g2.drawLine(120, 22, 123, 25); u8g2.drawLine(123, 25, 120, 28);   // шеврон
     u8g2.setDrawColor(1);
   } else {
-    u8g2.setFont(u8g2_font_t0_11b_tr); u8g2.drawStr(7, 29, netState() == NET_CONNECTING ? "Connecting..." : "Click here for scan");
+    u8g2.setFont(u8g2_font_t0_11b_tr);
+    if (netState() == NET_CONNECTING) { u8g2.drawStr(7, 29, "Connecting"); for (int i = 0; i < 3; i++) if ((now / 250) % 4 > (uint32_t)i) u8g2.drawBox(72 + i * 4, 27, 2, 2); }
+    else u8g2.drawStr(7, 29, "Click here for scan");
   }
   // вказівник «тицяє» в кнопку
   int bob = (int)roundf(sinf(now / 220.0f) * 1.5f);

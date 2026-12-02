@@ -3,6 +3,7 @@
 #include "ui.h"
 #include "icons.h"
 #include "settings.h"
+#include "net.h"
 
 // ══ Час кадру ═════════════════════════════════════════════════════════════════
 static uint32_t frameT = 0, prevFrameT = 0;
@@ -118,21 +119,44 @@ void keyConsumeAll()        { for (int i = 0; i < 6; i++) keyConsume(KEYS[i]); }
 // ══ Віджети ═══════════════════════════════════════════════════════════════════
 void uiIcon(int x, int y, const uint8_t* ic) { if (ic) u8g2.drawXBM(x, y, 16, 16, ic); }
 
-void uiHeader(const char* title, const uint8_t* icon) {
+// Маленькі значки стану (рядок статусу)
+static const uint8_t ST_WIFI[] PROGMEM = {0x3e, 0x41, 0x1c, 0x22, 0x08, 0x08};   // 7×6
+static const uint8_t ST_BT[] PROGMEM   = {0x06, 0x0a, 0x13, 0x0e, 0x06, 0x0e, 0x13, 0x0a, 0x06}; // 5×9
+static const uint8_t ST_AP[] PROGMEM   = {0x22, 0x49, 0x55, 0x49, 0x22, 0x08};   // 7×6
+
+// Рядок статусу праворуч: [BT] [Wi-Fi] 75% [▮▮▮ ]. Повертає x лівого краю.
+int uiStatus(int right) {
+  u8g2.setDrawColor(1);
+  int pct = getBatteryPercent();
+  int bx = right - 14;
+  // батарейка 12×7 + полюс
+  u8g2.drawRFrame(bx, 2, 12, 7, 1);
+  u8g2.drawBox(bx + 12, 4, 2, 3);
+  int fw = (pct * 8 + 50) / 100;
+  if (fw > 0) u8g2.drawBox(bx + 2, 4, fw, 3);
+  else if ((millis() / 500) & 1) u8g2.drawVLine(bx + 5, 3, 5);   // порожня — блимає
+  char b[6]; snprintf(b, sizeof b, "%d%%", pct);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  int x = bx - 2 - u8g2.getStrWidth(b);
+  u8g2.drawStr(x, 8, b);
+  x -= 3;
+#ifndef UI_NO_NET_STATUS
+  extern bool btEnabled();
+  if (netState() == NET_CONNECTED) { x -= 7; u8g2.drawXBM(x, 2, 7, 6, ST_WIFI); x -= 2; }
+  else if (netApOn()) { x -= 7; u8g2.drawXBM(x, 2, 7, 6, ST_AP); x -= 2; }
+  if (btEnabled()) { x -= 5; u8g2.drawXBM(x, 1, 5, 9, ST_BT); x -= 2; }
+#endif
+  return x;
+}
+
+void uiHeader(const char* title, const uint8_t*) {
+  // без значка: лише назва, стан і тонка лінія
   u8g2.setDrawColor(1);
   u8g2.setFontMode(1);
-  int x = 2;
-  if (icon) {
-    // іконка 16×16 зменшена до 8×8 (кожен другий піксель) — компактна шапка
-    for (int yy = 0; yy < 8; yy++)
-      for (int xx = 0; xx < 8; xx++)
-        if (icon[(yy * 2) * 2 + (xx * 2) / 8] >> ((xx * 2) % 8) & 1) u8g2.drawPixel(x + xx, 1 + yy);
-    x += 11;
-  }
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic);   // назви мереж, міст, файлів бувають кирилицею
-  uiTextFit(x, 9, title, 84 - x);       // праворуч — батарея
+  int sx = uiStatus(127);
+  u8g2.setFont(UI_FONT);
+  uiTextFit(2, 9, title, sx - 4);
   u8g2.drawHLine(0, 11, 128);
-  drawBattery();
 }
 
 void uiFooter(const char* left, const char* right) {
@@ -142,21 +166,35 @@ void uiFooter(const char* left, const char* right) {
   if (right) u8g2.drawStr(127 - u8g2.getStrWidth(right), 63, right);
 }
 
+// Перемикач 17×9. Кольори беруться від поточного (у вибраному рядку — інверсні).
 void uiToggle(int x, int y, bool on, float& knob) {
-  // knob: 0 = вимк, 1 = увімк; анімуємо з легким перелітом
-  float t = on ? 1.0f : 0.0f;
-  animTo(knob, t, 0.35f);
-  const int w = 22, h = 11;
-  int kx = x + 2 + (int)roundf(knob * (w - h));
-  if (knob > 0.02f) {
-    // заливка росте за кулькою
-    u8g2.drawRBox(x, y, (int)(h + knob * (w - h)), h, 5);
+  if (knob < 0) knob = on ? 1 : 0;
+  animTo(knob, on ? 1.0f : 0.0f, 0.4f);
+  uint8_t fg = u8g2.getDrawColor(), bg = fg ? 0 : 1;
+  const int w = 17, h = 9;
+  int kx = x + 4 + (int)roundf(knob * (w - 9));
+  if (knob > 0.5f) {
+    u8g2.drawRBox(x, y, w, h, 4);
+    u8g2.setDrawColor(bg); u8g2.drawDisc(kx, y + 4, 2); u8g2.setDrawColor(fg);
+  } else {
+    u8g2.drawRFrame(x, y, w, h, 4);
+    u8g2.drawDisc(kx, y + 4, 2);
   }
-  u8g2.drawRFrame(x, y, w, h, 5);
-  u8g2.setDrawColor(knob > 0.5f ? 0 : 1);
-  u8g2.drawDisc(kx + 3, y + 5, 3);
-  u8g2.setDrawColor(1);
-  if (knob <= 0.5f) u8g2.drawDisc(kx + 3, y + 5, 3);
+}
+void uiRowToggle(int y, int rowH, bool on, float& knob) { uiToggle(103, y + (rowH - 9) / 2, on, knob); }
+
+// Назва рядка зліва і значення справа без накладання: назва обрізається «..»
+int uiRowValue(int y, int rowH, const char* v, int right) {
+  if (!v || !*v) return right;
+  u8g2.setFont(UI_FONT);
+  int w = u8g2.getUTF8Width(v);
+  if (w > 60) w = 60;
+  uiTextFit(right - w, y + UI_BASE(rowH), v, 60);
+  return right - w;
+}
+void uiRowName(int y, int rowH, const char* name, int right, int x) {
+  u8g2.setFont(UI_FONT);
+  uiTextFit(x, y + UI_BASE(rowH), name, right - x - 4);
 }
 
 void uiBar(int x, int y, int w, int h, float frac, bool rounded) {
@@ -170,12 +208,21 @@ void uiBar(int x, int y, int w, int h, float frac, bool rounded) {
   }
 }
 
+// Повзунок: тонка лінія + кругла ручка (ширина w)
+void uiSlider(int x, int y, int w, float frac) {
+  frac = constrain(frac, 0.0f, 1.0f);
+  int kx = x + 2 + (int)roundf((w - 5) * frac);
+  u8g2.drawHLine(x, y, w);
+  u8g2.drawBox(x, y - 1, kx - x, 3);
+  u8g2.drawDisc(kx, y, 2);
+}
+
 void uiScrollbar(int x, int y, int h, int first, int visible, int total) {
   if (total <= visible) return;
-  for (int yy = y; yy < y + h; yy += 2) u8g2.drawPixel(x + 1, yy);
-  int bh = max(4, h * visible / total);
+  for (int yy = y + 1; yy < y + h; yy += 3) u8g2.drawPixel(x + 1, yy);
+  int bh = max(5, h * visible / total);
   int by = y + (h - bh) * first / max(1, total - visible);
-  u8g2.drawBox(x, by, 3, bh);
+  u8g2.drawRBox(x, by, 3, bh, 1);
 }
 
 void uiSignal(int x, int y, int rssi) {
@@ -199,6 +246,7 @@ void uiSpinner(int cx, int cy, int r) {
 void uiCenterStr(int y, const char* s) { u8g2.drawUTF8((128 - u8g2.getUTF8Width(s)) / 2, y, s); }
 
 void uiTextFit(int x, int y, const char* s, int maxW) {
+  if (maxW <= 0) return;
   if (u8g2.getUTF8Width(s) <= maxW) { u8g2.drawUTF8(x, y, s); return; }
   char b[48]; strlcpy(b, s, sizeof(b));
   int dots = u8g2.getStrWidth("..");
@@ -222,51 +270,121 @@ bool uiListInput(UiList& l) {
 }
 
 void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
-  if (l.idx >= l.count) l.idx = max(0, l.count - 1);
-  // прокрутка: вибраний завжди у видимій зоні, з запасом в один рядок
+  if (l.count <= 0) return;
+  if (l.idx >= l.count) l.idx = l.count - 1;
+  if (l.idx < 0) l.idx = 0;
+  int vis = l.visible;
+  // прокрутка: вибраний завжди видно повністю
   float want = l.scroll;
-  if (l.idx < l.scroll + 0.5f) want = l.idx - (l.idx > 0 ? 0.0f : 0.0f);
-  if (l.idx > l.scroll + l.visible - 1.5f) want = l.idx - l.visible + 1;
-  want = constrain(want, 0.0f, (float)max(0, l.count - l.visible));
-  animTo(l.scroll, want, 0.35f);
-  // курсор — пружина з невеликим перелітом
-  if (fabsf(l.cur - l.idx) > 3) l.cur = l.idx + (l.cur > l.idx ? 1.5f : -1.5f);
-  springTo(l.cur, l.vel, (float)l.idx, 320, 24);
+  if (l.idx < l.scroll) want = l.idx;
+  if (l.idx > l.scroll + vis - 1) want = l.idx - vis + 1;
+  want = constrain(want, 0.0f, (float)max(0, l.count - vis));
+  // великий стрибок (з кінця на початок) — без довгого «прокручування»
+  if (fabsf(want - l.scroll) > vis) l.scroll = want + (want > l.scroll ? -1.0f : 1.0f);
+  animTo(l.scroll, want, 0.4f);
+  if (fabsf(l.cur - l.idx) > 2) l.cur = l.idx + (l.cur > l.idx ? 1.0f : -1.0f);
+  springTo(l.cur, l.vel, (float)l.idx, 360, 26);
 
-  int areaH = l.visible * l.rowH;
-  u8g2.setClipWindow(0, l.top, 124, l.top + areaH);
+  bool bar = l.count > vis;
+  int right = bar ? 122 : 127;          // ширина рядка (місце під смугу прокрутки)
+  int areaH = vis * l.rowH;
+  u8g2.setClipWindow(0, l.top, 128, min(64, l.top + areaH));
   u8g2.setFontMode(1);
-  // підсвітка
   int cy = l.top + (int)roundf((l.cur - l.scroll) * l.rowH);
   u8g2.setDrawColor(1);
-  u8g2.drawRBox(0, cy, 123, l.rowH, 3);
-  // смуга утримання — тонка лінія під текстом вибраного рядка
-  if (l.hold > 0.01f) {
-    u8g2.setDrawColor(0);
-    u8g2.drawBox(3, cy + l.rowH - 3, (int)(117 * l.hold), 2);
-    u8g2.setDrawColor(1);
-  }
-  int first = (int)floorf(l.scroll);
-  for (int i = first; i < l.count && i <= first + l.visible; i++) {
+  u8g2.drawRBox(0, cy, right, l.rowH, 2);
+  int first = max(0, (int)floorf(l.scroll));
+  for (int i = first; i < l.count && i <= first + vis; i++) {
     int y = l.top + (int)roundf((i - l.scroll) * l.rowH);
-    if (y > l.top + areaH || y + l.rowH < l.top) continue;
-    // текст «вибраний», якщо курсор накриває рядок більше ніж наполовину
+    if (y >= l.top + areaH || y + l.rowH <= l.top) continue;
     bool sel = fabsf(l.cur - i) < 0.5f;
     u8g2.setDrawColor(sel ? 0 : 1);
     drawItem(i, y, sel, ctx);
     u8g2.setDrawColor(1);
   }
   u8g2.setMaxClipWindow();
-  uiScrollbar(125, l.top, areaH, (int)roundf(l.scroll), l.visible, l.count);
+  if (bar) uiScrollbar(125, l.top + 1, areaH - 2, (int)roundf(l.scroll), vis, l.count);
+  // утримання A на пункті — та сама нижня панель, що й для виходу
+  if (l.hold > 0.01f) uiHoldShow(l.hold, "Hold");
 }
+
+// ══ Утримання: панель знизу ═══════════════════════════════════════════════════
+static float holdP = 0, holdSheet = 0;
+static uint32_t holdSeenT = 0;
+static const char* holdLabel = "Exit";
+
+void uiHoldShow(float p, const char* label) { holdP = p; holdSeenT = millis(); holdLabel = label ? label : "Exit"; }
 
 float uiHold(uint8_t pin, uint32_t ms, bool& fired) {
   fired = false;
   uint32_t h = keyHeldMs(pin);
   if (!h) return 0;
   float f = (float)h / ms;
-  if (f >= 1.0f) { fired = true; keyConsume(pin); return 1.0f; }
+  if (f >= 1.0f) { fired = true; keyConsume(pin); holdP = 1; holdSeenT = millis(); return 1.0f; }
+  // перші 150 мс — це ще може бути звичайне натискання, панель не показуємо
+  if (h > 150) uiHoldShow(f, pin == BTN_B ? "Exit" : "Hold");
   return f;
+}
+
+static void drawHoldSheet() {
+  bool want = millis() - holdSeenT < 80;
+  animTo(holdSheet, want ? 1.0f : 0.0f, want ? 0.45f : 0.3f);
+  if (holdSheet < 0.02f) return;
+  const int w = 70, h = 13, x = (128 - w) / 2;
+  int y = 64 - (int)roundf(holdSheet * (h + 1));
+  u8g2.setDrawColor(0); u8g2.drawRBox(x - 1, y - 1, w + 2, h + 3, 4);
+  u8g2.setDrawColor(1); u8g2.drawRFrame(x, y, w, h + 2, 4);
+  int fw = (int)roundf((w - 4) * constrain(holdP, 0.0f, 1.0f));
+  if (fw > 0) u8g2.drawRBox(x + 2, y + 2, max(fw, 3), h - 3, 2);
+  u8g2.setFont(UI_FONT); u8g2.setFontMode(1); u8g2.setDrawColor(2);
+  char b[20]; snprintf(b, sizeof b, "Hold B: %s", holdLabel);
+  if (strcmp(holdLabel, "Exit")) strlcpy(b, holdLabel, sizeof b);
+  u8g2.drawUTF8(x + (w - u8g2.getUTF8Width(b)) / 2, y + 10, b);
+  u8g2.setDrawColor(1);
+}
+
+// ══ Плавна інверсія ═══════════════════════════════════════════════════════════
+// Апаратна інверсія SH1106 миттєва, тому спершу «хвиля» XOR розходиться колом
+// від точки, а в кінці перемикаємо дисплей і знімаємо XOR — без жодного блимання.
+static uint32_t invT = 0; static bool invOn = false; static int invCx = 64, invCy = 32;
+void uiInvertAnimate(bool on, int cx, int cy) {
+  invOn = on; invCx = cx; invCy = cy;
+  if (vs.animSpeed == 3) { u8g2.sendF("c", on ? 0xA7 : 0xA6); invT = 0; return; }
+  invT = millis() | 1;
+}
+// «Увімкнення телевізора»: зображення відкривається з лінії посередині
+static uint32_t revealT = 0;
+void uiRevealStart() { if (vs.animSpeed != 3) revealT = millis() | 1; }
+static void drawReveal() {
+  if (!revealT) return;
+  float t = (millis() - revealT) / 380.0f;
+  if (t >= 1) { revealT = 0; return; }
+  int w, h;
+  if (t < 0.4f) { w = (int)(128 * easeOutCubic(t / 0.4f)); h = 1; }
+  else { w = 128; h = max(1, (int)(64 * easeOutCubic((t - 0.4f) / 0.6f))); }
+  int x0 = 64 - w / 2, y0 = 32 - h / 2;
+  u8g2.setDrawColor(0);
+  if (y0 > 0) u8g2.drawBox(0, 0, 128, y0);
+  if (y0 + h < 64) u8g2.drawBox(0, y0 + h, 128, 64 - (y0 + h));
+  if (x0 > 0) { u8g2.drawBox(0, y0, x0, h); u8g2.drawBox(x0 + w, y0, 128 - x0 - w, h); }
+  u8g2.setDrawColor(1);
+  if (h == 1) u8g2.drawHLine(x0, 31, w);               // яскрава лінія на старті
+}
+
+static void drawInvertRipple() {
+  if (!invT) return;
+  float e = (millis() - invT) / 340.0f;
+  if (e >= 1.0f) { u8g2.sendF("c", invOn ? 0xA7 : 0xA6); invT = 0; return; }
+  float r = easeInOutQuad(e) * 150.0f;
+  u8g2.setDrawColor(2);
+  for (int y = 0; y < 64; y++) {
+    float dy = y - invCy;
+    if (fabsf(dy) > r) continue;
+    int hw = (int)sqrtf(r * r - dy * dy);
+    int x0 = max(0, invCx - hw), x1 = min(127, invCx + hw);
+    if (x1 >= x0) u8g2.drawHLine(x0, y, x1 - x0 + 1);
+  }
+  u8g2.setDrawColor(1);
 }
 
 // ══ Сповіщення ═══════════════════════════════════════════════════════════════
@@ -283,35 +401,38 @@ void uiOverlay() {
   uint32_t now = millis();
   if (toastDur) {
     uint32_t e = now - toastStart;
-    if (e >= toastDur + 250) toastDur = 0;
+    if (e >= toastDur + 220) toastDur = 0;
     else {
-      // виїжджає зверху з перелітом, ховається назад
-      float t = e < 250 ? easeOutBack(e / 250.0f) : e > toastDur ? 1.0f - easeInOutQuad((e - toastDur) / 250.0f) : 1.0f;
-      u8g2.setFont(u8g2_font_6x10_tf);
-      int tw = u8g2.getUTF8Width(toastText) + (toastIcon ? 12 : 0) + 10;
+      // «пігулка» виїжджає зверху з легким перелітом і ховається назад
+      float t = e < 260 ? easeOutBack(e / 260.0f) : e > toastDur ? 1.0f - easeInOutQuad((e - toastDur) / 220.0f) : 1.0f;
+      u8g2.setFont(UI_FONT);
+      int tw = u8g2.getUTF8Width(toastText) + (toastIcon ? 11 : 0) + 12;
       if (tw > 124) tw = 124;
-      int x = (128 - tw) / 2, h = 15;
+      int x = (128 - tw) / 2, h = 13;
       int y = (int)(-h + t * (h + 2));
-      u8g2.setDrawColor(0); u8g2.drawRBox(x - 1, y - 1, tw + 2, h + 2, 5);
-      u8g2.setDrawColor(1); u8g2.drawRBox(x, y, tw, h, 4);
+      u8g2.setDrawColor(0); u8g2.drawRBox(x - 1, y - 1, tw + 2, h + 2, 6);
+      u8g2.setDrawColor(1); u8g2.drawRBox(x, y, tw, h, 6);
       u8g2.setDrawColor(0); u8g2.setFontMode(1);
-      int tx = x + 5;
+      int tx = x + 6;
       if (toastIcon) {
         for (int yy = 0; yy < 8; yy++)
           for (int xx = 0; xx < 8; xx++)
-            if (toastIcon[(yy * 2) * 2 + (xx * 2) / 8] >> ((xx * 2) % 8) & 1) u8g2.drawPixel(tx + xx, y + 3 + yy);
-        tx += 12;
+            if (toastIcon[(yy * 2) * 2 + (xx * 2) / 8] >> ((xx * 2) % 8) & 1) u8g2.drawPixel(tx + xx, y + 2 + yy);
+        tx += 11;
       }
-      u8g2.drawUTF8(tx, y + 11, toastText);
+      uiTextFit(tx, y + 10, toastText, x + tw - tx - 4);
       u8g2.setDrawColor(1);
     }
   }
+  drawHoldSheet();
+  drawInvertRipple();
+  drawReveal();
   if (vs.showFps) {
     char b[6]; snprintf(b, sizeof(b), "%u", u8g2.fps());
     u8g2.setFont(u8g2_font_4x6_tf);
     int w = u8g2.getStrWidth(b) + 2;
-    u8g2.setDrawColor(0); u8g2.drawBox(127 - w, 56, w + 1, 8);
-    u8g2.setDrawColor(1); u8g2.drawStr(128 - w, 63, b);
+    u8g2.setDrawColor(0); u8g2.drawBox(0, 56, w + 1, 8);
+    u8g2.setDrawColor(1); u8g2.drawStr(1, 63, b);
   }
 }
 
@@ -508,10 +629,7 @@ KbResult kbRun() {
   }
   u8g2.setDrawColor(1);
   // утримання B — смуга скасування
-  if (holdB > 0.05f) {
-    u8g2.setDrawColor(0); u8g2.drawBox(0, 21, 128, 2); u8g2.setDrawColor(1);
-    u8g2.drawHLine(0, 21, (int)(128 * holdB));
-  }
+  if (holdB > 0.2f) uiHoldShow(holdB, "Hold B: Cancel");
   u8g2.sendBuffer();
   return KB_RUNNING;
 }

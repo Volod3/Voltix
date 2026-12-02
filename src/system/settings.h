@@ -26,6 +26,14 @@ struct VoltixSettings {
   bool    irRxFilter = true;  // відсікати шум ІЧ-приймача
   bool    eggsFound[8] = {};  // знайдені пасхалки
   bool    devMode    = false; // «режим розробника» (7 натискань на версію в About)
+  // ── v4.1 (нові поля — лише в кінець, старі збереження читаються як є) ──
+  uint8_t gameSpeed  = 1;     // 0=повільно 1=звичайно 2=швидко (не залежить від к/с)
+  bool    gameSound  = true;  // звуки в іграх
+  bool    gameLed    = true;  // світлодіод реагує на гру
+  bool    showClock  = false; // годинник у шапці головного меню (коли є час з інтернету)
+  bool    lowBatWarn = true;  // сповіщення «батарея сідає»
+  bool    menuStars  = true;  // зорі й метеори на головному екрані
+  bool    bootLogo   = true;  // анімація логотипа GameOS при старті
 };
 
 extern VoltixSettings vs;

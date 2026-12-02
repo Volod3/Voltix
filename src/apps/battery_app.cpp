@@ -1,7 +1,7 @@
 // Voltix — екран акумулятора
 // Акумулятор з «рідиною» і обличчям: настрій залежить від заряду, при зарядці — блискавка.
 // Праворуч: відсоток, напруга, прогноз часу, графік напруги за останню годину.
-// ←/→ — сторінки (стан / графік), B — назад.
+// ←/→ — сторінки (стан / цифри / графік), B — назад.
 #include "../voltix.h"
 
 static float hist[120];            // напруга кожні 30 с (година)
@@ -117,6 +117,15 @@ static void drawBatteryBody(int pct, bool chg, uint32_t now) {
   }
 }
 
+static const char* timeLeftText(bool chg) {
+  static char b[24];
+  int ml = minutesLeft();
+  if (chg) return "plugged in";
+  if (ml >= 0) { snprintf(b, sizeof b, "~%dh %02dm left", ml / 60, ml % 60); return b; }
+  if (histN < 6) return "estimating...";        // перші ~3 хвилини
+  return "holding steady";                       // напруга не падає — прогноз не потрібен
+}
+
 static void pageState(int ox, int pct, bool chg) {
   char b[24];
   u8g2.setFont(u8g2_font_logisoso22_tn);
@@ -127,36 +136,66 @@ static void pageState(int ox, int pct, bool chg) {
   u8g2.drawStr(ox + 54 + w, 30, "%");
   const char* mood = chg ? "Charging..." : pct >= 90 ? "Full of energy!" : pct >= 70 ? "Feeling great" :
                      pct >= 45 ? "Doing fine" : pct >= 25 ? "Getting tired" : pct >= 10 ? "Low! Charge me" : "Sleeping soon...";
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(ox + 52, 41, mood);
+  u8g2.setFont(UI_FONT);
+  u8g2.drawUTF8(ox + 52, 43, mood);
   u8g2.setFont(u8g2_font_4x6_tf);
-  snprintf(b, sizeof b, "%.2f V", readBattery()); u8g2.drawStr(ox + 52, 51, b);
-  int ml = minutesLeft();
-  if (ml >= 0) snprintf(b, sizeof b, "~%dh %02dm left", ml / 60, ml % 60);
-  else snprintf(b, sizeof b, chg ? "plugged in" : "measuring...");
-  u8g2.drawStr(ox + 52, 59, b);
+  u8g2.drawStr(ox + 52, 55, timeLeftText(chg));
 }
 
-static void pageGraph(int ox) {
-  const int gx = ox + 50, gy = 8, gw = 76, gh = 44;
+// Сторінка 2: просто цифри
+static void pageInfo(int ox, int pct, bool chg) {
+  extern float batteryCalibration;
+  char b[24];
+  float mn = 9, mx = 0;
+  for (int i = 0; i < histN; i++) { mn = min(mn, hist[i]); mx = max(mx, hist[i]); }
+  u8g2.setFont(UI_FONT);
+  u8g2.drawUTF8(ox + 52, 12, "Info");
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(gx, gy + 5, "4.2V");
-  u8g2.drawStr(gx, gy + gh, "3.4V");
-  u8g2.drawFrame(gx + 18, gy, gw - 18, gh + 1);
-  if (histN < 2) { u8g2.drawStr(gx + 22, gy + 24, "collecting"); return; }
-  int px = -1, py = 0;
-  for (int i = 0; i < histN; i++) {
-    int x = gx + 19 + i * (gw - 20) / 119;
-    int y = gy + gh - (int)((constrain(hist[i], 3.4f, 4.2f) - 3.4f) / 0.8f * gh);
-    if (px >= 0) u8g2.drawLine(px, py, x, y);
-    px = x; py = y;
+  struct { const char* k; } K[5] = {{"Voltage"}, {"Charge"}, {"Status"}, {"Range"}, {"Calib."}};
+  for (int i = 0; i < 5; i++) {
+    int y = 23 + i * 8;
+    u8g2.drawStr(ox + 52, y, K[i].k);
+    switch (i) {
+      case 0: snprintf(b, sizeof b, "%.2f V", readBattery()); break;
+      case 1: snprintf(b, sizeof b, "%d%%", pct); break;
+      case 2: strlcpy(b, chg ? "charging" : "on battery", sizeof b); break;
+      case 3: if (histN) snprintf(b, sizeof b, "%.2f-%.2f", mn, mx); else strcpy(b, "-"); break;
+      case 4: snprintf(b, sizeof b, "x%.3f", batteryCalibration); break;
+    }
+    u8g2.drawStr(ox + 126 - u8g2.getStrWidth(b), y, b);
   }
-  u8g2.drawStr(gx + 18, 62, "last hour");
+}
+
+// Сторінка 3: графік — сітка пунктиром, площа під кривою «сіточкою», точка «зараз» блимає
+static void pageGraph(int ox) {
+  const int gx = ox + 68, gy = 10, gw = 58, gh = 40;
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(ox + 52, gy + 5, "4.2");
+  u8g2.drawStr(ox + 52, gy + gh / 2 + 3, "3.8");
+  u8g2.drawStr(ox + 52, gy + gh, "3.4");
+  for (int k = 0; k <= 2; k++) { int y = gy + k * gh / 2; for (int x = gx; x < gx + gw; x += 3) u8g2.drawPixel(x, y); }
+  u8g2.drawVLine(gx - 1, gy, gh + 1);
+  if (histN < 2) { u8g2.drawStr(gx + 4, gy + gh / 2 - 4, "collecting"); u8g2.drawStr(gx + 4, gy + gh / 2 + 4, "every 30 s"); }
+  else {
+    int px = -1, py = 0;
+    for (int i = 0; i < histN; i++) {
+      int x = gx + i * (gw - 1) / 119;
+      int y = gy + gh - (int)((constrain(hist[i], 3.4f, 4.2f) - 3.4f) / 0.8f * gh);
+      if (px >= 0) {
+        u8g2.drawLine(px, py, x, y);
+        for (int xx = px; xx <= x; xx++) for (int yy = y + 2; yy < gy + gh; yy++) if (((xx + yy) & 3) == 0) u8g2.drawPixel(xx, yy);
+      }
+      px = x; py = y;
+    }
+    if ((millis() / 400) & 1) u8g2.drawDisc(px, py, 2); else u8g2.drawCircle(px, py, 2);
+  }
+  u8g2.drawStr(gx, 60, "-60m");
+  u8g2.drawStr(gx + gw - 12, 60, "now");
 }
 
 void appBatteryRun() {
   if (navJustEntered()) { fillAnim = 0; page = 0; pageX = 0; batteryService(); int p0 = getBatteryPercent(); if (p0 <= 20) sndBatLow(); else if (p0 >= 95) sndBatFull(); }
-  if (keyPressed(BTN_RIGHT) && page < 1) { page++; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_RIGHT) && page < 2) { page++; audioEvent(SND_NAV); }
   if (keyPressed(BTN_LEFT) && page > 0) { page--; audioEvent(SND_NAV); }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); return; }
   springTo(pageX, pageV, (float)page, 260, 24);
@@ -166,12 +205,12 @@ void appBatteryRun() {
   u8g2.clearBuffer();
   drawBatteryBody(pct, chg, now);
   u8g2.setClipWindow(48, 0, 127, 63);
-  for (int p = 0; p < 2; p++) {
+  for (int p = 0; p < 3; p++) {
     int ox = (int)roundf((p - pageX) * 80);
     if (abs(ox) >= 80) continue;
-    if (p == 0) pageState(ox, pct, chg); else pageGraph(ox);
+    if (p == 0) pageState(ox, pct, chg); else if (p == 1) pageInfo(ox, pct, chg); else pageGraph(ox);
   }
   u8g2.setMaxClipWindow();
-  for (int p = 0; p < 2; p++) { if (p == page) u8g2.drawBox(84 + p * 6, 1, 3, 3); else u8g2.drawPixel(85 + p * 6, 2); }
+  for (int p = 0; p < 3; p++) { if (p == page) u8g2.drawBox(116 + p * 4, 0, 3, 3); else u8g2.drawPixel(117 + p * 4, 1); }
   u8g2.sendBuffer();
 }

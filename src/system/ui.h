@@ -31,10 +31,20 @@ bool keyIsConsumed(uint8_t pin);
 void keyRemote(uint8_t pin, bool down, uint16_t ms = 0);
 bool keyRawDown(uint8_t pin);       // фізична або віддалена кнопка натиснута    // для старого коду: натискання вже «з'їдене» новим екраном
 
+// ── Шрифт системи ────────────────────────────────────────────────────────────
+// Один основний шрифт (латиниця + кирилиця) для заголовків, списків і сповіщень.
+#define UI_FONT u8g2_font_haxrcorp4089_t_cyrillic
+#define UI_BASE(rowH) ((rowH) / 2 + 4)    // базова лінія тексту в рядку висотою rowH
+
 // ── Базові віджети ───────────────────────────────────────────────────────────
-void uiHeader(const char* title, const uint8_t* icon = nullptr); // шапка + батарея
+void uiHeader(const char* title, const uint8_t* icon = nullptr); // назва + рядок стану (значок ігнорується)
+int  uiStatus(int right);                                        // BT, Wi-Fi, 75%, батарея; повертає лівий край
 void uiFooter(const char* left, const char* right = nullptr);    // підказки знизу
-void uiToggle(int x, int y, bool on, float& knob);               // перемикач 22×11
+void uiToggle(int x, int y, bool on, float& knob);               // перемикач 17×9 (knob<0 — без анімації)
+void uiRowToggle(int y, int rowH, bool on, float& knob);         // перемикач, вирівняний праворуч у рядку
+int  uiRowValue(int y, int rowH, const char* v, int right = 120); // значення праворуч; повертає його лівий край
+void uiRowName(int y, int rowH, const char* name, int right, int x = 4); // назва, обрізана до right
+void uiSlider(int x, int y, int w, float frac);                  // лінія + ручка
 void uiBar(int x, int y, int w, int h, float frac, bool rounded = true);
 void uiScrollbar(int x, int y, int h, int first, int visible, int total);
 void uiSignal(int x, int y, int rssi);                           // 4 стовпчики
@@ -62,7 +72,9 @@ void uiListDraw(UiList& l, void (*drawItem)(int i, int y, bool sel, void* ctx), 
 
 // ── Утримання кнопки для підтвердження ───────────────────────────────────────
 // Повертає 0..1 прогрес; true в fired, коли дотримали до кінця (один раз).
+// Поки кнопку тримають, знизу виїжджає панель з прогресом («Hold B: Exit»).
 float uiHold(uint8_t pin, uint32_t ms, bool& fired);
+void  uiHoldShow(float progress, const char* label);  // показати панель на цей кадр
 
 // ── Екранна клавіатура ───────────────────────────────────────────────────────
 enum KbResult : uint8_t { KB_RUNNING, KB_DONE, KB_CANCEL };
@@ -71,7 +83,10 @@ KbResult kbRun();                   // малює і обробляє кнопк
 
 // ── Сповіщення поверх будь-якого екрана ──────────────────────────────────────
 void uiToast(const char* text, const uint8_t* icon = nullptr, uint16_t ms = 1600);
-void uiOverlay();                   // викликається з VoltixDisplay::sendBuffer()
+void uiOverlay();
+// Плавна інверсія екрана: коло розходиться від (cx, cy)
+void uiInvertAnimate(bool on, int cx = 64, int cy = 32);
+void uiRevealStart();               // зображення «вмикається» з лінії (вихід із заставки)                   // викликається з VoltixDisplay::sendBuffer()
 
 // ── Модальне підтвердження (блокує до відповіді) ─────────────────────────────
 bool uiConfirm(const char* title, const char* line1, const char* line2 = nullptr);

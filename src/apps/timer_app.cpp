@@ -146,13 +146,13 @@ void appTimerRun() {
       else { pauseLeft = leftMs(); paused = true; audioEvent(SND_BACK); }
     }
     bool cancel; float h = uiHold(BTN_B, 700, cancel);
+    if (h > 0.2f) uiHoldShow(h, "Hold B: Stop");
     if (cancel) { running = false; paused = false; audioEvent(SND_TOGGLE_OFF); return; }
     if (keyTapped(BTN_B, 300)) { audioEvent(SND_BACK); navBack(); return; }
     uint32_t l = leftMs();
     static uint32_t lastTick = 0;
     if (l <= 3000 && l > 0 && l / 1000 != lastTick) { lastTick = l / 1000; sndTimerTick(); }
     drawRunning();
-    if (h > 0.05f) { u8g2.drawBox(0, 11, (int)(128 * h), 2); u8g2.sendBuffer(); }
     return;
   }
   int vals[3] = {hh, mm, ss}, lim[3] = {23, 59, 59};

@@ -7,6 +7,7 @@
 #include "../voltix.h"
 #include "../system/net.h"
 #include "gameos_art.h"
+#include <time.h>
 
 extern bool invertColors;
 void saveSettings();
@@ -18,66 +19,102 @@ bool btEnabled();            // apps/bt_app.cpp
 static void drawHeader(int oy) {
   u8g2.drawXBM(1, 2 + oy, GOS_LOGO_W, GOS_LOGO_H, GOS_LOGO);
   u8g2.setFont(u8g2_font_profont11_tr);
-  u8g2.drawStr(39, 9 + oy, "V" VOLTIX_VERSION);
-  if (netState() == NET_CONNECTED || netApOn()) {
-    u8g2.drawXBM(71, 2 + oy, GOS_WIFI_SMALL_W, GOS_WIFI_SMALL_H, GOS_WIFI_SMALL);
-    if (netApOn() && netState() != NET_CONNECTED) u8g2.drawPixel(80, 2 + oy);   // крапка — це точка доступу
+  // годинник (якщо ввімкнено в налаштуваннях і час уже відомий) замість номера версії
+  char clk[8] = "";
+  if (vs.showClock && netTimeValid()) {
+    time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
+    int h = vs.clock24 ? tm.tm_hour : (tm.tm_hour % 12 ? tm.tm_hour % 12 : 12);
+    snprintf(clk, sizeof clk, (millis() / 1000) & 1 ? "%d:%02d" : "%d %02d", h, tm.tm_min);
   }
-  // батарейка як у макеті: контур 15×7 + полюс; при зарядці — блискавка, що «біжить»
+  u8g2.drawStr(39, 9 + oy, clk[0] ? clk : "V" VOLTIX_VERSION);
+  int wx = 71;                           // значки стану праворуч від версії
+  if (netState() == NET_CONNECTED || netApOn()) {
+    u8g2.drawXBM(wx, 2 + oy, GOS_WIFI_SMALL_W, GOS_WIFI_SMALL_H, GOS_WIFI_SMALL);
+    if (netApOn() && netState() != NET_CONNECTED) u8g2.drawPixel(wx + 9, 2 + oy);   // крапка — точка доступу
+    wx += 12;
+  }
+  if (btEnabled()) {                     // маленька руна Bluetooth 5×7
+    static const uint8_t B[7] = {0x06, 0x0d, 0x16, 0x0c, 0x16, 0x0d, 0x06};
+    int bx = wx;                          // праворуч від Wi-Fi (або на його місці)
+    for (int r = 0; r < 7; r++) for (int c = 0; c < 5; c++) if (B[r] >> c & 1) u8g2.drawPixel(bx + c, 2 + r + oy);
+  }
+  // батарея як в оригіналі: рамка 18×8 + полюс, відсоток ліворуч
   int pct = getBatteryPercent();
-  u8g2.drawFrame(104, 2 + oy, 15, 7);
-  u8g2.drawVLine(119, 4 + oy, 3);
+  u8g2.drawFrame(108, 1 + oy, 18, 8);
+  u8g2.drawBox(126, 3 + oy, 2, 4);
   if (batteryCharging()) {
-    int fw = (int)((millis() / 120) % 14);
-    u8g2.drawBox(105, 3 + oy, fw, 5);
+    int fw = (int)((millis() / 110) % 17);
+    if (fw) u8g2.drawBox(109, 2 + oy, fw, 6);
   } else {
-    int fw = pct * 13 / 100;
-    if (fw > 0) u8g2.drawBox(105, 3 + oy, fw, 5);
-    if (pct <= 15 && (millis() / 500) & 1) { u8g2.setDrawColor(0); u8g2.drawBox(105, 3 + oy, 13, 5); u8g2.setDrawColor(1); }
+    int fw = pct * 16 / 100;
+    if (fw > 0) u8g2.drawBox(109, 2 + oy, fw, 6);
+    if (pct <= 15 && (millis() / 500) & 1) { u8g2.setDrawColor(0); u8g2.drawBox(109, 2 + oy, 16, 6); u8g2.setDrawColor(1); }
   }
   u8g2.setFont(u8g2_font_4x6_tf);
-  char b[6]; snprintf(b, sizeof b, "%d", pct);
-  u8g2.drawStr(102 - u8g2.getStrWidth(b), 8 + oy, b);
+  char b[6]; snprintf(b, sizeof b, "%d%%", pct);
+  u8g2.drawStr(106 - u8g2.getStrWidth(b), 8 + oy, b);
   u8g2.drawLine(0, 10 + oy, 127, 10 + oy);
 }
 
-// ═══════════════════════ Метеори на фоні ════════════════════════════════════
-struct Meteor { float x, y, vx, vy; uint8_t len, life, maxLife; };
+// ═══════════════════════ Космос на фоні (як в оригіналі) ═════════════════════
+// Фонові зорі повільно дрейфують і мерехтять, метеори трьох розмірів з хвостом.
+// Рух — у пікселях за секунду, тож швидкість однакова при будь-якій частоті кадрів.
+struct Meteor { float x, y, vx, vy; float life, maxLife; uint8_t size, ph; };
+struct BgStar { float x, y, vx, vy; uint8_t ph; };
 static Meteor met[5];
-static uint8_t bgx[14], bgy[14];
+static BgStar bgs[12];
 static bool skyInit = false;
 
 static void spawnMeteor(Meteor& m, bool anywhere) {
-  float sp = 22 + random(30);
-  float ang = 0.45f + random(60) / 100.0f;                 // летять вліво-вниз
-  m.vx = -cosf(ang) * sp; m.vy = sinf(ang) * sp;
-  m.x = anywhere ? random(128) : 128 + random(30);
-  m.y = anywhere ? random(12, 50) : random(5, 35);
-  m.len = 3 + random(5); m.maxLife = m.life = 40 + random(80);
+  float spd = 4 + random(5);
+  int a = random(3);
+  float vx = a == 0 ? spd * 0.7f + 2 : a == 1 ? spd * 0.5f + 1 : spd * 0.3f + 1;
+  float vy = a == 0 ? spd * 0.3f + 1 : a == 1 ? spd * 0.5f + 1 : spd * 0.7f + 2;
+  m.vx = -vx * 3.2f; m.vy = vy * 3.2f;          // оригінал: ×0.1 px за кадр при ~32 к/с
+  m.size = random(3); m.ph = random(8);
+  if (anywhere) { m.x = random(128); m.y = random(11, 53); }
+  else if (random(2)) { m.x = random(140); m.y = 11; }
+  else { m.x = 130; m.y = random(11, 53); }
+  m.maxLife = m.life = (50 + random(90)) / 32.0f;
+}
+static void spawnBg(BgStar& s, bool anywhere) {
+  s.x = anywhere ? random(128) : 130; s.y = random(11, 53);
+  s.vx = -(1 + random(3)) * 3.2f; s.vy = (random(3) - 1) * 3.2f; s.ph = random(256);
 }
 
+static inline void skyPixel(int x, int y, int oy) { if (x >= 0 && x < 128 && y >= 11 && y <= 52) u8g2.drawPixel(x, y + oy); }
+
 static void drawSky(int oy) {
-  if (!skyInit) { for (auto& m : met) spawnMeteor(m, true); for (int i = 0; i < 14; i++) { bgx[i] = random(128); bgy[i] = random(12, 52); } skyInit = true; }
+  if (!vs.menuStars) return;
+  if (!skyInit) { for (auto& m : met) spawnMeteor(m, true); for (auto& s : bgs) spawnBg(s, true); skyInit = true; }
   float dt = uiDt();
   uint32_t now = millis();
-  u8g2.setClipWindow(0, max(0, 11 + oy), 127, min(63, 52 + oy));
-  for (int i = 0; i < 14; i++) if (((now / 160) + i * 5) % 13) u8g2.drawPixel(bgx[i], bgy[i] + oy);   // зорі мерехтять
-  for (auto& m : met) {
-    m.x += m.vx * dt; m.y += m.vy * dt;
-    if (m.life) m.life--;
-    if (m.x < -10 || m.y > 58 || !m.life) { spawnMeteor(m, false); continue; }
-    // голова + хвіст, що тоншає; на початку і в кінці життя — тьмяніше
-    float age = 1.0f - (float)m.life / m.maxLife;
-    bool bright = age > 0.1f && age < 0.85f;
-    float n = sqrtf(m.vx * m.vx + m.vy * m.vy);
-    for (int t = 0; t < m.len; t++) {
-      if (!bright && t > 1) break;
-      if (t > 2 && (t & 1)) continue;
-      int px = (int)(m.x - m.vx / n * t), py = (int)(m.y - m.vy / n * t) + oy;
-      if (px >= 0 && px < 128) u8g2.drawPixel(px, py);
-    }
+  for (auto& s : bgs) {
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    if (s.x < 0 || s.y < 11 || s.y > 52) spawnBg(s, false);
+    if (((now / 150 + s.ph) & 0x0F) < 11) skyPixel((int)s.x, (int)s.y, oy);
   }
-  u8g2.setMaxClipWindow();
+  for (auto& m : met) {
+    m.x += m.vx * dt; m.y += m.vy * dt; m.life -= dt;
+    int hx = (int)m.x, hy = (int)m.y;
+    if (hx < -8 || hx > 135 || hy > 54 || m.life <= 0) { spawnMeteor(m, false); continue; }
+    if (hy < 11) continue;
+    float age = m.maxLife - m.life;
+    int bright = age < 0.25f ? (int)(age * 1024) : m.life < 0.37f ? (int)(m.life * 690) : 255;
+    // хвіст
+    if (bright > 60) {
+      int tl = m.size == 0 ? 3 : m.size == 1 ? 5 : 7;
+      float n = sqrtf(m.vx * m.vx + m.vy * m.vy), dx = -m.vx / n, dy = m.vy / n;
+      for (int t = 1; t <= tl; t++) {
+        int tx = hx + (int)(dx * t * 1.2f), ty = hy - (int)(dy * t * 1.2f);
+        if (t <= 2 || (t <= 4 && !(t & 1)) || (t > 4 && bright > 128 && (t & 1))) skyPixel(tx, ty, oy);
+      }
+    }
+    if (((now / 80 + m.ph) & 7) >= 6) continue;         // голова ледь мерехтить
+    skyPixel(hx, hy, oy);
+    if (m.size >= 1) { skyPixel(hx - 1, hy, oy); skyPixel(hx + 1, hy, oy); skyPixel(hx, hy - 1, oy); skyPixel(hx, hy + 1, oy); }
+    if (m.size == 2) skyPixel(hx + 1, hy + 1, oy);
+  }
 }
 
 // ═══════════════════════ Головне меню ═══════════════════════════════════════
@@ -88,69 +125,71 @@ static int mIdx = 0;
 static float mPos = 0, mVel = 0;
 static int labelPrev = 0, labelDir = 1; static uint32_t labelT = 0, selT = 0;
 
-// Іконка пункту: scale 2 — центральна (чітке подвоєння пікселів), 1 — сусідні
-static void drawItemIcon(int i, int cx, int cy, int scale, float t) {
-  if (i == 2) {                                         // Other: три крапки, що «дихають»
+// Іконка у квадраті sz×sz (масштаб «найближчий сусід», як в оригіналі)
+static void drawItemIcon(int i, int cx, int cy, int sz, float t) {
+  if (i == 2) {                                         // Other: три крапки, що по черзі «підстрибують»
+    int r = sz <= 20 ? 2 : 3, sp = sz / 3;
     for (int k = 0; k < 3; k++) {
-      float ph = t > 0 ? sinf(t * 5 - k * 0.9f) : 0;
-      int r = scale == 2 ? 4 + (ph > 0.6f) : 2;
-      u8g2.drawDisc(cx + (k - 1) * (scale == 2 ? 12 : 6), cy - (int)(ph > 0.6f && t > 0 ? 2 : 0), r);
+      int dy = 0;
+      if (t > 0) { float ph = sinf(t * 5 - k * 0.9f); dy = ph > 0.7f ? -1 : 0; }
+      u8g2.drawDisc(cx + (k - 1) * sp, cy + dy, r);
     }
     return;
   }
   const uint8_t* b = i == 0 ? GOS_GAMEPAD : GOS_GEAR;
-  int w = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, h = 16, st = (w + 7) / 8;
-  int ox = cx - w * scale / 2, oy = cy - h * scale / 2;
-  // геймпад на вибраній іконці ледь «підстрибує», шестерня — ні (вона й так проста)
-  if (i == 0 && t > 0) oy -= (int)roundf(fabsf(sinf(t * 4)) * 1.5f);
-  for (int y = 0; y < h; y++)
-    for (int x = 0; x < w; x++)
-      if (b[y * st + x / 8] >> (x & 7) & 1) {
-        if (scale == 1) u8g2.drawPixel(ox + x, oy + y); else u8g2.drawBox(ox + x * 2, oy + y * 2, 2, 2);
-      }
+  int sw = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, sh = 16, st = (sw + 7) / 8;
+  int dw, dh;
+  if (sw >= sh) { dw = sz; dh = sz * sh / sw; } else { dh = sz; dw = sz * sw / sh; }
+  int ox = cx - dw / 2, oy = cy - dh / 2;
+  if (i == 0 && t > 0) oy -= (int)roundf(fabsf(sinf(t * 4)) * 1.2f);     // геймпад ледь підстрибує
+  for (int py = 0; py < dh; py++) {
+    int sy = py * sh / dh;
+    for (int px = 0; px < dw; px++) {
+      int sx = px * sw / dw;
+      if (b[sy * st + sx / 8] >> (sx & 7) & 1) u8g2.drawPixel(ox + px, oy + py);
+    }
+  }
 }
 
 static void drawMainBody(int oy) {
   drawSky(oy);
   springTo(mPos, mVel, (float)mIdx, 190, 20);
   float t = (millis() - selT) / 1000.0f;
-  for (int pass = 0; pass < 2; pass++)                 // спершу сусіди, потім центр (поверх)
-    for (int k = -2; k <= 2; k++) {
-      int i = (int)roundf(mPos) + k;
-      float off = i - mPos;
-      if (fabsf(off) > 1.6f) continue;
-      bool center = fabsf(off) < 0.5f;
-      if ((pass == 0) == center) continue;
-      int ii = ((i % MAIN_N) + MAIN_N) % MAIN_N;
-      int cx = 64 + (int)roundf(off * 44), cy = 31 + oy + (int)(fabsf(off) * 3);
-      if (cx < 12 || cx > 116) continue;               // не виходимо за край (U8g2 не любить x<0)
-      if (center) {
-        int hw = (ii == 0 ? 26 : 19), hh = 19;
-        int pad = (int)roundf(sinf(t * 3.0f) * 0.7f + 0.5f);       // рамка «дихає»
-        u8g2.setDrawColor(0); u8g2.drawRBox(cx - hw - 2, cy - hh - 1, hw * 2 + 4, hh * 2 + 2, 6); u8g2.setDrawColor(1);
-        u8g2.drawRFrame(cx - hw - pad, cy - hh + 1 - pad, hw * 2 + pad * 2, hh * 2 - 2 + pad * 2, 5);
-        drawItemIcon(ii, cx, cy, 2, t);
-      } else {
-        u8g2.setDrawColor(0); u8g2.drawBox(cx - 13, cy - 9, 26, 18); u8g2.setDrawColor(1);
-        drawItemIcon(ii, cx, cy, 1, 0);
-      }
+  const int CX = 64, CY = 31 + oy, STEP = 40;
+  // спершу дальні, потім ближчі — центральна іконка завжди зверху
+  struct D { int i; float off; } d[5]; int n = 0;
+  for (int k = -2; k <= 2; k++) {
+    int i = (int)roundf(mPos) + k; float off = i - mPos;
+    if (fabsf(off) <= 1.6f) d[n++] = {i, off};
+  }
+  for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (fabsf(d[a].off) < fabsf(d[b].off)) { D x = d[a]; d[a] = d[b]; d[b] = x; }
+  for (int k = 0; k < n; k++) {
+    int ii = ((d[k].i % MAIN_N) + MAIN_N) % MAIN_N;
+    float ao = fabsf(d[k].off);
+    int sx = CX + (int)roundf(d[k].off * STEP);
+    int sz = max(10, (int)(32.0f - ao * 14.0f));
+    int sy = CY + (int)(ao * 4.0f);
+    if (sx - sz / 2 < 0 || sx + sz / 2 > 127) continue;   // не за край (U8g2 не любить x<0)
+    // чорна «підкладка» — метеори пролітають позаду іконок
+    u8g2.setDrawColor(0); u8g2.drawBox(sx - sz / 2 - 1, sy - sz / 2 - 1, sz + 2, sz + 2); u8g2.setDrawColor(1);
+    drawItemIcon(ii, sx, sy, sz, ao < 0.3f ? t : 0);
+    if (ao < 0.3f) {
+      // подвійна рамка як в оригіналі; з'являється, коли іконка «стала» по центру
+      float f = 1.0f - ao / 0.3f;
+      int hw = 18 + (int)roundf((1 - f) * 4), hh = 19 + (int)roundf((1 - f) * 4);
+      u8g2.setDrawColor(0); u8g2.drawRFrame(sx - hw - 2, sy - hh - 2, hw * 2 + 4, hh * 2 + 4, 5); u8g2.setDrawColor(1);
+      u8g2.drawRFrame(sx - hw, sy - hh, hw * 2, hh * 2, 3);
+      if (f > 0.5f) u8g2.drawRFrame(sx - hw - 1, sy - hh - 1, hw * 2 + 2, hh * 2 + 2, 4);
     }
+  }
   u8g2.drawLine(0, 53 + oy, 127, 53 + oy);
   // підпис виїжджає в напрямку гортання
   u8g2.setFont(u8g2_font_6x10_tf);
   float lt = min(1.0f, (millis() - labelT) / 220.0f), e = easeOutCubic(lt);
-  u8g2.setClipWindow(14, max(0, 54 + oy), 113, 63);
+  u8g2.setClipWindow(0, max(0, 54 + oy), 127, 63);
   if (lt < 0.7f) u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[labelPrev].name) / 2 - (int)(e * 60 * labelDir), 63 + oy, MAIN[labelPrev].name);
   u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[mIdx].name) / 2 + (int)((1 - e) * 60 * labelDir), 63 + oy, MAIN[mIdx].name);
   u8g2.setMaxClipWindow();
-  // підказка: ↑ — верхнє меню (стрілка ледь пульсує)
-  int bob = (int)((millis() / 400) % 2);
-  for (int r = 0; r < 6; r++) {                         // перевернута стрілка з макету
-    uint8_t row = GOS_ARROW_DOWN[5 - r];
-    for (int x = 0; x < 5; x++) if (row >> x & 1) u8g2.drawPixel(3 + x, 57 + r + oy - bob);
-  }
-  // точки позиції
-  for (int i = 0; i < MAIN_N; i++) { int x = 118 + i * 4; if (i == mIdx) u8g2.drawBox(x - 1, 58 + oy, 3, 3); else u8g2.drawPixel(x, 59 + oy); }
 }
 
 // ═══════════════════════ Верхнє меню ════════════════════════════════════════
@@ -158,7 +197,6 @@ static bool topOpen = false;
 static float topY = 0, topV = 0;          // 0 — сховане, 64 — повністю
 static int tIdx = 4; static float tPos = 4, tVel = 0;
 static int tLabelPrev = 4; static uint32_t tLabelT = 0; static int tLabelDir = 1;
-static uint32_t flashT = 0;
 static const int TILE_X[5] = {4, 30, 55, 80, 105};
 static const char* const TILE_NAMES[5] = {"INVERT", "FLASHLIGHT", "LED", "BLUETOOTH", "WIFI"};
 
@@ -195,17 +233,13 @@ static void drawTop(int oy) {
   springTo(tPos, tVel, (float)tIdx, 330, 24);
   // плитки-рамки з макету
   for (int i = 0; i < 5; i++) u8g2.drawXBM(TILE_X[i], 17 + oy, GOS_TILE_W, GOS_TILE_H, GOS_TILE);
-  // підсвітка вибраної плитки їде пружиною між позиціями
+  // курсор як в оригіналі — рамка, що плавно їде між плитками (іконки не інвертуються)
   float fp = constrain(tPos, 0.0f, 4.0f);
   int lo = (int)floorf(fp), hi = min(4, lo + 1);
   int hx = (int)roundf(TILE_X[lo] + (TILE_X[hi] - TILE_X[lo]) * (fp - lo));
-  u8g2.drawRBox(hx + 1, 18 + oy, 17, 18, 2);
+  u8g2.drawRFrame(hx - 2, 15 + oy, GOS_TILE_W + 4, GOS_TILE_H + 4, 4);
   for (int i = 0; i < 5; i++) {
-    bool under = abs(hx - TILE_X[i]) < 9;
-    u8g2.setDrawColor(under ? 0 : 1);
     drawTileIcon(i, TILE_X[i], oy, i == tIdx);
-    u8g2.setDrawColor(1);
-    if (tileOn(i)) u8g2.drawBox(TILE_X[i] + 8, 39 + oy, 3, 2);   // «увімкнено»
   }
   // підпис вибраної плитки (як «WIFI» у макеті) — виїжджає збоку
   u8g2.setFont(u8g2_font_helvB08_tr);
@@ -227,7 +261,7 @@ static void drawTop(int oy) {
 
 static void topActivate(bool longPress) {
   switch (tIdx) {
-    case 0: setInvert(!invertColors); flashT = millis(); audioEvent(invertColors ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
+    case 0: setInvert(!invertColors); uiInvertAnimate(invertColors, TILE_X[0] + 9, 27); audioEvent(invertColors ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
     case 1: audioEvent(SND_SELECT); navGo(MODE_FLASHLIGHT); break;
     case 2:
       if (longPress) { audioEvent(SND_SELECT); navGo(MODE_SETTINGS); break; }
@@ -275,8 +309,6 @@ void launcherMainRun() {
     drawMainBody(ty);
   }
   if (ty > 0) drawTop(ty - 64);
-  // короткий спалах при перемиканні інверсії
-  if (millis() - flashT < 90) { u8g2.setDrawColor(2); u8g2.drawBox(0, 0, 128, 64); u8g2.setDrawColor(1); }
   u8g2.sendBuffer();
 }
 
@@ -312,18 +344,18 @@ static const ListItem APPS[] = {
 struct ListCtx { const ListItem* items; };
 static void drawListItem(int i, int y, bool sel, void* ctx) {
   const ListItem& it = ((ListCtx*)ctx)->items[i];
-  u8g2.drawXBM(3, y + 1, 16, 16, it.icon);
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic);
-  u8g2.drawStr(24, y + 12, it.name);
+  u8g2.drawXBM(4, y, 16, 16, it.icon);
+  u8g2.setFont(UI_FONT);
+  u8g2.drawUTF8(26, y + 11, it.name);
   if (it.hint[0]) {
     u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(120 - u8g2.getStrWidth(it.hint), y + 11, it.hint);
+    u8g2.drawStr(119 - u8g2.getStrWidth(it.hint), y + 10, it.hint);
   }
   (void)sel;
 }
 
 static void runList(UiList& l, const ListItem* items, int n, const char* title, const uint8_t* icon) {
-  l.count = n; l.rowH = 17; l.top = 12; l.visible = 3; l.wrap = true;
+  l.count = n; l.rowH = 17; l.top = 12; l.visible = 3;   // 3 × 17 = до самого низу l.wrap = true;
   if (navJustEntered()) { l.cur = l.idx; l.vel = 0; }
   uiListInput(l);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { audioEvent(SND_SELECT); navGo(items[l.idx].mode); return; }
