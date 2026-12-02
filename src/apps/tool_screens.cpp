@@ -42,17 +42,33 @@ void drawTvKillerScreen(int idx, int total, bool running, bool paused) {
 
 // ── GPIO ─────────────────────────────────────────────────────────────────────
 void drawGpioScreen(int pin, bool high) {
+  // історія рівня — «логічний аналізатор», що біжить справа наліво
+  static uint8_t hist[56]; static int hi = 0; static uint32_t histT = 0; static int lastPin = -1;
+  if (pin != lastPin) { memset(hist, high, sizeof hist); lastPin = pin; }
+  if (millis() - histT > 60) { histT = millis(); hist[hi++ % 56] = high; }
   u8g2.clearBuffer();
-  uiHeader("GPIO", ICON_CHIP);
+  uiHeader("GPIO");
+  // вибір піна: ◀ GPIO 5 ▶  (y 14..25)
   char b[12]; snprintf(b, sizeof b, "GPIO %d", pin);
-  u8g2.setFont(u8g2_font_7x13B_tf); uiCenterStr(27, b);
-  u8g2.drawTriangle(10, 22, 15, 17, 15, 27); u8g2.drawTriangle(118, 22, 113, 17, 113, 27);
-  // «осцилограма»: рівень лінією, перемикання — сходинкою
-  int y = high ? 33 : 47;
-  u8g2.drawHLine(14, y, 100);
-  u8g2.setFont(u8g2_font_6x10_tf);
-  u8g2.drawStr(high ? 50 : 54, high ? 44 : 44, high ? "HIGH 3V3" : "LOW 0V");
-  if (high) u8g2.drawBox(14, 34, 100, 2);
+  u8g2.setFont(u8g2_font_7x13B_tf); uiCenterStr(25, b);
+  int w = u8g2.getStrWidth(b);
+  u8g2.drawTriangle(64 - w / 2 - 12, 20, 64 - w / 2 - 7, 15, 64 - w / 2 - 7, 25);
+  u8g2.drawTriangle(64 + w / 2 + 12, 20, 64 + w / 2 + 7, 15, 64 + w / 2 + 7, 25);
+  // осцилограма в рамці (y 28..43): HIGH — верхня лінія, LOW — нижня
+  u8g2.drawRFrame(6, 28, 116, 16, 2);
+  for (int i = 0; i < 56; i++) {
+    int v = hist[(hi + i) % 56], pv = hist[(hi + i + 55) % 56];
+    int x = 8 + i * 2, y = v ? 31 : 40;
+    u8g2.drawHLine(x, y, 2);
+    if (i && v != pv) u8g2.drawVLine(x, 31, 10);
+  }
+  // стан (базова лінія 53, над лінією підказок y 55)
+  u8g2.setFont(UI_FONT);
+  const char* st = high ? "HIGH  3.3 V" : "LOW  0 V";
+  int sw = uiUTF8Width(st);
+  if (high) { u8g2.drawRBox(64 - sw / 2 - 5, 45, sw + 10, 10, 3); u8g2.setDrawColor(0); }
+  uiDrawUTF8(64 - sw / 2, 53, st);
+  u8g2.setDrawColor(1);
   footer("A: toggle  </>: pin", "B: back");
   u8g2.sendBuffer();
 }
@@ -107,13 +123,23 @@ void drawLedToolScreen(bool on, const char* effect, int idx, int count, const ch
 // ── Стрічка WS2812 ───────────────────────────────────────────────────────────
 void drawLedStripCount(int n) {
   u8g2.clearBuffer();
-  uiHeader("LED strip", ICON_LED);
-  u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(20, "How many LEDs?");
+  uiHeader("LED strip");
+  u8g2.setFont(UI_FONT); u8g2.drawUTF8(4, 23, "How many LEDs?");
+  // число праворуч у рамці зі стрілками
   char b[8]; snprintf(b, sizeof b, "%d", n);
-  u8g2.setFont(u8g2_font_logisoso22_tn); uiCenterStr(45, b);
-  // «стрічка» з кружечків — показує до 16
-  int m = min(n, 16), x0 = 64 - m * 7 / 2 + 3;
-  for (int i = 0; i < m; i++) { if ((millis() / 120) % m == (uint32_t)i) u8g2.drawDisc(x0 + i * 7, 51, 2); else u8g2.drawCircle(x0 + i * 7, 51, 2); }
+  u8g2.setFont(u8g2_font_logisoso16_tn);
+  int w = u8g2.getStrWidth(b);
+  u8g2.drawStr(110 - w, 32, b);
+  u8g2.drawTriangle(120, 19, 116, 23, 124, 23); u8g2.drawTriangle(120, 32, 116, 28, 124, 28);
+  // стрічка окремим рядком (y 40..48): до 16 «світлодіодів», по ній біжить вогник
+  int m = min(n, 16);
+  int step = 7, x0 = 64 - (m * step) / 2 + 3;
+  u8g2.drawRFrame(x0 - 5, 39, m * step + 3, 11, 3);          // «стрічка», на якій сидять світлодіоди
+  for (int i = 0; i < m; i++) {
+    int x = x0 + i * step;
+    if ((millis() / 120) % m == (uint32_t)i) u8g2.drawRBox(x - 2, 42, 5, 5, 1); else u8g2.drawRFrame(x - 2, 42, 5, 5, 1);
+  }
+  if (n > 16) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x0 + m * step - 2, 47, "+"); }
   footer("</>: 1  ^v: 10  A: ok", "B: back");
   u8g2.sendBuffer();
 }

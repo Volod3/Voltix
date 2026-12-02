@@ -130,11 +130,12 @@ static char target[48];
 
 static void waitAnim() {
   uint32_t t = millis();
-  // приймач: «тарілка», до якої летять хвилі
-  int cx = 64, cy = 30;
+  // приймач (крапка) і хвилі, що летять до нього; усе між шапкою (y 12) і підписом (y 50)
+  int cx = 70, cy = 31;
   u8g2.drawDisc(cx, cy, 3);
+  u8g2.drawRFrame(cx + 6, cy - 7, 6, 14, 2);                       // корпус приймача
   for (int k = 0; k < 3; k++) {
-    int r = 22 - (int)((t / 30 + k * 8) % 24);
+    int r = 16 - (int)((t / 30 + k * 6) % 18);
     if (r > 5) u8g2.drawCircle(cx, cy, r, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_LOWER_LEFT);
   }
 }
@@ -156,9 +157,9 @@ static void runLearn() {
       u8g2.clearBuffer();
       uiHeader("IR learn", ICON_REMOTE);
       waitAnim();
-      u8g2.setFont(u8g2_font_5x7_tf);
-      uiCenterStr(60, "Point remote, press a key");
-      if (irRxNoise() > 3) { u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(63, "noisy input - check wiring"); }
+      u8g2.setFont(UI_FONT);
+      if (irRxNoise() > 3) uiCenterStr(60, "Noisy input: check wiring");
+      else uiCenterStr(60, "Point remote, press a key");
       u8g2.sendBuffer();
       return;
     }

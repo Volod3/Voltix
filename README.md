@@ -47,7 +47,7 @@
 ```bash
 git clone https://github.com/Volod3/Voltix && cd Voltix
 pio run -e esp32dev -t upload                  # прошити приставку
-python3 tools/emulator/emulator.py             # або грати на ПК: http://127.0.0.1:8090
+python3 tools/emulator/emulator.py             # або грати на ПК: http://127.0.0.1:8765
 python3 tools/convert.py відео.mp4 --fps 12    # конвертувати відео для приставки
 ```
 

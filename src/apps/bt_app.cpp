@@ -143,22 +143,17 @@ static UiList menuL;
 
 // очікування підключення — малюнок дельфіна з макету
 static void drawWaiting(const char* what) {
+  // та сама композиція, що й «Scanning» у Wi-Fi: дельфін ліворуч, текст праворуч
   u8g2.clearBuffer();
-  u8g2.drawXBM(15, 1, WIFI_SCAN_ART_W, WIFI_SCAN_ART_H, WIFI_SCAN_ART);
-  int phase = (millis() / 260) % 4;                    // хвилі від дельфіна по черзі
-  u8g2.setDrawColor(0);
-  if (phase < 3) u8g2.drawBox(78, 1, 7, 24);
-  if (phase < 2) u8g2.drawBox(72, 1, 6, 24);
-  if (phase < 1) u8g2.drawBox(65, 1, 7, 24);
-  u8g2.drawBox(62, 28, 66, 20);
-  u8g2.setDrawColor(1);
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(64, 36, "Waiting");
-  char d[16] = "Connect"; int n = (millis() / 350) % 4; for (int i = 0; i < n; i++) strcat(d, ".");
-  u8g2.drawStr(67, 45, d);
-  u8g2.setFont(u8g2_font_4x6_tr);
-  u8g2.drawStr(71, 60, BT_NAME);
-  u8g2.drawStr(0, 63, what);
+  u8g2.drawXBM(0, 2, WIFI_SCAN_ART_W, WIFI_SCAN_ART_H, WIFI_SCAN_ART);
+  dolphinWaves(0, 2, (millis() / 260) % 4);
+  u8g2.setFont(UI_FONT);
+  u8g2.drawUTF8(64, 37, "Waiting to");
+  char d[16] = "connect"; int n = (millis() / 350) % 4; for (int i = 0; i < n; i++) strcat(d, ".");
+  u8g2.drawUTF8(64, 47, d);
+  u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(64, 56, BT_NAME);
+  u8g2.drawStr(64, 63, what);
   u8g2.sendBuffer();
 }
 
@@ -190,11 +185,7 @@ static void runMouse() {
   animTo(curX, constrain(dx, -6, 6), 0.4f); animTo(curY, constrain(dy, -6, 6), 0.4f);
 
   u8g2.clearBuffer();
-  u8g2.drawLine(0, 8, 127, 8);
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(6, 7, "Air Mouse");
-  if (imu) u8g2.drawStr(64, 7, airMode ? "[AIR]" : "[btn]");
-  drawBattery();
+  uiHeader(imu ? (airMode ? "Air Mouse: tilt" : "Air Mouse: keys") : "Air Mouse");
   // стрілки: натиснута — заливається
   struct { int x, y, w, h; const uint8_t* b; uint8_t pin; } arr[4] = {
     {34, 15, BT_UP_W, BT_UP_H, BT_UP, BTN_UP}, {34, 34, BT_DOWN_W, BT_DOWN_H, BT_DOWN, BTN_DOWN},
@@ -213,12 +204,10 @@ static void runMouse() {
   u8g2.drawXBM(70, 34, BT_MOUSE_R_W, BT_MOUSE_R_H, BT_MOUSE_R); u8g2.setDrawColor(1);
   u8g2.drawXBM(110 + (int)curX, 14 + (int)curY, BT_CURSOR_W, BT_CURSOR_H, BT_CURSOR);
   if (dragging) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(90, 34, "drag"); }
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(89, 46, "A+B=Ex");
-  u8g2.drawLine(0, 50, 127, 50);
   u8g2.setFont(u8g2_font_4x6_tf);
-  char b[32]; snprintf(b, sizeof b, "connected %s", peer);
-  u8g2.drawStr(3, 60, b);
+  char b[32]; snprintf(b, sizeof b, "linked ..%s", peer + (strlen(peer) > 8 ? strlen(peer) - 8 : 0));   // кінець адреси — щоб не налізало на «A+B: exit»
+  u8g2.drawStr(2, 62, b);
+  u8g2.drawStr(126 - u8g2.getStrWidth("A+B: exit"), 62, "A+B: exit");
   u8g2.sendBuffer();
 }
 
@@ -313,10 +302,12 @@ class ScanCb : public NimBLEAdvertisedDeviceCallbacks {
 static void scanDone(NimBLEScanResults) { scanning = false; }
 
 static void scanItem(int i, int y, bool, void*) {
-  uiSignal(2, y + 1, devs[i].rssi);
-  u8g2.setFont(u8g2_font_5x7_tf); uiTextFit(17, y + 7, devs[i].name, 80);
+  uiSignal(4, y + 2, devs[i].rssi);                     // 4 стовпчики, 11 px
+  char b[8]; snprintf(b, sizeof b, "%d", devs[i].rssi);
   u8g2.setFont(u8g2_font_4x6_tf);
-  char b[8]; snprintf(b, sizeof b, "%d", devs[i].rssi); u8g2.drawStr(120 - u8g2.getStrWidth(b), y + 7, b);
+  int rx = 120 - u8g2.getStrWidth(b);
+  u8g2.drawStr(rx, y + 9, b);
+  u8g2.setFont(UI_FONT); uiTextFit(20, y + 10, devs[i].name, rx - 24);
 }
 
 static void runScan() {
@@ -324,12 +315,12 @@ static void runScan() {
   if (keyPressed(BTN_A) && !scanning) { nDevs = 0; scanning = true; NimBLEDevice::getScan()->start(6, scanDone, false); audioEvent(SND_SELECT); }
   // сильніші зверху
   for (int i = 1; i < nDevs; i++) for (int j = i; j > 0 && devs[j].rssi > devs[j - 1].rssi; j--) std::swap(devs[j], devs[j - 1]);
-  scanL.count = nDevs; scanL.top = 12; scanL.rowH = 9; scanL.visible = 5;
+  scanL.count = nDevs; scanL.top = 13; scanL.rowH = 12; scanL.visible = 4;
   uiListInput(scanL);
   u8g2.clearBuffer();
-  char t[24]; snprintf(t, sizeof t, "BLE nearby %d", nDevs);
-  uiHeader(t, ICON_BT);
-  if (!nDevs) { if (scanning) uiSpinner(64, 36, 8); u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(56, scanning ? "Scanning..." : "A: scan"); }
+  char t[24]; snprintf(t, sizeof t, scanning ? "Searching... %d" : "Nearby: %d", nDevs);
+  uiHeader(t);
+  if (!nDevs) { if (scanning) uiSpinner(64, 34, 8); u8g2.setFont(UI_FONT); uiCenterStr(56, scanning ? "Looking for devices" : "Nothing found. A: again"); }
   else uiListDraw(scanL, scanItem);
   u8g2.sendBuffer();
 }

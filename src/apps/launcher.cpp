@@ -213,9 +213,8 @@ static bool tileOn(int i) {
 static void drawTileIcon(int i, int x, int oy, bool sel) {
   switch (i) {
     case 0: u8g2.drawXBM(x + 2, 19 + oy, 15, 16, GOS_CONTRAST); break;
-    case 1:                                             // ліхтарик: на вибраній плитці промені «мерехтять»
-      if (!sel || (millis() / 250) & 1) u8g2.drawXBM(x + 4, 20 + oy, 11, 8, GOS_TORCH_TOP);
-      else u8g2.drawHLine(x + 5, 25 + oy, 10);
+    case 1:                                             // ліхтарик
+      u8g2.drawXBM(x + 4, 20 + oy, 11, 8, GOS_TORCH_TOP);
       u8g2.drawFrame(x + 7, 27 + oy, 5, 7);
       break;
     case 2:

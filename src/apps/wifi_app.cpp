@@ -116,25 +116,26 @@ static void drawMain() {
   }
   // вказівник «тицяє» в кнопку
   int bob = (int)roundf(sinf(now / 220.0f) * 1.5f);
-  u8g2.drawXBM(17 + bob, 32 + bob, GOS_POINTER_W, GOS_POINTER_H, GOS_POINTER);
+  u8g2.drawXBM(17 + bob, 29 + bob, GOS_POINTER_W, GOS_POINTER_H, GOS_POINTER);
   // кнопка Scan Wifi: у фокусі — заливається; при скануванні — біжить смужка
   bool bf = focus == 1;
-  // своя кнопка: заокруглена, з «тінню»; у фокусі — залита, при натисканні «просідає»
-  static float press = 0; animTo(press, 0, 0.3f);
-  if (bf && keyDown(BTN_A)) press = 1;
-  int by = 41 + (int)roundf(press), bx = 30, bw = 70, bh = 16;
-  if (press < 0.5f) { u8g2.drawHLine(bx + 3, by + bh, bw - 4); u8g2.drawVLine(bx + bw, by + 3, bh - 4); u8g2.drawPixel(bx + bw - 1, by + bh - 1); }
-  if (bf) u8g2.drawRBox(bx, by, bw, bh, 4); else { u8g2.drawRFrame(bx, by, bw, bh, 4); }
+  // своя кнопка: симетрична, відступ 6 px від правого краю; у фокусі — залита,
+  // при натисканні — на мить інвертується
+  int bx = 30, by = 41, bw = 92, bh = 16;
+  bool pressed = bf && keyDown(BTN_A);
+  if (bf != pressed) u8g2.drawRBox(bx, by, bw, bh, 4);
+  else { u8g2.drawRFrame(bx, by, bw, bh, 4); if (bf) u8g2.drawRFrame(bx + 2, by + 2, bw - 4, bh - 4, 2); }
+  bf = bf != pressed;
   u8g2.setDrawColor(bf ? 0 : 1);
   u8g2.setFont(UI_FONT);
   const char* lbl = netScanning() ? "Scanning..." : "Scan Wi-Fi";
   uiDrawUTF8(bx + (bw - uiUTF8Width(lbl)) / 2, by + 11, lbl);
   if (netScanning()) { int sx = bx + 6 + (int)((now / 12) % (bw - 20)); u8g2.drawHLine(sx, by + bh - 3, 8); }
   u8g2.setDrawColor(1);
-  // «A» в колі — пульсує, коли кнопка у фокусі
-  int pr = bf ? 7 + (int)((now / 300) % 2) : 7;
-  u8g2.drawEllipse(12, 52, pr, pr);
-  u8g2.setFont(u8g2_font_helvB08_tr); u8g2.drawStr(9, 56, "A");
+  // «A» в колі — по центру висоти кнопки (y 49)
+  u8g2.drawCircle(14, 49, 7);
+  if (bf) u8g2.drawCircle(14, 49, 8, (now / 300) & 1 ? U8G2_DRAW_ALL : 0);
+  u8g2.setFont(u8g2_font_helvB08_tr); u8g2.drawStr(11, 53, "A");
   u8g2.sendBuffer();
 }
 
@@ -160,12 +161,7 @@ static void drawScan() {
   u8g2.clearBuffer();
   u8g2.drawXBM(0, 2, WIFI_SCAN_ART_W, WIFI_SCAN_ART_H, WIFI_SCAN_ART);
   // хвилі на малюнку (x≈50..68, y≈2..24) з'являються по черзі
-  int phase = (millis() / 220) % 4;
-  u8g2.setDrawColor(0);
-  if (phase < 3) u8g2.drawBox(63, 2, 7, 24);
-  if (phase < 2) u8g2.drawBox(57, 2, 6, 24);
-  if (phase < 1) u8g2.drawBox(50, 2, 7, 24);
-  u8g2.setDrawColor(1);
+  dolphinWaves(0, 2, (millis() / 220) % 4);
   // текст і нескінченний індикатор праворуч унизу
   u8g2.setFont(u8g2_font_6x10_tf);
   char t[16] = "Scanning";
@@ -400,9 +396,8 @@ static void drawStatus() {
   int w = u8g2.getStrWidth(btnText) + 16;
   u8g2.drawRBox(64 - w / 2, 53, w, 11, 3);
   u8g2.setDrawColor(0); uiCenterStr(62, btnText); u8g2.setDrawColor(1);
-  if (sta && ap) {   // крапки сторінок
-    u8g2.drawDisc(statusPage == 0 ? 6 : 12, 58, statusPage == 0 ? 2 : 1);
-    u8g2.drawDisc(statusPage == 1 ? 12 : 6, 58, 1);
+  if (sta && ap) {   // дві сторінки (Wi-Fi / точка доступу): ←/→, поточна — заповнена
+    for (int p = 0; p < 2; p++) { int x = 4 + p * 7; if (p == statusPage) u8g2.drawBox(x, 56, 4, 4); else u8g2.drawFrame(x, 56, 4, 4); }
   }
   u8g2.sendBuffer();
 }

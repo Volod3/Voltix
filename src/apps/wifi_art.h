@@ -56,3 +56,12 @@ static const uint8_t WIFI_SCAN_ART[] = {
   0x00,0x00,0x00,0x08,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
   0x08,0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
 };
+
+// Хвилі на малюнку дельфіна (x 50..68, y 0..25 від лівого верхнього кута малюнка)
+// з'являються по черзі: phase 0 — лише перша, 2 — усі три, 3 — жодної (пауза).
+static inline void dolphinWaves(int ox, int oy, int phase) {
+  static const uint8_t X0[3] = {49, 55, 61}, X1[3] = {55, 61, 69};
+  u8g2.setDrawColor(0);
+  for (int w = 0; w < 3; w++) if (phase == 3 || w > phase) u8g2.drawBox(ox + X0[w], oy, X1[w] - X0[w], 27);
+  u8g2.setDrawColor(1);
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GameOS — емулятор у браузері: справжня прошивка, зібрана для ПК.
 
-  python3 tools/emulator/emulator.py        → відкрий http://127.0.0.1:8090
+  python3 tools/emulator/emulator.py        → відкрий http://127.0.0.1:8765
 
 Клавіатура: стрілки — хрестовина, Z або Enter — A, X або Esc — B (утримання працює як на залізі).
 Праворуч: рівень заряду, «підключити Bluetooth-хост», «надіслати ІЧ-сигнал», перезапуск.
@@ -12,7 +12,7 @@
 import ctypes, http.server, json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = int(os.environ.get("PORT", 8090))
+PORT = int(os.environ.get("PORT", 8765))
 
 subprocess.run(["bash", os.path.join(HERE, "build.sh")], check=True)
 L = ctypes.CDLL(os.path.join(HERE, "build", "libgameos.so"))
