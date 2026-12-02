@@ -158,7 +158,7 @@ void bootIntro() {
       const char* by = "by voltimeter";
       int n = min((int)strlen(by), (int)((t - 1.0f) / 0.025f));
       char b[16]; strlcpy(b, by, n + 1);
-      u8g2.drawStr(127 - u8g2.getStrWidth(by), 50, b);
+      u8g2.drawStr(124 - u8g2.getStrWidth(by), 50, b);
     }
     // смужка завантаження
     float p = easeInOutQuad(constrain((t - 0.4f) / 1.2f, 0.0f, 1.0f));
@@ -181,6 +181,7 @@ static bool anyKeyDown() {
 }
 
 static void fillDisc(int cx, int cy, float r, uint8_t color) {
+  if (r < 1.5f) return;                       // нульовий радіус — не малювати «крапку»
   u8g2.setDrawColor(color);
   for (int y = 0; y < 64; y++) {
     float dy = y - cy; if (fabsf(dy) > r) continue;
@@ -231,7 +232,7 @@ void bootLogoShow() {
     }
     // підкреслення росте з центру
     float ul = easeOutCubic(constrain((t - 0.6f) / 0.4f, 0.0f, 1.0f));
-    if (ul > 0) { int w = (int)(ul * 100); u8g2.drawHLine(64 - w / 2, LY + 15, w); }
+    if (ul > 0.04f) { int w = (int)(ul * 100); if (w > 2) u8g2.drawHLine(64 - w / 2, LY + 15, w); }
     // 4) номер версії падає з відскоком
     float v = easeOutBack(constrain((t - 0.85f) / 0.35f, 0.0f, 1.0f));
     if (v > 0) {
@@ -268,7 +269,7 @@ void bootLogoShow() {
 enum BiosKind : uint8_t { BK_INFO, BK_TOGGLE, BK_CHOICE, BK_ACTION };
 struct BiosItem { const char* name; BiosKind kind; };
 static const BiosItem B_MAIN[] = {{"System", BK_INFO}, {"Board", BK_INFO}, {"CPU", BK_INFO}, {"Flash", BK_INFO}, {"Free RAM", BK_INFO}, {"Last reset", BK_INFO}};
-static const BiosItem B_HW[] = {{"Display bus", BK_CHOICE}, {"Battery calib.", BK_INFO}, {"Button test", BK_ACTION}, {"Button pins", BK_INFO}};
+static const BiosItem B_HW[] = {{"Display bus", BK_CHOICE}, {"Battery calib.", BK_INFO}, {"Button test", BK_ACTION}, {"Btn pins", BK_INFO}};
 static const BiosItem B_BOOT[] = {{"Boot animation", BK_TOGGLE}, {"Boot sound", BK_TOGGLE}, {"Hotspot at boot", BK_TOGGLE}, {"Wi-Fi auto-connect", BK_TOGGLE}, {"Safe mode (once)", BK_ACTION}};
 static const BiosItem B_TOOLS[] = {{"Crash log", BK_ACTION}, {"Reset settings", BK_ACTION}, {"Format files", BK_ACTION}, {"Factory reset", BK_ACTION}};
 static const BiosItem B_EXIT[] = {{"Save & boot", BK_ACTION}, {"Restart", BK_ACTION}};

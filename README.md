@@ -1,39 +1,77 @@
-# Voltix — портативна консоль на ESP32 з GameOS
+<p align="center"><img src="docs/img/boot.png" width="512" alt="GameOS"></p>
 
-Дисплей 128×64, шість кнопок, RGB-світлодіод, буззер і AUX, ІЧ, Wi-Fi, Bluetooth.
+<h1 align="center">Voltix · GameOS</h1>
 
-| Збірка | Плата | Команда |
+<p align="center">
+Саморобна портативна приставка на ESP32 з власною операційною системою.<br>
+Ігри, мультиплеєр, Arduboy, чат зі ШІ, Wi-Fi, Bluetooth, ІЧ-пульт, диктофон — на екрані 128×64.
+</p>
+
+<p align="center">
+<img src="docs/img/menu.png" width="256"> <img src="docs/img/top.png" width="256"> <img src="docs/img/games.png" width="256">
+</p>
+
+## Що вміє
+
+| | |
+|---|---|
+| 🎮 **Ігри** | Snake, Pong (бот з 3 рівнями, 2 гравці, **онлайн**), Space Invaders, Arkanoid, Hopper, Flappy |
+| 🕹️ **Arduboy** | емулятор ATmega32u4 — запускає сотні ігор Arduboy з файлів `.hex` |
+| 📡 **Мультиплеєр** | дві приставки напряму через ESP-NOW, без роутера; простий API для своїх ігор |
+| 🤖 **Чат зі ШІ** | безкоштовні моделі (Pollinations без ключа, OpenRouter, Groq), українська клавіатура |
+| 📶 **Wi-Fi і веб-меню** | трансляція екрана, пульт, файли, конвертер, налаштування — у браузері |
+| 🔵 **Bluetooth** | Air Mouse, медіапульт, клавіатура для ПК; **клавіатура й миша до приставки** |
+| 📺 **ІЧ** | пульти у форматі Flipper Zero, навчання пульта, приймач, TV-B-Gone |
+| 🎙️ **Диктофон** | запис з мікрофона MAX9814 у WAV |
+| 🖼️ **Медіа** | фото й відео (конвертер з mp4), музика WAV/RTTTL, текст з кирилицею |
+| ⚙️ **Система** | BIOS (← + → при старті), меню відновлення, журнал аварій, теми звуків, плавні анімації |
+
+<p align="center">
+<img src="docs/img/pong.png" width="256"> <img src="docs/img/ai.png" width="256"> <img src="docs/img/settings.png" width="256">
+</p>
+<p align="center">
+<img src="docs/img/bios.png" width="256"> <img src="docs/img/arduboy.png" width="256"> <img src="docs/img/about.png" width="256">
+</p>
+
+## Дві версії
+
+| | **Voltix** | **Voltix NEO Ultra** |
 |---|---|---|
-| **GameOS** | ESP32 WROOM 4 МБ | `pio run -e esp32dev -t upload` |
-| **GameOS Ultra** | ESP32-S3 16 МБ | `pio run -e ultra -t upload` |
-| **Емулятор** | ПК (браузер) | `python3 tools/emulator/emulator.py` → http://127.0.0.1:8090 |
+| Плата | ESP32 WROOM, 4 МБ | ESP32-S3 SuperMini, 16 МБ |
+| Прошити | `pio run -e esp32dev -t upload` | `pio run -e ultra -t upload` |
+| Розпіновка | [docs/PINOUT.md](docs/PINOUT.md) | [docs/ULTRA.md](docs/ULTRA.md) |
+| Особливе | Bluetooth Classic, nRF24 | 3 універсальні піни, USB-клавіатура, ~10 МБ під файли |
 
-Розпіновка: [docs/PINOUT.md](docs/PINOUT.md) (WROOM), [docs/ULTRA.md](docs/ULTRA.md) (S3).
-Формати файлів і конвертер: [docs/FORMATS.md](docs/FORMATS.md), `tools/converter.html`.
+## Швидкий старт
 
-## Що всередині
+```bash
+git clone https://github.com/Volod3/Voltix && cd Voltix
+pio run -e esp32dev -t upload                  # прошити приставку
+python3 tools/emulator/emulator.py             # або грати на ПК: http://127.0.0.1:8090
+python3 tools/convert.py відео.mp4 --fps 12    # конвертувати відео для приставки
+```
 
-- **Меню** — карусель Games / Settings / Other; ↑ — верхнє меню (інверсія, ліхтарик, LED, Bluetooth, Wi-Fi).
-- **Ігри** — Snake, Pong, Space Invaders, Arkanoid, Hopper, Flappy (кожна у `src/games/`).
-- **Wi-Fi** — сканування, підключення з паролем (екранна клавіатура), точка доступу, веб-меню.
-- **Веб-меню** — http://IP або http://gameos.local: трансляція екрана і пульт, файли, конвертер, Wi-Fi, ІЧ-пульт, звук, LED, налаштування.
-- **Internet** — погода (Open-Meteo), курси НБУ, мій IP, ping, годинник (NTP).
-- **Bluetooth** — ESP-MOUSE: миша (Air Mouse, з MPU6050 — нахилом), медіапульт, клавіатура з набором тексту, сканер BLE.
-- **Tools** — ІЧ-пульти у форматі Flipper Zero, навчання пульта, приймач, TV-B-Gone, LED, стрічка, серво, GPIO, 2.4 ГГц, мелодії.
-- **Файли** — фото (BMP/VXI), відео (VXV), музика (WAV на AUX, RTTTL), текст із кирилицею.
-- **Програми** — калькулятор, таймер (сигнал миготить екраном), секундомір з колами, ліхтарик, акумулятор, «Про систему».
-- **Звук** — фоновий, без затримок: буззер, AUX (PDM на одному піні) або обидва; теми звуків `.thm`.
-- **Меню відновлення** — утримати B при увімкненні.
+**Повний посібник:** [docs/GUIDE.md](docs/GUIDE.md) — прошивка, BIOS, емулятор, конвертер, Arduboy,
+ШІ, Bluetooth, мультиплеєр, як написати свою гру.
 
 ## Структура
 
 ```
-src/vmain.cpp        ядро: налаштування, LED, старі інструменти, головний цикл
+src/vmain.cpp        ядро: головний цикл, старі інструменти, заставка
 src/voltix.h         спільні оголошення;  src/config.h — піни і профілі плат
-src/system/          дисплей, UI, звук, мережа, інтернет, ІЧ, веб, налаштування, запуск
-src/apps/            екрани: меню, Wi-Fi, Bluetooth, файли, налаштування, програми, інструменти
-src/games/           ігри
-web/                 веб-меню (збирається в src/system/web_page.h автоматично)
-tools/emulator/      емулятор: уся прошивка для ПК; shoot.py — знімки за сценаріями
-tools/uisim/         швидкий стенд окремих екранів
+src/system/          екран, інтерфейс, звук, мережа, Bluetooth-хост, USB-хост, мультиплеєр, ШІ, BIOS
+src/apps/            програми: меню, Wi-Fi, Bluetooth, ШІ, файли, налаштування, Arduboy, диктофон…
+src/games/           ігри (кожна — окремий файл)
+web/                 веб-меню (вбудовується в прошивку автоматично)
+tools/emulator/      емулятор усієї прошивки на ПК + знімки екранів за сценаріями
+tools/convert.py     конвертер картинок і відео; tools/converter.html — те саме в браузері
+docs/                посібник, розпіновка, формати файлів
 ```
+
+## Автор
+
+Задумано, намальовано і зібрано **voltimeter**. Ігри Snake, Hopper і Flappy портовано з Arduboy
+(MissSnake, Hopper by OBONO, FloatyBall). Бібліотеки: U8g2, NimBLE-Arduino, IRremoteESP8266,
+ArduinoJson, Adafruit NeoPixel, RF24.
+
+Ліцензія — [MIT](LICENSE); портовані ігри Arduboy — за ліцензіями їхніх авторів.
