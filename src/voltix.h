@@ -37,6 +37,10 @@ enum GameMode {
  , MODE_ARDUBOY
  , MODE_AI
  , MODE_RECORDER
+ , MODE_NOTES
+ , MODE_QR
+ , MODE_DICE
+ , MODE_MORSE
 };
 
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 # Сценарії для shoot.py: кожен починається з головного меню (("set","home",1)).
 # Головне меню: Games(0) Settings(1) Other(2).
 # Other: Tools(0) AI chat(1) Internet(2) Files(3) Wi-Fi(4) Bluetooth(5) Calculator(6) Timer(7)
-#        Stopwatch(8) Dictaphone(9) Flashlight(10) Battery(11) About(12)
+#        Stopwatch(8) Dictaphone(9) Notes(10) QR(11) Dice(12) Morse(13) Flashlight(14) Battery(15) About(16)
 # Tools: IR remotes(0) IR learn(1) IR receiver(2) TV-B-Gone(3) RGB LED(4) LED strip(5)
 #        Servo(6) GPIO(7) 2.4 GHz(8) Melodies(9) Button test(10)
 H = [("set", "home", 1), ("wait", 400)]
@@ -32,8 +32,8 @@ SCENARIOS = [
             + game(5) + [("shot", "flappy"), ("key", "a"), ("wait", 700), ("shot", "flappy_play")]),
   ("apps", other(0) + [("shot", "tools")] + other(2) + [("shot", "internet")] + other(3) + [("shot", "files")]
            + other(4) + [("shot", "wifi")] + other(5) + [("shot", "bt")] + other(6) + [("shot", "calc")]
-           + other(7) + [("shot", "timer")] + other(8) + [("shot", "stopwatch")] + other(10) + [("shot", "flash")]
-           + other(11) + [("wait", 800), ("shot", "battery")] + other(12) + [("wait", 1200), ("shot", "about")]),
+           + other(7) + [("shot", "timer")] + other(8) + [("shot", "stopwatch")] + other(14) + [("shot", "flash")]
+           + other(15) + [("wait", 800), ("shot", "battery")] + other(16) + [("wait", 1200), ("shot", "about")]),
   ("tools", tool(0) + [("shot", "ir_remotes")] + tool(1) + [("shot", "ir_learn"), ("set", "ir", 1), ("wait", 300), ("shot", "ir_learn_got")]
             + tool(2) + [("set", "ir", 1), ("wait", 300), ("shot", "ir_rx")]
             + tool(3) + [("shot", "tvbgone"), ("key", "a"), ("wait", 600), ("shot", "tvbgone_run")]
@@ -66,11 +66,20 @@ SCENARIOS = [
                + [("key", "down"), ("key", "a"), ("wait", 500), ("shot", "calibrate"), ("hold", "b", 900), ("wait", 300), ("key", "b"), ("wait", 400)]
                + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "system")]
                + [("hold", "b", 400), ("wait", 0), ("shot", "hold_sheet")]),
-  ("about", other(12) + [("wait", 900), ("shot", "logo"), ("key","right"), ("wait", 1400), ("shot", "author")] + sum([[("key","right"),("wait",700),("shot","p%d"%k)] for k in range(2,7)], [])),
+  ("about", other(16) + [("wait", 900), ("shot", "logo"), ("key","right"), ("wait", 1400), ("shot", "author")] + sum([[("key","right"),("wait",700),("shot","p%d"%k)] for k in range(2,7)], [])),
   ("ai", other(1) + [("shot", "empty"), ("key", "a"), ("wait", 300), ("shot", "keyboard"),
           ("key", "down"), ("key", "down"), ("key", "down"), ("key", "right"), ("key", "right"), ("key", "a"), ("wait", 200), ("shot", "kb_ua"),
           ("key", "up"), ("key", "up"), ("key", "a"), ("key", "right"), ("key", "a"), ("key", "right"), ("key", "a"), ("wait", 200), ("shot", "typed_ua"),
-          ("key", "up"), ("key", "up"), ("key", "up"), ("key", "right"), ("key", "right"), ("key", "right"), ("key", "right"), ("key", "a"), ("wait", 300), ("shot", "thinking"), ("wait", 1500), ("shot", "answer"),
-          ("key", "right"), ("wait", 400), ("shot", "settings")]),
+          ("key", "up"), ("key", "up"), ("key", "up"), ("key", "right"), ("key", "right"), ("key", "right"), ("key", "right"), ("key", "a"), ("wait", 150), ("shot", "sent"), ("wait", 300), ("shot", "thinking"), ("wait", 1500), ("shot", "answer"),
+          ("key", "a"), ("wait", 300), ("key", "a"), ("key", "a"), ("key", "a"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "a"), ("wait", 1800), ("shot", "second_answer"),
+          ("key", "up"), ("key", "up"), ("key", "up"), ("wait", 400), ("shot", "scrolled_up"),
+          ("key", "right"), ("wait", 500), ("shot", "picker"), ("key", "right"), ("wait", 150), ("shot", "picker_moving"), ("wait", 400), ("shot", "picker_gemini"),
+          ("key", "down"), ("wait", 500), ("shot", "keys"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("wait", 400), ("shot", "keys_custom")]),
   ("recorder", other(9) + [("shot", "empty"), ("key", "a"), ("wait", 1500), ("shot", "recording"), ("key", "a"), ("wait", 400), ("shot", "saved"), ("wait", 1500), ("shot", "list")]),
+  ("extras", other(10) + [("shot", "notes_empty"), ("key", "a"), ("wait", 300), ("key", "a"), ("key", "a"), ("key", "down"), ("key", "down"), ("key", "down"),
+              ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "a"), ("wait", 600), ("shot", "notes_list"),
+              ("key", "a"), ("wait", 500), ("shot", "note_open")]
+            + other(11) + [("wait", 700), ("shot", "qr_web"), ("key", "right"), ("wait", 700), ("shot", "qr_wifi"), ("key", "right"), ("key", "right"), ("wait", 700), ("shot", "qr_github")]
+            + other(12) + [("shot", "dice"), ("key", "a"), ("wait", 300), ("shot", "dice_rolling"), ("wait", 900), ("shot", "dice_done"), ("key", "right"), ("key", "a"), ("wait", 200), ("shot", "coin_flip"), ("wait", 900), ("shot", "coin"), ("key", "right"), ("key", "a"), ("wait", 1000), ("shot", "number")]
+            + other(13) + [("shot", "morse"), ("key", "right"), ("wait", 700), ("shot", "morse_play")]),
 ]

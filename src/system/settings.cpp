@@ -27,6 +27,9 @@ void settingsLoad() {
   if (!vs.apSsid[0]) strcpy(vs.apSsid, "GameOS");
   if (strlen(vs.apPass) && strlen(vs.apPass) < 8) strcpy(vs.apPass, "12345678");
   if (vs.gameSpeed > 2) vs.gameSpeed = 1;
+  if (vs.aiBot > 6) vs.aiBot = 0;
+  if (vs.aiProvider > 4) vs.aiProvider = 0;
+  vs.aiModel[sizeof(vs.aiModel) - 1] = 0; vs.aiKey[sizeof(vs.aiKey) - 1] = 0;
   if (vs.tzHours < -12 || vs.tzHours > 14) vs.tzHours = 2;
 }
 

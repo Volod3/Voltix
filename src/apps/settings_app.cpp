@@ -277,7 +277,7 @@ static const Item QUICK_ITEMS[] = {
 struct Category { const char* name; const uint8_t* icon; const Item* items; int n; const char* hint; };
 #define N(a) (int)(sizeof(a) / sizeof(a[0]))
 static const Category CATS[] = {
-  {"Quick", ICON_STAR, QUICK_ITEMS, N(QUICK_ITEMS), "brightness, sound, radios"},
+  {"Quick", ICON_STAR, QUICK_ITEMS, N(QUICK_ITEMS), "brightness, volume"},
   {"Display", ICON_DISPLAY, DISPLAY_ITEMS, N(DISPLAY_ITEMS), "frame rate, animations"},
   {"Sound", ICON_SPEAKER, SOUND_ITEMS, N(SOUND_ITEMS), "volume, AUX, themes"},
   {"Games", ICON_GAMES, GAME_ITEMS, N(GAME_ITEMS), "speed, sounds, records"},
@@ -371,7 +371,7 @@ static void runCalib() {
   if (millis() - calibT > 2000) { batteryInvalidate(); calibT = millis(); }   // свіжий замір кожні 2 с
 
   u8g2.clearBuffer();
-  uiHeader("Calibrate battery");
+  uiHeader("Calibrate");
   u8g2.setFont(u8g2_font_4x6_tf);
   u8g2.drawStr(4, 20, "Measured by GameOS");
   u8g2.drawStr(4, 38, "Real (multimeter)");

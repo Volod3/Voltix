@@ -143,7 +143,7 @@ void appRecorderRun() {
   }
   listL.count = nRec; listL.top = 24; listL.rowH = 12; listL.visible = 3; listL.wrap = false;
   uiListInput(listL);
-  bool fired; float h = nRec ? uiHold(BTN_A, 800, fired) : 0; if (h > 0.25f) uiHoldShow(h, "Hold A: Delete");
+  bool fired = false; float h = nRec ? uiHold(BTN_A, 800, fired) : 0; if (h > 0.25f) uiHoldShow(h, "Hold A: Delete");
   if (nRec && fired) {
     char p[32]; snprintf(p, sizeof p, "/rec/%s", names[listL.idx]); LittleFS.remove(p);
     audioEvent(SND_BACK); uiToast("Deleted", ICON_MIC); scan(); return;

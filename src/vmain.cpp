@@ -3874,6 +3874,10 @@ void loop() {
  case MODE_ARDUBOY: { extern void appArduboyRun(); appArduboyRun(); break; }
  case MODE_AI: { extern void appAiRun(); applyMenuLed(); appAiRun(); break; }
  case MODE_RECORDER: { extern void appRecorderRun(); appRecorderRun(); break; }
+ case MODE_NOTES: { extern void appNotesRun(); applyMenuLed(); appNotesRun(); break; }
+ case MODE_QR: { extern void appQrRun(); applyMenuLed(); appQrRun(); break; }
+ case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }
+ case MODE_MORSE: { extern void appMorseRun(); appMorseRun(); break; }
 
  case MODE_INTERNET:
  applyMenuLed();

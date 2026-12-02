@@ -34,10 +34,11 @@ struct VoltixSettings {
   bool    lowBatWarn = true;  // сповіщення «батарея сідає»
   bool    menuStars  = true;  // зорі й метеори на головному екрані
   bool    bootLogo   = true;  // анімація логотипа GameOS при старті
-  bool    usbHost    = false;
-  uint8_t aiProvider = 0;     // 0 Pollinations (без ключа), 1 OpenRouter, 2 Groq
+  bool    usbHost    = false; // Ultra: USB-C як хост для клавіатури/миші (Serial по USB вимикається)
+  uint8_t aiProvider = 0;     // для асистента Custom: 0 Pollinations, 1 OpenRouter, 2 Groq, 3 Google, 4 Mistral
   char    aiModel[48] = "openai";
-  char    aiKey[120] = "";   // ключ для OpenRouter / Groq (безкоштовний) // Ultra: USB-C як хост для клавіатури/миші (Serial по USB вимикається)
+  char    aiKey[120] = "";   // ключ для OpenRouter / Groq (безкоштовний)
+  uint8_t aiBot      = 0;     // вибраний асистент (ai.h: ChatGPT, Gemini, …)
 };
 
 extern VoltixSettings vs;

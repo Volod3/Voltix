@@ -46,9 +46,11 @@ void uiFrameBegin() {
   static const uint16_t repRate[3]  = {130, 85, 50};
   uint8_t rs = vs.keyRepeat > 2 ? 1 : vs.keyRepeat;
   for (int i = 0; i < 6; i++) {
+    // антибрязкіт «з блокуванням»: зміна приймається одразу (жодне коротке натискання
+    // не губиться навіть при 30 к/с), а наступні 25 мс брязкіт контактів ігнорується
     bool raw = keyRawDown(KEYS[i]);
-    if (raw != kRaw[i]) { kRaw[i] = raw; kChangeT[i] = now; }
-    if (now - kChangeT[i] >= 5) kStable[i] = raw;
+    kRaw[i] = raw;
+    if (raw != kStable[i] && now - kChangeT[i] >= 25) { kStable[i] = raw; kChangeT[i] = now; }
     bool s = kStable[i];
     kPressEdge[i] = s && !kPrev[i];
     kRelEdge[i] = !s && kPrev[i];

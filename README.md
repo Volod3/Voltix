@@ -18,7 +18,8 @@
 | 🎮 **Ігри** | Snake, Pong (бот з 3 рівнями, 2 гравці, **онлайн**), Space Invaders, Arkanoid, Hopper, Flappy |
 | 🕹️ **Arduboy** | емулятор ATmega32u4 — запускає сотні ігор Arduboy з файлів `.hex` |
 | 📡 **Мультиплеєр** | дві приставки напряму через ESP-NOW, без роутера; простий API для своїх ігор |
-| 🤖 **Чат зі ШІ** | безкоштовні моделі (Pollinations без ключа, OpenRouter, Groq), українська клавіатура |
+| 🤖 **Чат зі ШІ** | ChatGPT, Gemini, DeepSeek, Llama, Mistral, Qwen — безкоштовно, вибір каруселлю з логотипами; українська клавіатура |
+| 🧰 **Програми** | нотатки, QR-коди, кубики/монетка, азбука Морзе, калькулятор, таймер, секундомір, ліхтарик |
 | 📶 **Wi-Fi і веб-меню** | трансляція екрана, пульт, файли, конвертер, налаштування — у браузері |
 | 🔵 **Bluetooth** | Air Mouse, медіапульт, клавіатура для ПК; **клавіатура й миша до приставки** |
 | 📺 **ІЧ** | пульти у форматі Flipper Zero, навчання пульта, приймач, TV-B-Gone |
@@ -30,7 +31,7 @@
 <img src="docs/img/pong.png" width="256"> <img src="docs/img/ai.png" width="256"> <img src="docs/img/settings.png" width="256">
 </p>
 <p align="center">
-<img src="docs/img/bios.png" width="256"> <img src="docs/img/arduboy.png" width="256"> <img src="docs/img/about.png" width="256">
+<img src="docs/img/bios.png" width="256"> <img src="docs/img/arduboy.png" width="256"> <img src="docs/img/qr.png" width="256">
 </p>
 
 ## Дві версії

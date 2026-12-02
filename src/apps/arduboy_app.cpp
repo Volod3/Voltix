@@ -483,7 +483,7 @@ void appArduboyRun() {
   }
   listL.count = nFiles; listL.top = 12; listL.rowH = 17; listL.visible = 3; listL.wrap = true;
   uiListInput(listL);
-  bool fired; float h = nFiles ? uiHold(BTN_A, 700, fired) : 0;
+  bool fired = false; float h = nFiles ? uiHold(BTN_A, 700, fired) : 0;
   if (h > 0.25f) uiHoldShow(h, "Hold A: Rename");
   if (fired) { strlcpy(newName, files[listL.idx], sizeof newName); newName[strlen(newName) - 4] = 0; kbOpen("Game name", newName, sizeof newName, false); renaming = true; return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }

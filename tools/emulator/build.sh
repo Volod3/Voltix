@@ -23,7 +23,8 @@ done
 SANF=""; OUT=build/libgameos.so; OBJD=build/obj
 if [ "$SAN" = 1 ]; then SANF="-fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer"; OUT=build/libgameos_san.so; OBJD=build/obj_san; fi
 mkdir -p $OBJD
-FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU -I../uisim/shim -I$U8 -I$U8/clib -I$SRC"
+QR=../../.pio/libdeps/esp32dev/QRCode/src
+FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU -I../uisim/shim -I$U8 -I$U8/clib -I$SRC -I$QR"
 # інкрементно: перезбираємо лише змінені файли
 OBJS=""
 for f in $FILES emu_main.cpp emu_hw.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp"; do
@@ -33,5 +34,8 @@ for f in $FILES emu_main.cpp emu_hw.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp"; do
   fi
   OBJS="$OBJS $o"
 done
-g++ $SANF -shared -o $OUT $OBJS build/libu8g2.a -lpthread
+# бібліотека QR-кодів (C)
+qo=$OBJD/qrcode.o
+if [ ! -f "$qo" ] || [ "$QR/qrcode.c" -nt "$qo" ]; then gcc $SANF -std=gnu11 -O1 -g -fPIC -w -I$QR -c "$QR/qrcode.c" -o "$qo"; fi
+g++ $SANF -shared -o $OUT $OBJS $qo build/libu8g2.a -lpthread
 echo "Готово: tools/emulator/$OUT"

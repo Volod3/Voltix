@@ -27,11 +27,12 @@ static UiList tl;
 static int running = -1;              // який інструмент відкрито
 
 static void item(int i, int y, bool, void*) {
-  u8g2.drawXBM(2, y + 1, 16, 16, TOOLS[i].icon);
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic);
-  u8g2.drawStr(22, y + 9, TOOLS[i].name);
+  // як у «Налаштуваннях»: значок, назва і дрібна підказка під нею
+  u8g2.drawXBM(4, y + 1, 16, 16, TOOLS[i].icon);
+  u8g2.setFont(UI_FONT);
+  uiDrawUTF8(26, y + 9, TOOLS[i].name);
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(22, y + 16, TOOLS[i].hint);
+  uiTextFit(26, y + 16, TOOLS[i].hint, 92);
 }
 
 void appToolsRun() {

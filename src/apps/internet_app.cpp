@@ -285,12 +285,13 @@ static void drawOffline() {
   u8g2.clearBuffer();
   uiHeader("Internet", ICON_GLOBE);
   // глобус із перекресленим сигналом
-  u8g2.drawCircle(64, 31, 12); u8g2.drawEllipse(64, 31, 5, 12); u8g2.drawHLine(52, 31, 25);
-  u8g2.drawLine(48, 16, 80, 46); u8g2.drawLine(49, 16, 81, 46);
-  u8g2.setFont(u8g2_font_6x10_tf);
-  uiCenterStr(54, "No Wi-Fi connection");
+  int bob = (int)roundf(sinf(millis() / 500.0f) * 1.2f);
+  u8g2.drawCircle(64, 28 + bob, 11); u8g2.drawEllipse(64, 28 + bob, 4, 11); u8g2.drawHLine(53, 28 + bob, 23);
+  u8g2.drawLine(51, 16 + bob, 77, 40 + bob); u8g2.drawLine(52, 16 + bob, 78, 40 + bob);
+  u8g2.setFont(UI_FONT);
+  uiCenterStr(52, "No Wi-Fi connection");
   u8g2.setFont(u8g2_font_4x6_tf);
-  uiCenterStr(63, "A: open Wi-Fi   B: back");
+  uiCenterStr(61, "A: open Wi-Fi    B: back");
   u8g2.sendBuffer();
 }
 
