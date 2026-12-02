@@ -702,7 +702,7 @@ static bool hopUpdateTitle(void) {
             hopTState = HOP_TMENU;
             hopSoundClick2();
             hopTDraw = true;
-            while(digitalRead(BTN_B)==LOW) delay(10);
+            while(keyRawDown(BTN_B)) delay(10);
         }
         lastA = aBtn;
         lastB = bBtn;
@@ -875,14 +875,14 @@ static void hopMovePlayer(void) {
 static bool hopUpdateGame(void) {
     if (hopState == HOP_STATE_PAUSE) {
         static bool pauseLastA = true;
-        bool aNow = (digitalRead(BTN_A) == LOW);
-        bool bNow = (digitalRead(BTN_B) == LOW);
+        bool aNow = (keyDown(BTN_A));
+        bool bNow = (keyDown(BTN_B));
         // A+B = exit to games menu
         if (aNow && bNow) {
             hopState = HOP_STATE_GAME;
             hopModule = HOP_MOD_TITLE;
             hopInitTitle();
-            while(digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) delay(10);
+            while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
             exitLockUntil = millis() + 400;
             pauseLastA = true;
             hopToDraw = true;
@@ -1080,14 +1080,15 @@ void run(void) {
         hopLastFrame    = millis();
     }
 
-    // ~125 fps limiter (was 120fps @ 5ms) — трохи швидша гра
+    // фіксований крок 10 мс (100 кроків/с): раніше було 4 мс, і з швидким екраном
+    // гра летіла «зі швидкістю світла»; тепер швидкість однакова за будь-яких к/с
     uint32_t now = millis();
-    if (now - hopLastFrame < 4) return;
+    if (now - hopLastFrame < gameTickMs(10)) return;
     hopLastFrame = now;
 
     // A+B simultaneously → exit to games menu from anywhere (game or title)
-    bool aBtn = digitalRead(BTN_A) == LOW;
-    bool bBtn = digitalRead(BTN_B) == LOW;
+    bool aBtn = keyDown(BTN_A);
+    bool bBtn = keyDown(BTN_B);
     if (aBtn && bBtn) {
         // Зберігаємо рекорд при виході
         if (hopScore > 0) { hopSetLastScore(hopScore, millis() - hopGameStartMs); hopSaveRecord(); }
@@ -1095,7 +1096,7 @@ void run(void) {
         hopInitialized = false;
         currentMode = MODE_GAMES;
         // wait for buttons release
-        while(digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) delay(10);
+        while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
         exitLockUntil = millis() + 400;
         return;
     }
@@ -1108,7 +1109,7 @@ void run(void) {
                 bHoldStart = 0;
                 hopInitialized = false;
                 currentMode = MODE_GAMES;
-                while(digitalRead(BTN_B)==LOW) delay(10);
+                while(keyRawDown(BTN_B)) delay(10);
                 exitLockUntil = millis() + 300;
                 return;
             }
@@ -1121,7 +1122,7 @@ void run(void) {
     if (hopModule == HOP_MOD_GAME && hopState != HOP_STATE_PAUSE && aBtn && bBtn) {
         hopInitialized = false;
         currentMode = MODE_GAMES;
-        while(digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) delay(10);
+        while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
         exitLockUntil = millis() + 400;
         return;
     }

@@ -29,7 +29,7 @@ static void blit(int x, int y, int w, int h, const uint8_t* bits, uint8_t color)
 }
 static bool vis(int ox) { return ox > -128 && ox < 128; }
 static void title(int ox, const char* t) {
-  u8g2.setFont(UI_FONT); if (ox + 3 >= 0) u8g2.drawUTF8(ox + 3, 9, t);
+  u8g2.setFont(UI_FONT); if (ox + 3 >= 0) uiDrawUTF8(ox + 3, 9, t);
   int x0 = max(0, ox), x1 = min(127, ox + 127); if (x1 > x0) u8g2.drawHLine(x0, 11, x1 - x0);
 }
 

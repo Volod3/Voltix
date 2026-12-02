@@ -6,6 +6,7 @@
 //            B — правий клік, A+B — вихід. Є MPU6050 на I2C — курсор за нахилом.
 // Примітка: ESP32 вміє і класичний Bluetooth (навушники), ESP32-S3 — лише BLE.
 #include "../voltix.h"
+#include "../system/blehost.h"
 #include "wifi_art.h"
 #include "bt_art.h"
 #include <NimBLEDevice.h>
@@ -136,7 +137,7 @@ static bool imuRead(float& gx, float& gz) {
 }
 
 // ═════════════════════════ Екрани ════════════════════════════════════════════
-enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_SCAN };
+enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_SCAN, BS_HOST };
 static BtScreen scr = BS_MENU;
 static UiList menuL;
 
@@ -334,36 +335,85 @@ static void runScan() {
 }
 
 // ── Меню ─────────────────────────────────────────────────────────────────────
+// ── Клавіатура / миша → приставка ───────────────────────────────────────────
+static UiList hostL;
+static void hostItem(int i, int y, bool, void*) {
+  const BhDevice* d = bhDevice(i); if (!d) return;
+  u8g2.drawXBM(4, y, 16, 16, d->kind == 2 ? ICON_REMOTE : ICON_KEYBOARD);
+  u8g2.setFont(UI_FONT); uiTextFit(26, y + 11, d->name, 70);
+  uiSignal(108, y + 4, d->rssi);
+}
+static void runHost() {
+  BhState s = bhState();
+  if (keyPressed(BTN_B) && s != BH_CONNECTED) { scr = BS_MENU; audioEvent(SND_BACK); keyConsumeAll(); return; }
+  if (s == BH_CONNECTED) {
+    // з'єднано: усі кнопки йдуть від клавіатури; «відключити» — утримати B на приставці
+    bool f; float h = uiHold(BTN_B, 900, f);
+    if (h > 0.2f) uiHoldShow(h, "Hold B: Disconnect");
+    if (f) { bhDisconnect(); uiToast("Disconnected", ICON_BT); scr = BS_MENU; return; }
+    if (keyTapped(BTN_B, 300)) { scr = BS_MENU; audioEvent(SND_BACK); return; }
+    u8g2.clearBuffer();
+    uiHeader("Connected");
+    u8g2.drawXBM(56, 15, 16, 16, bhConnectedKind() == 2 ? ICON_REMOTE : ICON_KEYBOARD);
+    for (int k = 0; k < 2; k++) if (((millis() / 300) + k) & 1) u8g2.drawCircle(64, 23, 12 + k * 4, U8G2_DRAW_UPPER_RIGHT | U8G2_DRAW_LOWER_RIGHT);
+    u8g2.setFont(UI_FONT); uiCenterStr(42, bhConnectedName());
+    u8g2.setFont(u8g2_font_4x6_tf);
+    uiCenterStr(51, bhConnectedKind() == 2 ? "move = arrows, click = A / B" : "arrows/WASD, Enter = A, Esc = B");
+    uiCenterStr(60, "works everywhere  |  hold B: off");
+    u8g2.sendBuffer();
+    return;
+  }
+  hostL.count = bhCount(); hostL.top = 12; hostL.rowH = 17; hostL.visible = 3; hostL.wrap = false;
+  uiListInput(hostL);
+  if (keyPressed(BTN_A) && hostL.count) {
+    u8g2.clearBuffer(); uiHeader("Bluetooth"); u8g2.setFont(UI_FONT); uiCenterStr(36, "Connecting..."); u8g2.sendBuffer();
+    if (bhConnect(hostL.idx)) { audioEvent(SND_SUCCESS); uiToast("Keyboard connected", ICON_KEYBOARD); }
+    else { audioEvent(SND_ERROR); uiToast("Could not connect", ICON_BT); }
+    keyConsumeAll(); return;
+  }
+  if (keyPressed(BTN_UP) && !hostL.count && s != BH_SCANNING) bhScanStart();
+  u8g2.clearBuffer();
+  uiHeader(s == BH_SCANNING ? "Searching..." : "Keyboard & mouse");
+  if (!hostL.count) {
+    if (s == BH_SCANNING) uiSpinner(64, 32, 8);
+    u8g2.setFont(u8g2_font_4x6_tf);
+    uiCenterStr(52, s == BH_SCANNING ? "put your keyboard in pairing mode" : "nothing found  -  UP: search again");
+    uiCenterStr(60, "B: back");
+  } else uiListDraw(hostL, hostItem);
+  u8g2.sendBuffer();
+}
+
 static ScanCb scanCb;                  // один на весь час (раніше — new на кожне сканування)
 // Перший рядок — перемикач Bluetooth (як у телефоні), далі — режими
-static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Nearby devices"};
+static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Nearby devices", "Connect keyboard"};
 static float btKnob = -1;
 static void menuItem(int i, int y, bool, void*) {
-  static const uint8_t* const IC[] = {ICON_BT, ICON_BT, ICON_MUSIC, ICON_KEYBOARD, ICON_RADIO};
+  static const uint8_t* const IC[] = {ICON_BT, ICON_BT, ICON_MUSIC, ICON_KEYBOARD, ICON_RADIO, ICON_KEYBOARD};
   if (i == 0) {
-    u8g2.setFont(UI_FONT); u8g2.drawUTF8(6, y + 8, "Bluetooth");
+    u8g2.setFont(UI_FONT); uiDrawUTF8(6, y + 8, "Bluetooth");
     u8g2.setFont(u8g2_font_4x6_tf);
     u8g2.drawStr(6, y + 15, !started ? "off" : connected ? "connected" : "visible as " BT_NAME);
     uiToggle(103, y + 4, started, btKnob);
     return;
   }
   u8g2.drawXBM(4, y, 16, 16, IC[i]);
-  u8g2.setFont(UI_FONT); u8g2.drawUTF8(26, y + 11, ITEMS[i]);
+  u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, ITEMS[i]);
   u8g2.drawLine(116, y + 5, 119, y + 8); u8g2.drawLine(119, y + 8, 116, y + 11);
 }
 
 void appBluetoothRun() {
   if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }
-  if (scr != BS_MENU) hidStart();
+  if (scr != BS_MENU && scr != BS_HOST) hidStart();
   switch (scr) {
     case BS_MOUSE: runMouse(); return;
     case BS_MEDIA: runMedia(); return;
     case BS_KEYS: runKeys(); return;
     case BS_TYPE: runType(); return;
     case BS_SCAN: runScan(); return;
+    case BS_HOST: runHost(); return;
     default: break;
   }
-  menuL.count = 5; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
+  menuL.count = 6; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
   uiListInput(menuL);
   bool a = keyPressed(BTN_A);
   if (menuL.idx == 0 && (a || keyPressed(BTN_RIGHT) || (keyPressed(BTN_LEFT) && started))) {
@@ -378,6 +428,7 @@ void appBluetoothRun() {
       case 1: scr = BS_MOUSE; break;
       case 2: scr = BS_MEDIA; break;
       case 3: scr = BS_KEYS; break;
+      case 5: scr = BS_HOST; hostL = UiList(); if (bhState() != BH_CONNECTED) bhScanStart(); break;
       case 4: hidStart(); scr = BS_SCAN; nDevs = 0; scanning = true; NimBLEDevice::getScan()->setAdvertisedDeviceCallbacks(&scanCb, false); NimBLEDevice::getScan()->setActiveScan(true); NimBLEDevice::getScan()->start(6, scanDone, false); break;
     }
     keyConsumeAll();

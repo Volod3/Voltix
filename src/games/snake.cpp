@@ -326,12 +326,12 @@ static uint8_t msBtnPrev  = 0;
 static void msPollButtons() {
   msBtnPrev  = msBtnState;
   msBtnState = 0;
-  if (digitalRead(BTN_UP)   ==LOW) msBtnState |= 0x01;
-  if (digitalRead(BTN_DOWN) ==LOW) msBtnState |= 0x02;
-  if (digitalRead(BTN_LEFT) ==LOW) msBtnState |= 0x04;
-  if (digitalRead(BTN_RIGHT)==LOW) msBtnState |= 0x08;
-  if (digitalRead(BTN_A)    ==LOW) msBtnState |= 0x10;
-  if (digitalRead(BTN_B)    ==LOW) msBtnState |= 0x20;
+  if (keyDown(BTN_UP)) msBtnState |= 0x01;
+  if (keyDown(BTN_DOWN)) msBtnState |= 0x02;
+  if (keyDown(BTN_LEFT)) msBtnState |= 0x04;
+  if (keyDown(BTN_RIGHT)) msBtnState |= 0x08;
+  if (keyDown(BTN_A)) msBtnState |= 0x10;
+  if (keyDown(BTN_B)) msBtnState |= 0x20;
 }
 #define MS_UP    0x01
 #define MS_DOWN  0x02
@@ -531,7 +531,7 @@ static void stateGameLoop() {
   // ── Пауза: B → toggle (дебаунс 350ms, JustPressed щоб не спрацьовувало кілька разів) ──
   static unsigned long _msPauseDebounce = 0;
   static bool _msBPrev = false;
-  bool _msBCur = (digitalRead(BTN_B) == LOW);
+  bool _msBCur = (keyDown(BTN_B));
   bool _msBJust = (_msBCur && !_msBPrev);
   _msBPrev = _msBCur;
 
@@ -559,11 +559,11 @@ static void stateGameLoop() {
     u8g2.sendBuffer();
 
     // A+B = вихід до меню ігор
-    bool _msA = (digitalRead(BTN_A)==LOW), _msB2 = (digitalRead(BTN_B)==LOW);
+    bool _msA = (keyDown(BTN_A)), _msB2 = (keyDown(BTN_B));
     if (_msA && _msB2) {
       msBooted = false; msPaused = false; _msBPrev = false;
       currentMode = MODE_GAMES;
-      while(digitalRead(BTN_A)==LOW||digitalRead(BTN_B)==LOW) delay(10);
+      while(keyRawDown(BTN_A)||keyRawDown(BTN_B)) delay(10);
       exitLockUntil = millis() + 400;
     }
     return;
@@ -682,7 +682,7 @@ void run() {
     msBooted      = true;
     // Чекаємо відпускання всіх кнопок (після вибору в меню ігор кнопка ще затиснута)
     unsigned long waitT = millis();
-    while ((digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) && millis()-waitT < 800) delay(5);
+    while ((keyRawDown(BTN_A) || keyRawDown(BTN_B)) && millis()-waitT < 800) delay(5);
     delay(50); // додатковий відстій щоб bouncing вщух
     // скидаємо стан кнопок щоб не було фантомного "justPressed"
     msBtnState = 0;
@@ -691,7 +691,7 @@ void run() {
 
   // ~60 fps
   uint32_t now = millis();
-  if (now - msLastFrame < 16) return;
+  if (now - msLastFrame < gameTickMs(16)) return;
   msLastFrame = now;
   msFrameCount++;
 
@@ -705,7 +705,7 @@ void run() {
     msBooted    = false;
     msPaused    = false;
     currentMode = MODE_GAMES;
-    while(digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) delay(10);
+    while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
     exitLockUntil = millis() + 400;
     return;
   }
@@ -725,7 +725,7 @@ void run() {
       && msJustPressed(MS_B) && !msPressed(MS_DOWN)) {
     msBooted    = false;
     currentMode = MODE_GAMES;
-    while(digitalRead(BTN_B)==LOW) delay(10);
+    while(keyRawDown(BTN_B)) delay(10);
     exitLockUntil = millis() + 400;
     return;
   }

@@ -184,13 +184,13 @@ void appFilesRun() {
   u8g2.clearBuffer();
   uiHeader(strcmp(cwd, "/") ? cwd : "Files", ICON_FOLDER);
   if (!nEnts) {
-    u8g2.setFont(u8g2_font_6x10_tf); uiCenterStr(32, "Empty folder");
-    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(44, "Upload files from the web menu");
+    u8g2.setFont(UI_FONT); uiCenterStr(30, "Empty folder");
+    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, "upload from the web menu");
+    // скільки пам'яті зайнято — підписана смужка
+    char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
+    uiCenterStr(54, b);
+    uiBar(24, 57, 80, 5, (float)LittleFS.usedBytes() / max((size_t)1, LittleFS.totalBytes()));
   } else uiListDraw(fl, item);
-  // заповненість пам'яті — тонка смужка внизу
-  float used = (float)LittleFS.usedBytes() / max((size_t)1, LittleFS.totalBytes());
-  u8g2.setDrawColor(0); u8g2.drawBox(0, 62, 128, 2); u8g2.setDrawColor(1);
-  u8g2.drawHLine(0, 63, (int)(128 * used));
   drawMenu();
   u8g2.sendBuffer();
 }

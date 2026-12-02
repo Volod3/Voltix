@@ -394,8 +394,8 @@ void run() {
    u8g2.drawStr(0, 63, hb);
   }
   u8g2.sendBuffer();
-  if (btn(BTN_A)) { showMenu = false; init(); sndArkStart(); vibroGame(40); delay(200); }
-  if (btn(BTN_B)) { currentMode = MODE_GAMES; gamesMenuIndex = 3; gamesMenuPos = 3; showMenu = true; menuBackBeep(); vibroGame(40); delay(200); }
+  if (keyPressed(BTN_A)) { showMenu = false; init(); sndArkStart(); vibroGame(40); }
+  if (keyPressed(BTN_B)) { currentMode = MODE_GAMES; gamesMenuIndex = 3; gamesMenuPos = 3; showMenu = true; menuBackBeep(); vibroGame(40); }
   delay(10); return;
  }
 
@@ -410,7 +410,7 @@ void run() {
    u8g2.setFont(u8g2_font_5x7_tf);
    char buf2[20]; sprintf(buf2, "Score: %d", score);
    u8g2.drawStr((128-u8g2.getStrWidth(buf2))/2, 40, buf2);
-   drawBattery();
+   // (рядок стану в іграх не малюємо — він закривав HUD)
    u8g2.sendBuffer();
    return;
   }
@@ -440,8 +440,8 @@ void run() {
   static unsigned long goT = 0;
   if (goT == 0) goT = millis();
   if (millis() - goT > 300) {
-   if (btn(BTN_A)) { goT = 0; newRecordAnim = false; init(); vibroGame(40); delay(200); }
-   if (btn(BTN_B)) { goT = 0; newRecordAnim = false; showMenu = true; currentMode = MODE_GAMES; vibroGame(40); delay(200); return; }
+   if (keyPressed(BTN_A)) { goT = 0; newRecordAnim = false; init(); vibroGame(40); }
+   if (keyPressed(BTN_B)) { goT = 0; newRecordAnim = false; showMenu = true; currentMode = MODE_GAMES; vibroGame(40); return; }
   }
   delay(10); return;
  }
@@ -451,7 +451,7 @@ void run() {
 
  // ── Пауза: B → пауза, A → продовжити ─────────────────────────────────────
  static bool arkPausePrevB = false;
- bool arkBNow = (digitalRead(BTN_B) == LOW);
+ bool arkBNow = (keyDown(BTN_B));
  if (!arkPaused) {
   // Вхід у паузу при натисканні B (edge detection)
   if (arkBNow && !arkPausePrevB) { arkPaused = true; sndArkPause(); vibroGame(20); }
@@ -467,26 +467,19 @@ void run() {
    u8g2.setFont(u8g2_font_7x13B_tr);
    u8g2.drawStr((128-u8g2.getStrWidth("PAUSE"))/2, 31, "PAUSE");
    u8g2.setFont(u8g2_font_4x6_tf);
-   u8g2.drawStr((128-u8g2.getStrWidth("A:resume  A+B:menu"))/2, 44, "A:resume  A+B:menu");
+   u8g2.drawStr((128-u8g2.getStrWidth("A:resume  B:menu"))/2, 44, "A:resume  B:menu");
    u8g2.sendBuffer();
    _arkDrw = true;
    if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); }
   }
-  static bool _arkPrevA = true;
-  bool _arkA = (digitalRead(BTN_A) == LOW);
-  bool _arkBx = (digitalRead(BTN_B) == LOW);
-  // A+B = вихід до меню ігор
-  if (_arkA && _arkBx) {
+  // A — далі, B — у меню ігор (одне натискання — одна дія)
+  if (keyPressed(BTN_B)) {
    arkPaused = false; _arkDrw = false;
    if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); }
    showMenu = true; currentMode = MODE_GAMES;
-   while(digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) delay(10);
-   exitLockUntil = millis() + 400;
    return;
   }
-  // A alone = resume
-  if (_arkA && !_arkBx && !_arkPrevA) { arkPaused = false; _arkDrw = false; lastBallUpdate = millis(); }
-  _arkPrevA = _arkA;
+  if (keyPressed(BTN_A)) { arkPaused = false; _arkDrw = false; lastBallUpdate = millis(); }
   delay(8); return;
  }
 

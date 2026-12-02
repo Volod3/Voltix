@@ -320,7 +320,7 @@ static void wrapText() {
       size_t cl = 1; unsigned char c = txt[i];
       if (c >= 0xC0) cl = c >= 0xE0 ? (c >= 0xF0 ? 4 : 3) : 2;
       char ch[5] = {0}; memcpy(ch, txt + i, min(cl, (size_t)4));
-      int cw = u8g2.getUTF8Width(ch);
+      int cw = uiUTF8Width(ch);
       if (w + cw > 116 && i > lineStart) { if (lastSpace > lineStart) i = lastSpace + 1; break; }
       if (c == ' ') lastSpace = i;
       w += cw; i += cl;
@@ -377,7 +377,7 @@ static void runText() {
     size_t a = lines[li], e = li + 1 < nLines ? lines[li + 1] : txtLen;
     while (e > a && (txt[e - 1] == '\n' || txt[e - 1] == ' ')) e--;
     char ln[160]; size_t n = min(e - a, sizeof ln - 1); memcpy(ln, txt + a, n); ln[n] = 0;
-    u8g2.drawUTF8(2, 9 + lh - 1 + (int)roundf((k - frac) * lh), ln);
+    uiDrawUTF8(2, 9 + lh - 1 + (int)roundf((k - frac) * lh), ln);
   }
   u8g2.setMaxClipWindow();
   uiScrollbar(125, 10, 53, txtTop, vis, nLines);

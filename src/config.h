@@ -56,29 +56,34 @@
 
 #if defined(BOARD_ULTRA)
 // ══ GameOS Ultra — ESP32-S3 SuperMini (розпіновка: docs/ULTRA.md) ══════════
+// У корпусі: кнопки, екран, RGB, ІЧ, акумулятор, звук. Назовні — 3 універсальні піни U1..U3.
 #define PIN_WS2812_DEFAULT 48   // вбудований RGB-світлодіод плати
 #define PIN_BUILTIN_DEFAULT 255 // окремого світлодіода немає
-#define BAT_ADC 1               // дільник 100к/100к від акумулятора
-#define IR_PIN 2
-#define IR_PIN_DEFAULT 2        // ІЧ-світлодіод через транзистор
+#define BAT_ADC 1               // дільник 100к/100к від акумулятора (ADC1)
+#define PIN_U1 2                // універсальний 1: аналоговий (АЦП1) — мікрофон, датчики, цифровий, ШІМ
 #define IR_RX_PIN 3             // ІЧ-приймач (TSOP 38 кГц)
-#define BUZZER_PIN_DEFAULT 4    // пасивний буззер
+#define IR_PIN 4
+#define IR_PIN_DEFAULT 4        // ІЧ-світлодіод через транзистор
+#define BUZZER_PIN_DEFAULT 5    // звук: буззер АБО AUX на одному піні (вибір у Settings → Sound)
 #undef  AUX_PIN_DEFAULT
-#define AUX_PIN_DEFAULT 5       // AUX (PDM) через RC-фільтр
-#define EEPROM_MAGIC_BYTE 0xC1
-#define PIN_EXTRA_DEFAULT 44    // EXT2 (RX) — інструмент GPIO
-#define PIN_SERVO_DEFAULT 43    // EXT1 (TX) — серво / стрічка
-#define PIN_LED2_STRIP 43
-#define PIN_I2C_SDA 8
-#define PIN_I2C_SCL 9
-#define BTN_UP 6
-#define BTN_DOWN 7
+#define AUX_PIN_DEFAULT 5
+#define PIN_I2C_SDA 6           // екран + будь-які I2C-модулі на тій самій шині
+#define PIN_I2C_SCL 7
+#define BTN_UP 8
+#define BTN_DOWN 9
 #define BTN_LEFT 10
 #define BTN_RIGHT 11
 #define BTN_A 12
 #define BTN_B 13
+#define PIN_U2 43               // універсальний 2: TX — UART, LED-стрічка, серво, цифровий
+#define PIN_U3 44               // універсальний 3: RX — UART, цифровий, кнопка/датчик
+#define PIN_MIC_DEFAULT PIN_U1
+#define EEPROM_MAGIC_BYTE 0xC2  // нова розпіновка
+#define PIN_EXTRA_DEFAULT PIN_U3
+#define PIN_SERVO_DEFAULT PIN_U2
+#define PIN_LED2_STRIP PIN_U2
 #undef  CFG_USE_NRF24
-#define CFG_USE_NRF24 0         // SPI-модулю немає вільних пінів (див. docs/ULTRA.md)
+#define CFG_USE_NRF24 0         // nRF24 (SPI) не підключається — замість нього ESP-NOW
 #else
 // ══ GameOS — ESP32 WROOM 4 МБ ══════════════════════════════════════════════
 #define PIN_WS2812_DEFAULT 4
@@ -100,6 +105,7 @@
 #define BTN_RIGHT 26
 #define BTN_A 27
 #define BTN_B 32
+#define PIN_MIC_DEFAULT 36   // аналоговий мікрофон (MAX9814 / MAX4466) — VP, лише вхід
 #endif
 
 

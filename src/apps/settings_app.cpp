@@ -83,8 +83,8 @@ static int gBootSnd() { return vs.bootSound; }
 static void sBootSnd(int v) { vs.bootSound = v; saveAll(); }
 static void aTest() { audioPlayRtttl("test:d=8,o=6,b=180:c,e,g,c7,4p,g,4c7"); }
 #if defined(BOARD_ULTRA)
-static const uint8_t BUZ_PINS[6] = {4, 5, 43, 44, 4, 4};
-static const uint8_t AUX_PINS[5] = {5, 4, 43, 44, 5};
+static const uint8_t BUZ_PINS[6] = {5, 2, 43, 44, 5, 5};      // звук: штатний пін або U1/U2/U3
+static const uint8_t AUX_PINS[5] = {5, 2, 43, 44, 5};
 #else
 static const uint8_t BUZ_PINS[6] = {5, 4, 15, 18, 19, 0};
 static const uint8_t AUX_PINS[5] = {15, 12, 2, 5, 0};
@@ -201,6 +201,8 @@ static void sRep(int v) { vs.keyRepeat = v; saveAll(); }
 static const char* lRep(int v) { static const char* n[] = {"Slow", "Normal", "Fast"}; return n[v]; }
 static int gIrF() { return vs.irRxFilter; }
 static void sIrF(int v) { vs.irRxFilter = v; saveAll(); }
+static int gUsb() { return vs.usbHost; }
+static void sUsb(int v) { vs.usbHost = v; saveAll(); uiMessage("USB keyboard", v ? "USB-C becomes host" : "USB-C is serial again", "after restart", 1800); }
 static void aBtnTest() { extern void bootButtonTest(); bootButtonTest(); }
 
 static const Item CTRL_ITEMS[] = {
@@ -208,6 +210,9 @@ static const Item CTRL_ITEMS[] = {
   {"Haptic clicks", T_TOGGLE, gVib, sVib, 0, 1, 1, nullptr, nullptr},
   {"IR noise filter", T_TOGGLE, gIrF, sIrF, 0, 1, 1, nullptr, nullptr},
   {"Button test", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aBtnTest},
+#if defined(BOARD_ULTRA)
+  {"USB keyboard", T_TOGGLE, gUsb, sUsb, 0, 1, 1, nullptr, nullptr},
+#endif
 };
 
 // ═══════════ Battery ═════════════════════════════════════════════════════════
@@ -299,7 +304,7 @@ static void editText(const char* title, char* target, size_t cap, bool pass) {
 static void catItem(int i, int y, bool, void*) {
   u8g2.drawXBM(4, y + 1, 16, 16, CATS[i].icon);
   u8g2.setFont(UI_FONT);
-  u8g2.drawUTF8(26, y + 9, CATS[i].name);
+  uiDrawUTF8(26, y + 9, CATS[i].name);
   u8g2.setFont(u8g2_font_4x6_tf);
   uiTextFit(26, y + 16, CATS[i].hint, 94);
 }
@@ -325,7 +330,7 @@ static void itemRow(int i, int y, bool sel, void*) {
       if (sel) {
         // стрілки по боках: значення можна гортати ←/→
         u8g2.setFont(UI_FONT);
-        int w = min(56, (int)u8g2.getUTF8Width(l));
+        int w = min(56, (int)uiUTF8Width(l));
         int pop = (int)roundf(valPop * 2);
         int x = 114 - w;
         u8g2.drawTriangle(x - 6, y + 6, x - 3, y + 3, x - 3, y + 9);

@@ -15,6 +15,8 @@ float easeOutCubic(float t);
 float easeOutBack(float t);
 float easeInOutQuad(float t);
 void  frameLimiter(bool gamePace = false);
+// Крок ігрової логіки з урахуванням «Game speed» — не залежить від к/с екрана
+uint32_t gameTickMs(uint32_t baseMs);
 
 // ── Кнопки: натискання, повтор, утримання ────────────────────────────────────
 // Стан оновлюється в uiFrameBegin(). press — фронт; repeat — фронт + автоповтор.
@@ -35,6 +37,10 @@ bool keyRawDown(uint8_t pin);       // фізична або віддалена 
 // Один основний шрифт (латиниця + кирилиця) для заголовків, списків і сповіщень.
 #define UI_FONT u8g2_font_haxrcorp4089_t_cyrillic
 #define UI_BASE(rowH) ((rowH) / 2 + 4)    // базова лінія тексту в рядку висотою rowH
+
+// Текст UTF-8: літери, яких немає в шрифті (і, ї, є, ґ…), малюються запасним шрифтом
+int uiDrawUTF8(int x, int y, const char* s);
+int uiUTF8Width(const char* s);
 
 // ── Базові віджети ───────────────────────────────────────────────────────────
 void uiHeader(const char* title, const uint8_t* icon = nullptr); // назва + рядок стану (значок ігнорується)
@@ -80,6 +86,10 @@ void  uiHoldShow(float progress, const char* label);  // показати пан
 enum KbResult : uint8_t { KB_RUNNING, KB_DONE, KB_CANCEL };
 void kbOpen(const char* title, char* buf, size_t cap, bool password = false);
 KbResult kbRun();                   // малює і обробляє кнопки, сам шле кадр
+bool kbIsActive();                  // для фізичної клавіатури (Bluetooth)
+void kbInputChar(char c);
+void kbInputBackspace();
+void kbInputEnter();
 
 // ── Сповіщення поверх будь-якого екрана ──────────────────────────────────────
 void uiToast(const char* text, const uint8_t* icon = nullptr, uint16_t ms = 1600);

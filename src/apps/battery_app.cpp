@@ -137,7 +137,7 @@ static void pageState(int ox, int pct, bool chg) {
   const char* mood = chg ? "Charging..." : pct >= 90 ? "Full of energy!" : pct >= 70 ? "Feeling great" :
                      pct >= 45 ? "Doing fine" : pct >= 25 ? "Getting tired" : pct >= 10 ? "Low! Charge me" : "Sleeping soon...";
   u8g2.setFont(UI_FONT);
-  u8g2.drawUTF8(ox + 52, 43, mood);
+  uiDrawUTF8(ox + 52, 43, mood);
   u8g2.setFont(u8g2_font_4x6_tf);
   u8g2.drawStr(ox + 52, 55, timeLeftText(chg));
 }
@@ -149,7 +149,7 @@ static void pageInfo(int ox, int pct, bool chg) {
   float mn = 9, mx = 0;
   for (int i = 0; i < histN; i++) { mn = min(mn, hist[i]); mx = max(mx, hist[i]); }
   u8g2.setFont(UI_FONT);
-  u8g2.drawUTF8(ox + 52, 12, "Info");
+  uiDrawUTF8(ox + 52, 12, "Info");
   u8g2.setFont(u8g2_font_4x6_tf);
   struct { const char* k; } K[5] = {{"Voltage"}, {"Charge"}, {"Status"}, {"Range"}, {"Calib."}};
   for (int i = 0; i < 5; i++) {

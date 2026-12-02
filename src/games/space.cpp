@@ -235,7 +235,7 @@ namespace Space {
       if (hw > 42) sprintf(hbuf, "HI:%.4u", _highScore); // fallback: 4 знаки
       u8g2.drawStr(0, 63, hbuf);
     }
-    drawBattery();
+    // (рядок стану в іграх не малюємо — він закривав HUD)
     u8g2.sendBuffer();
   }
 
@@ -259,7 +259,7 @@ namespace Space {
     } else {
       u8g2.drawStr(30, extremeY, "HARDCORE");
     }
-    drawBattery();
+    // (рядок стану в іграх не малюємо — він закривав HUD)
     u8g2.sendBuffer();
   }
 
@@ -350,7 +350,7 @@ namespace Space {
     updateDrawExplosions();
     drawEngineTrail();
     drawPlayer(_player_x, DISPLAY_HEIGHT - PLAYER_HEIGHT);
-    drawBattery();
+    // (рядок стану в іграх не малюємо — він закривав HUD)
     u8g2.sendBuffer();
   }
 
@@ -377,7 +377,7 @@ namespace Space {
     }
     u8g2.setFont(u8g2_font_5x7_tf);
     u8g2.drawStr((128 - u8g2.getStrWidth("A:RETRY  B:MENU")) / 2, 60, "A:RETRY  B:MENU");
-    drawBattery();
+    // (рядок стану в іграх не малюємо — він закривав HUD)
     u8g2.sendBuffer();
   }
 
@@ -535,11 +535,11 @@ namespace Space {
 
   void run() {
     // A+B одночасно → вихід у меню ігор (зберігаємо рекорд)
-    bool _spA = (digitalRead(BTN_A) == LOW), _spB = (digitalRead(BTN_B) == LOW);
+    bool _spA = (keyDown(BTN_A)), _spB = (keyDown(BTN_B));
     if (_spA && _spB) {
       if ((uint16_t)_score > _highScore) { _highScore = (uint16_t)_score; spaceSaveHigh(); }
       currentMode = MODE_GAMES;
-      while(digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) delay(10);
+      while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
       exitLockUntil = millis() + 400;
       return;
     }
@@ -591,12 +591,12 @@ namespace Space {
         {
           static unsigned long _spMenuLk = 0;
           unsigned long _spNow2 = millis();
-          if (btn(BTN_A) && _spNow2 - _spMenuLk > 400) {
+          if (keyPressed(BTN_A)) {
             _state = INVADERS_STATE_DIFFICULTY;
             sndSpaceStart(); vibroGame(60);
             _spMenuLk = _spNow2; delay(100);
           }
-          if (btn(BTN_B) && _spNow2 - _spMenuLk > 300) {
+          if (keyPressed(BTN_B)) {
             // Вихід назад до списку ігор
             currentMode = MODE_GAMES;
             gamesMenuIndex = 2; gamesMenuPos = 2;
@@ -612,18 +612,18 @@ namespace Space {
         {
           static unsigned long _spDiffLk = 0;
           unsigned long _spNow3 = millis();
-          if ((btn(BTN_UP) || btn(BTN_DOWN)) && _spNow3 - _spDiffLk > 200) {
+          if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) {
             _gamemode = (_gamemode == GAMEMODE_CLASSIC) ? GAMEMODE_EXTREME : GAMEMODE_CLASSIC;
             menuNavBeep(); vibroGame(30);
             _spDiffLk = _spNow3; delay(150);
           }
-          if (btn(BTN_A) && _spNow3 - _spDiffLk > 300) {
+          if (keyPressed(BTN_A)) {
             resetGame();
             _state = INVADERS_STATE_PLAYING;
             sndSpaceLevel(); vibroGame(80);
             _spDiffLk = _spNow3; delay(100);
           }
-          if (btn(BTN_B) && _spNow3 - _spDiffLk > 250) {
+          if (keyPressed(BTN_B)) {
             _state = INVADERS_STATE_MENU;
             menuBackBeep(); vibroGame(25);
             _spDiffLk = _spNow3; delay(150);
@@ -634,7 +634,7 @@ namespace Space {
       case INVADERS_STATE_PLAYING:
         _last_time = millis();
         // B → пауза
-        if (btn(BTN_B)) {
+        if (keyPressed(BTN_B)) {
           _state = INVADERS_STATE_PAUSED;
           menuBackBeep();
           vibroGame(20);
@@ -661,9 +661,9 @@ namespace Space {
           _spPauseDrw = true;
         }
         static bool _spPausePrevA = true;
-        bool _spA = (digitalRead(BTN_A) == LOW);
-        bool _spB = (digitalRead(BTN_B) == LOW);
-        if (_spA && !_spPausePrevA) {
+        bool _spA = keyPressed(BTN_A);      // одне натискання — одна дія (без «проскакування» паузи)
+        bool _spB = keyPressed(BTN_B);
+        if (_spA) {
           _state = INVADERS_STATE_PLAYING; _spPauseDrw = false; delay(100);
         }
         if (_spB) {
@@ -678,12 +678,11 @@ namespace Space {
       case INVADERS_STATE_GAMEOVER:
         renderGameOver();
         ledEffectFire();
-        if (btn(BTN_A)) {
+        if (keyPressed(BTN_A)) {
           resetGame();
           _state = INVADERS_STATE_PLAYING;
           vibroMenu(50);
-          delay(200);
-        } else if (btn(BTN_B)) {
+        } else if (keyPressed(BTN_B)) {
           _state = INVADERS_STATE_MENU;
           vibroMenu(50);
           delay(200);

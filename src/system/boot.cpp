@@ -110,7 +110,7 @@ void bootRecoveryCheck() {
 // ── Заставка запуску: удар блискавки → спалах → літери → смужка ─────────────
 void bootIntro() {
   uint32_t t0 = millis();
-  const uint32_t DUR = 1700;
+  const uint32_t DUR = 1700;   // перший слайд: блискавка, VoltiX, NEO, by voltimeter
   if (vs.bootSound && !bootSafeMode) audioEvent(SND_BOOT);
   for (;;) {
     uint32_t e = millis() - t0;
@@ -133,20 +133,32 @@ void bootIntro() {
     if (t > 0.25f && t < 0.9f && ((e / 60) & 1)) {
       u8g2.drawLine(bx + 4, 44, bx - 4, 50); u8g2.drawLine(bx + 6, 44, bx + 14, 52); u8g2.drawLine(bx + 5, 44, bx + 5, 54);
     }
-    // літери падають по черзі
+    // літери «VoltiX» падають по черзі
     u8g2.setFont(u8g2_font_logisoso18_tr);
-    const char* name = "GAMEOS";
+    const char* name = "VoltiX";
     int x = 38;
     for (int i = 0; name[i]; i++) {
       float li = easeOutBack(constrain((t - 0.3f - i * 0.07f) / 0.35f, 0.0f, 1.0f));
       char c[2] = {name[i], 0};
-      if (li > 0) u8g2.drawStr(x, 34 - (int)((1 - li) * 34), c);
+      if (li > 0) u8g2.drawStr(x, 30 - (int)((1 - li) * 30), c);
       x += u8g2.getStrWidth(c) + 1;
     }
-    if (t > 0.8f) {
+    // «NEO» дрібно під назвою — розсувається від центру
+    float ne = easeOutCubic(constrain((t - 0.75f) / 0.3f, 0.0f, 1.0f));
+    if (ne > 0) {
+      u8g2.setFont(u8g2_font_5x7_tr);
+      int sp = (int)(ne * 4);
+      int nx = 38 + 2;
+      for (int i = 0; i < 3; i++) { char c[2] = {"NEO"[i], 0}; u8g2.drawStr(nx + i * (5 + sp), 40, c); }
+      if (bootSafeMode) u8g2.drawStr(80, 40, "SAFE");
+    }
+    // «by voltimeter» — праворуч унизу, з'являється останнім
+    if (t > 1.0f) {
       u8g2.setFont(u8g2_font_4x6_tf);
-      char v[24]; snprintf(v, sizeof v, "v%s%s", VOLTIX_VERSION, bootSafeMode ? "  SAFE MODE" : "");
-      u8g2.drawStr(38, 44, v);
+      const char* by = "by voltimeter";
+      int n = min((int)strlen(by), (int)((t - 1.0f) / 0.025f));
+      char b[16]; strlcpy(b, by, n + 1);
+      u8g2.drawStr(127 - u8g2.getStrWidth(by), 50, b);
     }
     // смужка завантаження
     float p = easeInOutQuad(constrain((t - 0.4f) / 1.2f, 0.0f, 1.0f));
@@ -248,4 +260,156 @@ void bootLogoShow() {
   }
   u8g2.setDrawColor(1);
   u8g2.clearBuffer(); u8g2.sendBuffer();
+}
+
+// ══ BIOS: утримати ← і → під час увімкнення ═════════════════════════════════
+// Екран POST (перевірка заліза рядками), далі налаштування з вкладками, як у справжнього BIOS.
+// ←/→ — вкладки, ↑/↓ — пункт, A — змінити / виконати, B — вийти й завантажитись.
+enum BiosKind : uint8_t { BK_INFO, BK_TOGGLE, BK_CHOICE, BK_ACTION };
+struct BiosItem { const char* name; BiosKind kind; };
+static const BiosItem B_MAIN[] = {{"System", BK_INFO}, {"Board", BK_INFO}, {"CPU", BK_INFO}, {"Flash", BK_INFO}, {"Free RAM", BK_INFO}, {"Last reset", BK_INFO}};
+static const BiosItem B_HW[] = {{"Display bus", BK_CHOICE}, {"Battery calib.", BK_INFO}, {"Button test", BK_ACTION}, {"Button pins", BK_INFO}};
+static const BiosItem B_BOOT[] = {{"Boot animation", BK_TOGGLE}, {"Boot sound", BK_TOGGLE}, {"Hotspot at boot", BK_TOGGLE}, {"Wi-Fi auto-connect", BK_TOGGLE}, {"Safe mode (once)", BK_ACTION}};
+static const BiosItem B_TOOLS[] = {{"Crash log", BK_ACTION}, {"Reset settings", BK_ACTION}, {"Format files", BK_ACTION}, {"Factory reset", BK_ACTION}};
+static const BiosItem B_EXIT[] = {{"Save & boot", BK_ACTION}, {"Restart", BK_ACTION}};
+struct BiosTab { const char* name; const BiosItem* items; int n; };
+static const BiosTab TABS[] = {{"Main", B_MAIN, 6}, {"Hardware", B_HW, 4}, {"Boot", B_BOOT, 5}, {"Tools", B_TOOLS, 4}, {"Exit", B_EXIT, 2}};
+static const int NTABS = 5;
+
+static const char* biosValue(int tab, int i) {
+  static char b[28];
+  b[0] = 0;
+  switch (tab * 10 + i) {
+    case 0: return "GameOS " VOLTIX_VERSION;
+#if defined(BOARD_ULTRA)
+    case 1: return "Ultra (ESP32-S3)";
+#else
+    case 1: return "ESP32 WROOM";
+#endif
+    case 2: snprintf(b, sizeof b, "%u MHz", (unsigned)ESP.getCpuFreqMHz()); break;
+    case 3: snprintf(b, sizeof b, "%u MB", (unsigned)(ESP.getFlashChipSize() >> 20)); break;
+    case 4: snprintf(b, sizeof b, "%u KB", (unsigned)(ESP.getFreeHeap() / 1024)); break;
+    case 5: return resetReason();
+    case 10: { static const char* n[] = {"400 kHz", "800 kHz", "1 MHz"}; return n[vs.dispSpeed > 2 ? 1 : vs.dispSpeed]; }
+    case 11: { extern float batteryCalibration; snprintf(b, sizeof b, "x%.3f", batteryCalibration); break; }
+    case 13: snprintf(b, sizeof b, "%d,%d,%d,%d,%d,%d", BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B); break;
+    case 20: return vs.bootLogo ? "[On]" : "[Off]";
+    case 21: return vs.bootSound ? "[On]" : "[Off]";
+    case 22: return vs.apOnBoot ? "[On]" : "[Off]";
+    case 23: return vs.autoConnect ? "[On]" : "[Off]";
+    default: if (TABS[tab].items[i].kind == BK_ACTION) return "Enter";
+  }
+  return b;
+}
+
+static void biosCrashLog() {
+  char lines[5][40] = {}; int n = 0;
+  File f = LittleFS.open("/logs/crash.log", "r");
+  if (f) { while (f.available()) { String s = f.readStringUntil('\n'); strlcpy(lines[n % 5], s.c_str(), 40); n++; } f.close(); }
+  keyConsumeAll();
+  for (;;) {
+    uiFrameBegin(); esp_task_wdt_reset();
+    if (keyPressed(BTN_A) || keyPressed(BTN_B)) { keyConsumeAll(); return; }
+    u8g2.clearBuffer();
+    u8g2.drawBox(0, 0, 128, 10); u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(3, 8, "Crash log"); u8g2.setDrawColor(1);
+    u8g2.setFont(u8g2_font_4x6_tf);
+    if (!n) u8g2.drawStr(3, 24, "No crashes recorded. Good!");
+    for (int k = 0; k < min(n, 5); k++) u8g2.drawStr(2, 19 + k * 8, lines[(n - min(n, 5) + k) % 5]);
+    u8g2.drawStr(3, 63, "A/B: back");
+    u8g2.sendBuffer(); frameLimiter();
+  }
+}
+
+// POST: рядки перевірки друкуються один за одним
+static void biosPost() {
+  const char* L[6];
+  char l1[32], l2[32], l3[32];
+  snprintf(l1, sizeof l1, "CPU %u MHz ......... OK", (unsigned)ESP.getCpuFreqMHz());
+  snprintf(l2, sizeof l2, "RAM %u KB .......... OK", (unsigned)(ESP.getHeapSize() / 1024));
+  snprintf(l3, sizeof l3, "Flash %u MB ........ OK", (unsigned)(ESP.getFlashChipSize() >> 20));
+  L[0] = "GameOS BIOS v" VOLTIX_VERSION; L[1] = l1; L[2] = l2; L[3] = l3; L[4] = "Display SH1106 .... OK"; L[5] = "Files LittleFS .... OK";
+  uint32_t t0 = millis();
+  while (millis() - t0 < 1300) {
+    esp_task_wdt_reset();
+    int shown = (millis() - t0) / 170;
+    u8g2.clearBuffer(); u8g2.setFont(u8g2_font_4x6_tf);
+    for (int i = 0; i < 6 && i <= shown; i++) {
+      if (i == 0) { u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(2, 8, L[0]); u8g2.setFont(u8g2_font_4x6_tf); continue; }
+      int ch = i == shown ? (int)(((millis() - t0) % 170) / 6) : 40;
+      char b[40]; strlcpy(b, L[i], min(ch, 39) + 1);
+      u8g2.drawStr(2, 10 + i * 8, b);
+    }
+    if ((millis() / 250) & 1) u8g2.drawBox(2, 58, 4, 5);
+    u8g2.sendBuffer(); delay(10);
+  }
+}
+
+void bootBiosCheck() {
+  pinMode(BTN_LEFT, INPUT_PULLUP); pinMode(BTN_RIGHT, INPUT_PULLUP);
+  delay(5);
+  if (!(digitalRead(BTN_LEFT) == LOW && digitalRead(BTN_RIGHT) == LOW)) return;
+  biosPost();
+  while (digitalRead(BTN_LEFT) == LOW || digitalRead(BTN_RIGHT) == LOW) { esp_task_wdt_reset(); delay(10); }
+  keyConsumeAll();
+  int tab = 0; float tabX = 0, tabV = 0;
+  UiList l;
+  for (;;) {
+    uiFrameBegin(); esp_task_wdt_reset();
+    const BiosTab& T = TABS[tab];
+    l.count = T.n; l.top = 22; l.rowH = 9; l.visible = 4; l.wrap = true;
+    uiListInput(l);
+    if (keyPressed(BTN_RIGHT)) { tab = (tab + 1) % NTABS; l = UiList(); audioTone(900, 15); }
+    if (keyPressed(BTN_LEFT)) { tab = (tab + NTABS - 1) % NTABS; l = UiList(); audioTone(900, 15); }
+    if (keyPressed(BTN_B)) { settingsSave(); keyConsumeAll(); return; }
+    if (keyPressed(BTN_A)) {
+      audioTone(1200, 20);
+      switch (tab * 10 + l.idx) {
+        case 10: vs.dispSpeed = (vs.dispSpeed + 1) % 3; displaySetSpeed(vs.dispSpeed); break;
+        case 12: bootButtonTest(); break;
+        case 20: vs.bootLogo = !vs.bootLogo; break;
+        case 21: vs.bootSound = !vs.bootSound; break;
+        case 22: vs.apOnBoot = !vs.apOnBoot; break;
+        case 23: vs.autoConnect = !vs.autoConnect; break;
+        case 24: bootSafeMode = true; settingsSave(); keyConsumeAll(); return;
+        case 30: biosCrashLog(); break;
+        case 31: if (uiConfirm("Reset settings", "Wi-Fi passwords", "and files stay")) {
+                   Preferences p; p.begin("voltix", false); p.clear(); p.end();
+                   for (int i = 0; i < 20; i++) EEPROM.write(i, 0xFF); EEPROM.commit(); ESP.restart(); } break;
+        case 32: if (uiConfirm("Format files", "All files will be", "deleted!")) { LittleFS.format(); uiToast("Formatted"); } break;
+        case 33: if (uiConfirm("Factory reset", "Erase EVERYTHING?")) {
+                   Preferences p; p.begin("voltix", false); p.clear(); p.end(); p.begin("vnet", false); p.clear(); p.end();
+                   for (int i = 0; i < 512; i++) EEPROM.write(i, 0xFF); EEPROM.commit(); LittleFS.format(); ESP.restart(); } break;
+        case 40: settingsSave(); keyConsumeAll(); return;
+        case 41: settingsSave(); ESP.restart(); break;
+      }
+    }
+    springTo(tabX, tabV, (float)tab, 300, 24);
+    // ── малювання: інверсний заголовок, вкладки, список «назва ..... значення», підказки
+    u8g2.clearBuffer();
+    u8g2.drawBox(0, 0, 128, 9);
+    u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(2, 7, "GameOS BIOS Setup Utility");
+    u8g2.setDrawColor(1);
+    int x = 1, tx[NTABS], tw[NTABS];
+    for (int i = 0; i < NTABS; i++) { tw[i] = u8g2.getStrWidth(TABS[i].name) + 4; tx[i] = x; x += tw[i] + 1; }
+    float tf = constrain(tabX, 0.0f, (float)(NTABS - 1));     // пружина може перелетіти за край
+    int lo = (int)floorf(tf), hi = min(NTABS - 1, lo + 1); float f = tf - lo;
+    int hx = tx[lo] + (int)((tx[hi] - tx[lo]) * f), hw = tw[lo] + (int)((tw[hi] - tw[lo]) * f);
+    u8g2.drawBox(hx, 11, hw, 8);
+    for (int i = 0; i < NTABS; i++) { u8g2.setDrawColor(i == tab ? 0 : 1); u8g2.drawStr(tx[i] + 2, 17, TABS[i].name); }
+    u8g2.setDrawColor(1);
+    u8g2.drawHLine(0, 20, 128);
+    struct Ctx { int tab; } c = {tab};
+    uiListDraw(l, [](int i, int y, bool, void* p) {
+      int tb = ((Ctx*)p)->tab;
+      u8g2.setFont(u8g2_font_4x6_tf);
+      u8g2.drawStr(3, y + 7, TABS[tb].items[i].name);
+      const char* v = biosValue(tb, i);
+      u8g2.drawStr(120 - u8g2.getStrWidth(v), y + 7, v);
+    }, &c);
+    u8g2.drawHLine(0, 57, 128);
+    u8g2.drawStr(2, 63, "</>tab ^v item A set B boot");
+    u8g2.sendBuffer();
+    frameLimiter();
+  }
 }

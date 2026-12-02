@@ -188,8 +188,8 @@ static void fbDrawScore() {
 }
 
 static bool fbJumpPressed() {
-  return (digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW ||
-          digitalRead(BTN_UP)==LOW || digitalRead(BTN_DOWN)==LOW);
+  return (keyDown(BTN_A) || keyDown(BTN_B) ||
+          keyDown(BTN_UP) || keyDown(BTN_DOWN));
 }
 
 // ── Init / reset ──────────────────────────────────────────────────────────────
@@ -231,7 +231,7 @@ void run() {
   }
 
   // B long press → вихід у меню ігор
-  bool bDown = (digitalRead(BTN_B) == LOW);
+  bool bDown = (keyDown(BTN_B));
   if (bDown) {
     if (bHoldStart == 0) bHoldStart = now;
     if (now - bHoldStart >= 600) {
@@ -241,7 +241,7 @@ void run() {
       else { fbSaveHighScore(); } // завжди записуємо щоб не пропало
       fbInited = false;
       currentMode = MODE_GAMES;
-      while(digitalRead(BTN_B)==LOW) delay(10);
+      while(keyRawDown(BTN_B)) delay(10);
       exitLockUntil = now + 300;
       return;
     }
@@ -250,7 +250,7 @@ void run() {
   }
 
   // 30fps limiter
-  if (now - fbLastFrame < (1000 / FB_FPS)) return;
+  if (now - fbLastFrame < gameTickMs(1000 / FB_FPS)) return;
   fbLastFrame = now;
 
   u8g2.clearBuffer();
@@ -338,13 +338,13 @@ void run() {
         delay(80);
       }
       // B — вихід до списку ігор без long press
-      if (digitalRead(BTN_B) == LOW && millis() - _fbMenuEnter > 300) {
+      if (keyDown(BTN_B) && millis() - _fbMenuEnter > 300) {
         _fbMenuEnter = 0;
         if (fbScore > fbHighScore) { fbHighScore = fbScore; fbSaveHighScore(); }
         fbInited = false;
         currentMode = MODE_GAMES;
         gamesMenuIndex = 5; gamesMenuPos = 5;
-        while(digitalRead(BTN_B)==LOW) delay(10);
+        while(keyRawDown(BTN_B)) delay(10);
         exitLockUntil = millis() + 300;
       }
     }
@@ -466,7 +466,7 @@ void run() {
       if (elapsed > 700 && fbJumpPressed() && !bDown) {
         fbBeepOff();
         delay(80);
-        while (fbJumpPressed()) { esp_task_wdt_reset(); delay(10); }
+        keyConsumeAll();   // утримана кнопка не стрибне вдруге (чекати відпускання не треба)
         delay(60);
         uint16_t savedHigh = fbHighScore;
         fbReset();

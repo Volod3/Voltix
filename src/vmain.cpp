@@ -29,6 +29,7 @@ static void updateChipTemp() {
 }
 static float readChipTemp() { return _chipTempCached; }
 #include "voltix.h"
+#include "system/blehost.h"
 #include "system/net.h"
 
 
@@ -234,7 +235,7 @@ bool inCalibrationMenu = false;
 bool isGameMode() {
  return (currentMode == MODE_SNAKE || currentMode == MODE_PONG ||
  currentMode == MODE_SPACE || currentMode == MODE_ARKANOID ||
- currentMode == MODE_HOPPER || currentMode == MODE_FLAPPY);
+ currentMode == MODE_HOPPER || currentMode == MODE_FLAPPY || currentMode == MODE_ARDUBOY);
 }
 
 // Антидребезг без затримок: стан вважається стабільним, якщо пін не змінювався 6 мс.
@@ -404,7 +405,7 @@ uint32_t _flashDur=0;
 
 void ledFlash(uint8_t r, uint8_t g, uint8_t b, uint16_t ms) {
 #if CFG_USE_NEOPIXEL
-    if (!ledEnabled) return;
+    if (!ledEnabled || (!vs.gameLed && isGameMode())) return;
     _flashPeakR=r; _flashPeakG=g; _flashPeakB=b;
     _flashStart=millis(); _flashDur=ms;
     strip.setBrightness(ledBrightness);
@@ -2792,7 +2793,7 @@ static bool ssAnyButton() {
 static unsigned long ssGetTimeout() {
   bool inGame = (currentMode==MODE_SNAKE || currentMode==MODE_PONG ||
                  currentMode==MODE_SPACE || currentMode==MODE_ARKANOID ||
-                 currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY);
+                 currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY || currentMode==MODE_ARDUBOY);
   if (inGame) return 0xFFFFFFFFUL; // в іграх скрінсейвер ніколи не активується
 
   uint8_t sec = ssTimeoutSec;
@@ -3051,8 +3052,7 @@ static void serialDiagnostics() {
   // ── HEADER ──────────────────────────────────────────────────────────────────
   Serial.println(SER_BCYN SER_BOLD
   " +==================================================================+" SER_RST);
-  Serial.println(SER_BCYN SER_BOLD
-  " |                   BOOT DIAGNOSTICS  v1.0                        |" SER_RST);
+  Serial.printf(SER_BCYN SER_BOLD " |%s|\n" SER_RST, "          GameOS " VOLTIX_VERSION "  -  boot diagnostics  (hold L+R: BIOS)       ");
   Serial.println(SER_BCYN SER_BOLD
   " +==================================================================+" SER_RST);
   Serial.println();
@@ -3321,6 +3321,7 @@ void setup() {
  diagOledOk = u8g2.begin();
  u8g2.enableUTF8Print();
  bootRecoveryCheck();   // утримати B при увімкненні — меню відновлення
+ bootBiosCheck();       // утримати ← і → — BIOS
 
  // ── NeoPixel ─────────────────────────────────────────────────────────────────
 #if CFG_USE_NEOPIXEL
@@ -3360,6 +3361,7 @@ void setup() {
  if(invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію після перезавантаження
  
  initWebServer();
+ { extern void usbHostBegin(); if (vs.usbHost && !bootSafeMode) usbHostBegin(); }   // Ultra: USB-клавіатура
  if (!bootSafeMode) netBegin(); else audioSetVolume(0);   // безпечний режим: без мережі і звуку
  
  gameSpaceInit();
@@ -3737,6 +3739,7 @@ void loop() {
  navUpdate();
 
  netLoop();   // Wi-Fi, точка доступу, веб-сервер
+ bhLoop();    // Bluetooth-клавіатура / миша → кнопки
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
  timerService();     // таймер іде у фоні і сам відкриває сигнал
@@ -3868,6 +3871,10 @@ void loop() {
  appBluetoothRun();
  break;
 
+ case MODE_ARDUBOY: { extern void appArduboyRun(); appArduboyRun(); break; }
+ case MODE_AI: { extern void appAiRun(); applyMenuLed(); appAiRun(); break; }
+ case MODE_RECORDER: { extern void appRecorderRun(); appRecorderRun(); break; }
+
  case MODE_INTERNET:
  applyMenuLed();
  appInternetRun();
@@ -3892,5 +3899,5 @@ void loop() {
  applyBuiltinLed(); // D2 строго за builtinLedEnabled — завжди
  esp_task_wdt_reset();
  // Pong, Space, Arkanoid рахують фізику «на кадр» — тримаємо їм звичний темп ~30 к/с
- frameLimiter(currentMode==MODE_PONG || currentMode==MODE_SPACE || currentMode==MODE_ARKANOID);
+ frameLimiter(currentMode==MODE_SPACE || currentMode==MODE_ARKANOID);   // Pong має власний фіксований крок
 }

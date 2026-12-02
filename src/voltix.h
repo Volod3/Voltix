@@ -34,6 +34,9 @@ enum GameMode {
 #endif
  , MODE_INTERNET
  , MODE_BLUETOOTH
+ , MODE_ARDUBOY
+ , MODE_AI
+ , MODE_RECORDER
 };
 
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────
@@ -60,6 +63,7 @@ extern uint32_t _flashDur;
 bool btn(uint8_t pin);
 bool checkExit();
 bool isGameMode();
+void sysWake();                  // скинути таймер заставки (активність)
 
 // ── Інтерфейс ────────────────────────────────────────────────────────────────
 void drawBattery();
@@ -129,6 +133,7 @@ GameMode navParent(GameMode m);
 // ── Запуск (system/boot.cpp) ─────────────────────────────────────────────────
 void bootRecoveryCheck();        // утримати B при увімкненні — меню відновлення
 void bootIntro();                // заставка
+void bootBiosCheck();            // BIOS: ← і → під час увімкнення
 void bootLogoShow();             // анімована стара заставка GameOS (після bootIntro)
 void bootButtonTest();           // тест кнопок (відновлення, режим розробника)
 extern bool bootSafeMode;

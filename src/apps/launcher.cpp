@@ -167,19 +167,19 @@ static void drawMainBody(int oy) {
     int ii = ((d[k].i % MAIN_N) + MAIN_N) % MAIN_N;
     float ao = fabsf(d[k].off);
     int sx = CX + (int)roundf(d[k].off * STEP);
-    int sz = max(10, (int)(32.0f - ao * 14.0f));
-    int sy = CY + (int)(ao * 4.0f);
+    int sz = max(10, (int)(28.0f - ao * 12.0f));
+    int sy = CY + (int)(ao * 3.0f);
     if (sx - sz / 2 < 0 || sx + sz / 2 > 127) continue;   // не за край (U8g2 не любить x<0)
     // чорна «підкладка» — метеори пролітають позаду іконок
     u8g2.setDrawColor(0); u8g2.drawBox(sx - sz / 2 - 1, sy - sz / 2 - 1, sz + 2, sz + 2); u8g2.setDrawColor(1);
     drawItemIcon(ii, sx, sy, sz, ao < 0.3f ? t : 0);
     if (ao < 0.3f) {
       // подвійна рамка як в оригіналі; з'являється, коли іконка «стала» по центру
+      // рамка 34×34 рівно між лініями шапки (y=10) і підпису (y=53): y 14..47
       float f = 1.0f - ao / 0.3f;
-      int hw = 18 + (int)roundf((1 - f) * 4), hh = 19 + (int)roundf((1 - f) * 4);
-      u8g2.setDrawColor(0); u8g2.drawRFrame(sx - hw - 2, sy - hh - 2, hw * 2 + 4, hh * 2 + 4, 5); u8g2.setDrawColor(1);
-      u8g2.drawRFrame(sx - hw, sy - hh, hw * 2, hh * 2, 3);
-      if (f > 0.5f) u8g2.drawRFrame(sx - hw - 1, sy - hh - 1, hw * 2 + 2, hh * 2 + 2, 4);
+      int h = 17 + (int)roundf((1 - f) * 3);
+      u8g2.drawRFrame(sx - h, sy - h, h * 2, h * 2, 3);
+      if (f > 0.5f) u8g2.drawRFrame(sx - h - 1, sy - h - 1, h * 2 + 2, h * 2 + 2, 4);
     }
   }
   u8g2.drawLine(0, 53 + oy, 127, 53 + oy);
@@ -249,7 +249,6 @@ static void drawTop(int oy) {
   u8g2.drawStr(64 - u8g2.getStrWidth(TILE_NAMES[tIdx]) / 2 + (int)((1 - e) * 50 * tLabelDir), 53 + oy, TILE_NAMES[tIdx]);
   u8g2.setMaxClipWindow();
   // низ: лінія, стрілка вниз і «Menu»
-  u8g2.drawLine(0, 56 + oy, 127, 56 + oy);
   int bob = (int)((millis() / 400) % 2);
   u8g2.drawXBM(22, 58 + oy + bob, GOS_ARROW_DOWN_W, GOS_ARROW_DOWN_H, GOS_ARROW_DOWN);
   u8g2.setFont(u8g2_font_4x6_tr);
@@ -321,14 +320,16 @@ struct ListItem { const char* name; const uint8_t* icon; GameMode mode; const ch
 
 static const ListItem GAMES[] = {
   {"Snake", ICON_SNAKE, MODE_SNAKE, "classic"},
-  {"Pong", ICON_PONG, MODE_PONG, "1P / 2P"},
+  {"Pong", ICON_PONG, MODE_PONG, "bot, online"},
   {"Invaders", ICON_INVADER, MODE_SPACE, "shooter"},
   {"Arkanoid", ICON_ARKANOID, MODE_ARKANOID, "15 levels"},
   {"Hopper", ICON_HOPPER, MODE_HOPPER, "3D hop"},
   {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "tap tap"},
+  {"Arduboy", ICON_ARDUBOY, MODE_ARDUBOY, ".hex games"},
 };
 static const ListItem APPS[] = {
   {"Tools", ICON_TOOLS, MODE_TOOLS, "IR, LED..."},
+  {"AI chat", ICON_CHAT, MODE_AI, "ask anything"},
   {"Internet", ICON_GLOBE, MODE_INTERNET, "weather, $"},
   {"Files", ICON_FOLDER, MODE_FILES, "photo, video"},
   {"Wi-Fi", ICON_WIFI, MODE_WIFI, ""},
@@ -336,6 +337,7 @@ static const ListItem APPS[] = {
   {"Calculator", ICON_CALC, MODE_CALCULATOR, ""},
   {"Timer", ICON_TIMER, MODE_TIMER, ""},
   {"Stopwatch", ICON_STOPWATCH, MODE_STOPWATCH, ""},
+  {"Dictaphone", ICON_MIC, MODE_RECORDER, "mic"},
   {"Flashlight", ICON_FLASH, MODE_FLASHLIGHT, ""},
   {"Battery", ICON_BATTERY, MODE_BATTERY_INFO, ""},
   {"About", ICON_INFO, MODE_INFORMATION, ""},
@@ -346,7 +348,7 @@ static void drawListItem(int i, int y, bool sel, void* ctx) {
   const ListItem& it = ((ListCtx*)ctx)->items[i];
   u8g2.drawXBM(4, y, 16, 16, it.icon);
   u8g2.setFont(UI_FONT);
-  u8g2.drawUTF8(26, y + 11, it.name);
+  uiDrawUTF8(26, y + 11, it.name);
   if (it.hint[0]) {
     u8g2.setFont(u8g2_font_4x6_tf);
     u8g2.drawStr(119 - u8g2.getStrWidth(it.hint), y + 10, it.hint);

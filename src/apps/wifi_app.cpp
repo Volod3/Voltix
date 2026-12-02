@@ -119,12 +119,17 @@ static void drawMain() {
   u8g2.drawXBM(17 + bob, 32 + bob, GOS_POINTER_W, GOS_POINTER_H, GOS_POINTER);
   // кнопка Scan Wifi: у фокусі — заливається; при скануванні — біжить смужка
   bool bf = focus == 1;
-  if (bf) u8g2.drawRBox(33, 41, 67, 17, 2);
-  else u8g2.drawFrame(33, 41, 67, 17);
-  u8g2.drawXBM(32, 40, GOS_SCAN_BTN_W, GOS_SCAN_BTN_H, GOS_SCAN_BTN);
+  // своя кнопка: заокруглена, з «тінню»; у фокусі — залита, при натисканні «просідає»
+  static float press = 0; animTo(press, 0, 0.3f);
+  if (bf && keyDown(BTN_A)) press = 1;
+  int by = 41 + (int)roundf(press), bx = 30, bw = 70, bh = 16;
+  if (press < 0.5f) { u8g2.drawHLine(bx + 3, by + bh, bw - 4); u8g2.drawVLine(bx + bw, by + 3, bh - 4); u8g2.drawPixel(bx + bw - 1, by + bh - 1); }
+  if (bf) u8g2.drawRBox(bx, by, bw, bh, 4); else { u8g2.drawRFrame(bx, by, bw, bh, 4); }
   u8g2.setDrawColor(bf ? 0 : 1);
-  u8g2.setFont(u8g2_font_t0_13_tr); u8g2.drawStr(35, 54, netScanning() ? "Scanning" : "Scan Wifi");
-  if (netScanning()) { int sx = 35 + (int)((now / 12) % 60); u8g2.drawHLine(sx, 56, 8); }
+  u8g2.setFont(UI_FONT);
+  const char* lbl = netScanning() ? "Scanning..." : "Scan Wi-Fi";
+  uiDrawUTF8(bx + (bw - uiUTF8Width(lbl)) / 2, by + 11, lbl);
+  if (netScanning()) { int sx = bx + 6 + (int)((now / 12) % (bw - 20)); u8g2.drawHLine(sx, by + bh - 3, 8); }
   u8g2.setDrawColor(1);
   // «A» в колі — пульсує, коли кнопка у фокусі
   int pr = bf ? 7 + (int)((now / 300) % 2) : 7;
@@ -240,11 +245,11 @@ static void drawInfo() {
   if (!a) { go(W_LIST); return; }
   // назва — біжучий рядок, якщо довга
   u8g2.setFont(u8g2_font_7x13_t_cyrillic);
-  int w = u8g2.getUTF8Width(a->ssid);
+  int w = uiUTF8Width(a->ssid);
   int off = 0;
   if (w > 118) { int span = w - 118 + 20; int t = (millis() - stT) / 40 % (span * 2 + 60); off = t < 30 ? 0 : t < 30 + span ? t - 30 : t < 60 + span ? span : max(0, span - (t - 60 - span)); off = min(off, w - 118); }
   u8g2.setClipWindow(0, 0, 127, 13);
-  u8g2.drawUTF8(5 - off, 11, a->ssid);
+  uiDrawUTF8(5 - off, 11, a->ssid);
   u8g2.setMaxClipWindow();
   u8g2.drawHLine(0, 13, 128);
 

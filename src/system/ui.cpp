@@ -4,6 +4,7 @@
 #include "icons.h"
 #include "settings.h"
 #include "net.h"
+#include "blehost.h"
 
 // ══ Час кадру ═════════════════════════════════════════════════════════════════
 static uint32_t frameT = 0, prevFrameT = 0;
@@ -52,6 +53,7 @@ void uiFrameBegin() {
     kPressEdge[i] = s && !kPrev[i];
     kRelEdge[i] = !s && kPrev[i];
     if (kRelEdge[i]) kLastHold[i] = now - kDownT[i];
+    if (kRelEdge[i] && kConsumed[i]) kRelEdge[i] = false;   // відпускання «з'їденого» натискання — не дотик
     kRepEdge[i] = false;
     if (kPressEdge[i]) { kDownT[i] = now; kNextRep[i] = now + repDelay[rs]; kRepEdge[i] = true; }
     else if (s && (int32_t)(now - kNextRep[i]) >= 0) { kRepEdge[i] = true; kNextRep[i] = now + repRate[rs]; }
@@ -94,10 +96,15 @@ float easeOutCubic(float t) { t = constrain(t, 0.0f, 1.0f); float u = 1 - t; ret
 float easeOutBack(float t) { t = constrain(t, 0.0f, 1.0f); const float c1 = 1.70158f, c3 = c1 + 1; float u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; }
 float easeInOutQuad(float t) { t = constrain(t, 0.0f, 1.0f); return t < 0.5f ? 2 * t * t : 1 - powf(-2 * t + 2, 2) / 2; }
 
+uint32_t gameTickMs(uint32_t base) {
+  static const float mul[3] = {1.25f, 1.0f, 0.8f};   // Relaxed / Normal / Fast
+  return (uint32_t)(base * mul[vs.gameSpeed > 2 ? 1 : vs.gameSpeed] + 0.5f);
+}
+
 void frameLimiter(bool gamePace) {
   static uint32_t last = 0;
   uint32_t target;
-  if (gamePace) target = 33;
+  if (gamePace) target = gameTickMs(33);
   else target = vs.fpsCap == 0 ? 33 : vs.fpsCap == 1 ? 16 : 0;
   uint32_t el = millis() - last;
   if (el < target) vTaskDelay(pdMS_TO_TICKS(target - el));
@@ -115,6 +122,46 @@ bool keyTapped(uint8_t p, uint32_t maxMs) { int i = keyIdx(p); return i >= 0 && 
 void keyConsume(uint8_t p)  { int i = keyIdx(p); if (i >= 0 && kStable[i]) { kConsumed[i] = true; kPressEdge[i] = kRepEdge[i] = kRelEdge[i] = false; } }
 bool keyIsConsumed(uint8_t p) { int i = keyIdx(p); return i >= 0 && kConsumed[i]; }
 void keyConsumeAll()        { for (int i = 0; i < 6; i++) keyConsume(KEYS[i]); }
+
+// ══ Текст з запасним шрифтом ══════════════════════════════════════════════════
+// Основний шрифт гарний, але без українських і, ї, є, ґ. Літери, яких немає в поточному
+// шрифті, малюються запасним 5×8 (у ньому є вся абетка) на тій самій базовій лінії.
+static const uint8_t* const FALLBACK_FONT = u8g2_font_5x8_t_cyrillic;
+static uint16_t utf8Next(const char*& p) {
+  uint8_t c = *p++;
+  if (c < 0x80) return c;
+  if ((c & 0xE0) == 0xC0 && (*p & 0xC0) == 0x80) return ((c & 0x1F) << 6) | (*p++ & 0x3F);
+  if ((c & 0xF0) == 0xE0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80) { uint16_t v = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F); p += 2; return v; }
+  return '?';
+}
+static bool needsFallback(const char* s) {
+  const uint8_t* f = u8g2.getU8g2()->font;
+  if (f == FALLBACK_FONT) return false;
+  for (const char* p = s; *p; ) { uint16_t cp = utf8Next(p); if (cp >= 0x80 && !u8g2_IsGlyph(u8g2.getU8g2(), cp)) return true; }
+  return false;
+}
+int uiUTF8Width(const char* s) {
+  if (!needsFallback(s)) return u8g2.getUTF8Width(s);
+  const uint8_t* f = u8g2.getU8g2()->font;
+  int w = 0;                                       // сума кроків (advance), як при малюванні
+  for (const char* p = s; *p; ) {
+    uint16_t cp = utf8Next(p);
+    if (cp >= 0x80 && !u8g2_IsGlyph(u8g2.getU8g2(), cp)) { u8g2.setFont(FALLBACK_FONT); w += u8g2_GetGlyphWidth(u8g2.getU8g2(), cp) + 1; u8g2.setFont(f); }
+    else w += u8g2_GetGlyphWidth(u8g2.getU8g2(), cp);
+  }
+  return w;
+}
+int uiDrawUTF8(int x, int y, const char* s) {
+  if (!needsFallback(s)) return u8g2.drawUTF8(x, y, s);
+  const uint8_t* f = u8g2.getU8g2()->font;
+  char one[4]; int x0 = x;
+  for (const char* p = s; *p; ) {
+    const char* st = p; uint16_t cp = utf8Next(p); int n = p - st; memcpy(one, st, n); one[n] = 0;
+    if (cp >= 0x80 && !u8g2_IsGlyph(u8g2.getU8g2(), cp)) { u8g2.setFont(FALLBACK_FONT); x += u8g2.drawUTF8(x, y, one) + 1; u8g2.setFont(f); }
+    else x += u8g2.drawUTF8(x, y, one);
+  }
+  return x - x0;
+}
 
 // ══ Віджети ═══════════════════════════════════════════════════════════════════
 void uiIcon(int x, int y, const uint8_t* ic) { if (ic) u8g2.drawXBM(x, y, 16, 16, ic); }
@@ -187,7 +234,7 @@ void uiRowToggle(int y, int rowH, bool on, float& knob) { uiToggle(103, y + (row
 int uiRowValue(int y, int rowH, const char* v, int right) {
   if (!v || !*v) return right;
   u8g2.setFont(UI_FONT);
-  int w = u8g2.getUTF8Width(v);
+  int w = uiUTF8Width(v);
   if (w > 60) w = 60;
   uiTextFit(right - w, y + UI_BASE(rowH), v, 60);
   return right - w;
@@ -243,20 +290,20 @@ void uiSpinner(int cx, int cy, int r) {
   }
 }
 
-void uiCenterStr(int y, const char* s) { u8g2.drawUTF8((128 - u8g2.getUTF8Width(s)) / 2, y, s); }
+void uiCenterStr(int y, const char* s) { uiDrawUTF8((128 - uiUTF8Width(s)) / 2, y, s); }
 
 void uiTextFit(int x, int y, const char* s, int maxW) {
   if (maxW <= 0) return;
-  if (u8g2.getUTF8Width(s) <= maxW) { u8g2.drawUTF8(x, y, s); return; }
+  if (uiUTF8Width(s) <= maxW) { uiDrawUTF8(x, y, s); return; }
   char b[48]; strlcpy(b, s, sizeof(b));
   int dots = u8g2.getStrWidth("..");
   for (int n = strlen(b); n > 0; n--) {
     b[n] = 0;
     if ((b[n - 1] & 0xC0) == 0x80) continue; // не різати UTF-8 посередині
-    if (u8g2.getUTF8Width(b) + dots <= maxW) break;
+    if (uiUTF8Width(b) + dots <= maxW) break;
   }
-  u8g2.drawUTF8(x, y, b);
-  u8g2.drawStr(x + u8g2.getUTF8Width(b), y, "..");
+  uiDrawUTF8(x, y, b);
+  u8g2.drawStr(x + uiUTF8Width(b), y, "..");
 }
 
 // ══ Список ════════════════════════════════════════════════════════════════════
@@ -339,7 +386,7 @@ static void drawHoldSheet() {
   u8g2.setFont(UI_FONT); u8g2.setFontMode(1); u8g2.setDrawColor(2);
   char b[20]; snprintf(b, sizeof b, "Hold B: %s", holdLabel);
   if (strcmp(holdLabel, "Exit")) strlcpy(b, holdLabel, sizeof b);
-  u8g2.drawUTF8(x + (w - u8g2.getUTF8Width(b)) / 2, y + 10, b);
+  uiDrawUTF8(x + (w - uiUTF8Width(b)) / 2, y + 10, b);
   u8g2.setDrawColor(1);
 }
 
@@ -403,30 +450,27 @@ void uiOverlay() {
     uint32_t e = now - toastStart;
     if (e >= toastDur + 220) toastDur = 0;
     else {
-      // «пігулка» виїжджає зверху з легким перелітом і ховається назад
-      float t = e < 260 ? easeOutBack(e / 260.0f) : e > toastDur ? 1.0f - easeInOutQuad((e - toastDur) / 220.0f) : 1.0f;
+      // «пігулка» виїжджає зверху; чорна обводка відділяє її від того, що під нею
+      float t = e < 240 ? easeOutCubic(e / 240.0f) : e > toastDur ? 1.0f - easeInOutQuad((e - toastDur) / 220.0f) : 1.0f;
       u8g2.setFont(UI_FONT);
-      int tw = u8g2.getUTF8Width(toastText) + (toastIcon ? 11 : 0) + 12;
-      if (tw > 124) tw = 124;
-      int x = (128 - tw) / 2, h = 13;
-      int y = (int)(-h + t * (h + 2));
-      u8g2.setDrawColor(0); u8g2.drawRBox(x - 1, y - 1, tw + 2, h + 2, 6);
-      u8g2.setDrawColor(1); u8g2.drawRBox(x, y, tw, h, 6);
-      u8g2.setDrawColor(0); u8g2.setFontMode(1);
-      int tx = x + 6;
-      if (toastIcon) {
-        for (int yy = 0; yy < 8; yy++)
-          for (int xx = 0; xx < 8; xx++)
-            if (toastIcon[(yy * 2) * 2 + (xx * 2) / 8] >> ((xx * 2) % 8) & 1) u8g2.drawPixel(tx + xx, y + 2 + yy);
-        tx += 11;
+      int tw = min(120, (int)uiUTF8Width(toastText) + 14);
+      const int h = 13;
+      int x = (128 - tw) / 2;
+      int y = (int)roundf(-h + t * (h + 2));      // -13 … 2
+      int top = max(0, y), vh = y + h - top;       // видима частина (за верхнім краєм — обрізана)
+      if (vh >= 3) {
+        int r = min(5, (vh - 1) / 2);
+        u8g2.setDrawColor(0); u8g2.drawRBox(x - 1, top, tw + 2, vh + 1, min(6, r + 1));
+        u8g2.setDrawColor(1); u8g2.drawRBox(x, top, tw, vh, r);
+        if (y >= -2) { u8g2.setDrawColor(0); u8g2.setFontMode(1); uiTextFit(x + 7, y + 10, toastText, tw - 12); }
+        u8g2.setDrawColor(1);
       }
-      uiTextFit(tx, y + 10, toastText, x + tw - tx - 4);
-      u8g2.setDrawColor(1);
     }
   }
   drawHoldSheet();
   drawInvertRipple();
   drawReveal();
+  bhDrawCursor();      // курсор Bluetooth-миші
   if (vs.showFps) {
     char b[6]; snprintf(b, sizeof(b), "%u", u8g2.fps());
     u8g2.setFont(u8g2_font_4x6_tf);
@@ -446,7 +490,7 @@ static void dialogFrame(const char* title, float t) {
   if (t > 0.9f) {
     u8g2.drawRBox(x, y, w, 12, 4); u8g2.drawBox(x, y + 6, w, 6);
     u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_6x10_tf);
-    u8g2.drawUTF8(x + (w - u8g2.getUTF8Width(title)) / 2, y + 10, title);
+    uiDrawUTF8(x + (w - uiUTF8Width(title)) / 2, y + 10, title);
     u8g2.setDrawColor(1);
   }
 }
@@ -510,34 +554,68 @@ void uiMessage(const char* title, const char* l1, const char* l2, uint16_t ms) {
 }
 
 // ══ Клавіатура ════════════════════════════════════════════════════════════════
-static const char* const KB_ROWS[3][4] = {
+// Сторінки: 0 — англ. малі, 1 — англ. великі, 2 — символи, 3 — укр. малі, 4 — укр. великі.
+// Літери зберігаються як коди Unicode — українські займають 2 байти UTF-8.
+static const char* const KB_EN[3][4] = {
   {"1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._@"},
   {"1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM._@"},
-  {"!?#$%&*()=", "+-/\\:;'\"<>", "[]{}^~`|,_", "@.0123..  "},
+  {"!?#$%&*()=", "+-/\\:;'\"<>", "[]{}^~`|,_", "@.01234567"},
 };
-// нижній ряд: Aa, #+, пробіл, ⌫, OK — ширина в «клітинках»
-static const uint8_t KB_SPECIAL_W[5] = {2, 2, 3, 1, 2};
+static const uint16_t KB_UA[2][4][10] = {
+  {{0x439,0x446,0x443,0x43A,0x435,0x43D,0x433,0x448,0x449,0x437}, {0x445,0x457,0x444,0x456,0x432,0x430,0x43F,0x440,0x43E,0x43B},
+   {0x434,0x436,0x454,0x44F,0x447,0x441,0x43C,0x438,0x442,0x44C}, {0x431,0x44E,0x491,'\'','.',',','-','?','!','1'}},
+  {{0x419,0x426,0x423,0x41A,0x415,0x41D,0x413,0x428,0x429,0x417}, {0x425,0x407,0x424,0x406,0x412,0x410,0x41F,0x420,0x41E,0x41B},
+   {0x414,0x416,0x404,0x42F,0x427,0x421,0x41C,0x418,0x422,0x42C}, {0x411,0x42E,0x490,'\'','.',',','-','?','!','1'}},
+};
+// нижній ряд: Aa, #+, мова, пробіл, ⌫, OK — ширина в клітинках
+static const uint8_t KB_SPECIAL_W[6] = {1, 1, 1, 4, 1, 2};
+static const int KB_NSPEC = 6;
 
 static struct {
   char* buf; size_t cap; bool pass; char title[24];
   int row, col, page; float cx, cy, vx, vy, cw, vw;
-  uint32_t openT, lastTypeT; bool active;
+  uint32_t openT, lastTypeT; bool active; bool ua;
 } kb;
 
 void kbOpen(const char* title, char* buf, size_t cap, bool password) {
   kb.buf = buf; kb.cap = cap; kb.pass = password;
   strlcpy(kb.title, title, sizeof(kb.title));
-  kb.row = 1; kb.col = 0; kb.page = 0;
+  kb.row = 1; kb.col = 0; kb.page = kb.ua ? 3 : 0;
   kb.cx = 0; kb.cy = 1; kb.vx = kb.vy = 0; kb.cw = 1; kb.vw = 0;
   kb.openT = millis(); kb.lastTypeT = 0; kb.active = true;
   keyConsumeAll();
 }
 
+static uint16_t kbKey(int page, int r, int c) { return page >= 3 ? KB_UA[page - 3][r][c] : (uint8_t)KB_EN[page][r][c]; }
+static int utf8Enc(uint16_t cp, char* o) {
+  if (cp < 0x80) { o[0] = cp; return 1; }
+  o[0] = 0xC0 | (cp >> 6); o[1] = 0x80 | (cp & 0x3F); return 2;
+}
+static void kbBackspaceOne() {
+  size_t len = strlen(kb.buf);
+  while (len && (kb.buf[len - 1] & 0xC0) == 0x80) len--;    // продовження UTF-8
+  if (len) len--;
+  kb.buf[len] = 0;
+}
+static void kbInsert(uint16_t cp) {
+  char e[3]; int n = utf8Enc(cp, e);
+  size_t len = strlen(kb.buf);
+  if (len + n < kb.cap) { memcpy(kb.buf + len, e, n); kb.buf[len + n] = 0; kb.lastTypeT = millis(); }
+}
+
+// Фізична клавіатура (Bluetooth / USB): друк прямо в поле
+static bool kbEnterPending = false;
+bool kbIsActive() { return kb.active; }
+void kbInputChar(char c) { if (kb.active) { kbInsert((uint8_t)c); audioEvent(SND_KEY); } }
+void kbInputBackspace() { if (kb.active) { kbBackspaceOne(); audioEvent(SND_KEY); } }
+void kbInputEnter() { if (kb.active) kbEnterPending = true; }
+
 static int kbSpecialStart(int k) { int s = 0; for (int i = 0; i < k; i++) s += KB_SPECIAL_W[i]; return s; }
-static int kbSpecialAt(int col) { int s = 0; for (int i = 0; i < 5; i++) { s += KB_SPECIAL_W[i]; if (col < s) return i; } return 4; }
+static int kbSpecialAt(int col) { int s = 0; for (int i = 0; i < KB_NSPEC; i++) { s += KB_SPECIAL_W[i]; if (col < s) return i; } return KB_NSPEC - 1; }
 
 KbResult kbRun() {
   if (!kb.active) return KB_CANCEL;
+  if (kbEnterPending) { kbEnterPending = false; kb.active = false; audioEvent(SND_SELECT); keyConsumeAll(); return KB_DONE; }
   const int KW = 12, KH = 8, X0 = 4, Y0 = 23;
   size_t len = strlen(kb.buf);
 
@@ -546,34 +624,31 @@ KbResult kbRun() {
   if (keyRepeat(BTN_RIGHT)) { kb.col = (kb.col + 1) % 10; audioEvent(SND_NAV); }
   if (keyRepeat(BTN_UP))    { kb.row = (kb.row + 4) % 5; audioEvent(SND_NAV); }
   if (keyRepeat(BTN_DOWN))  { kb.row = (kb.row + 1) % 5; audioEvent(SND_NAV); }
-  if (kb.row == 4) { int k = kbSpecialAt(kb.col); (void)k; }
 
   bool cancelFired;
   float holdB = uiHold(BTN_B, 700, cancelFired);
   if (cancelFired) { kb.active = false; audioEvent(SND_BACK); return KB_CANCEL; }
-  if (keyTapped(BTN_B, 280)) {
-    // коротке натискання — «стерти»; довге (700 мс) — скасувати
-    if (len) { kb.buf[len - 1] = 0; len--; audioEvent(SND_KEY); }
-  }
+  if (holdB > 0.2f) uiHoldShow(holdB, "Hold B: Cancel");
+  if (keyTapped(BTN_B, 280) && len) { kbBackspaceOne(); audioEvent(SND_KEY); }   // коротко B — стерти
   if (keyPressed(BTN_A)) {
     if (kb.row < 4) {
-      char c = KB_ROWS[kb.page][kb.row][kb.col];
-      if (c != ' ' || kb.page != 2) {
-        if (len + 1 < kb.cap) { kb.buf[len] = c; kb.buf[len + 1] = 0; len++; kb.lastTypeT = millis(); }
-        // після великої літери — назад на малі (як у телефоні)
-        if (kb.page == 1 && kb.row > 0) kb.page = 0;
-      }
+      kbInsert(kbKey(kb.page, kb.row, kb.col));
+      if (kb.page == 1) kb.page = 0;            // після великої — назад на малі (як у телефоні)
+      if (kb.page == 4) kb.page = 3;
       audioEvent(SND_KEY);
     } else {
       switch (kbSpecialAt(kb.col)) {
-        case 0: kb.page = kb.page == 1 ? 0 : 1; audioEvent(SND_KEY); break;
-        case 1: kb.page = kb.page == 2 ? 0 : 2; audioEvent(SND_KEY); break;
-        case 2: if (len + 1 < kb.cap) { kb.buf[len] = ' '; kb.buf[len + 1] = 0; } audioEvent(SND_KEY); break;
-        case 3: if (len) kb.buf[len - 1] = 0; audioEvent(SND_KEY); break;
-        case 4: kb.active = false; audioEvent(SND_SELECT); keyConsumeAll(); return KB_DONE;
+        case 0: kb.page = kb.page == 0 ? 1 : kb.page == 1 ? 0 : kb.page == 3 ? 4 : kb.page == 4 ? 3 : (kb.ua ? 3 : 0); break;
+        case 1: kb.page = kb.page == 2 ? (kb.ua ? 3 : 0) : 2; break;
+        case 2: kb.ua = !kb.ua; kb.page = kb.ua ? 3 : 0; break;
+        case 3: kbInsert(' '); break;
+        case 4: kbBackspaceOne(); break;
+        case 5: kb.active = false; audioEvent(SND_SELECT); keyConsumeAll(); return KB_DONE;
       }
+      audioEvent(SND_KEY);
     }
   }
+  len = strlen(kb.buf);
 
   // ── малювання ──────────────────────────────────────────────────────────────
   u8g2.clearBuffer();
@@ -581,20 +656,24 @@ KbResult kbRun() {
   u8g2.setDrawColor(1);
   u8g2.setFont(u8g2_font_5x7_tf);
   u8g2.drawStr(2, 7, kb.title);
-  char cnt[12]; snprintf(cnt, sizeof(cnt), "%u", (unsigned)len);
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(126 - u8g2.getStrWidth(cnt), 7, cnt);
-  // поле вводу
+  u8g2.drawStr(126 - u8g2.getStrWidth(kb.ua ? "UA" : "EN"), 7, kb.ua ? "UA" : "EN");
+  // поле вводу (UTF-8: кирилиця теж), прокручується вліво
   u8g2.drawRFrame(0, 9, 128, 12, 3);
-  char shown[72]; size_t n = len < sizeof(shown) - 1 ? len : sizeof(shown) - 1;
-  for (size_t i = 0; i < n; i++)
-    shown[i] = (kb.pass && !(i == len - 1 && millis() - kb.lastTypeT < 900)) ? '*' : kb.buf[i];
-  shown[n] = 0;
-  u8g2.setFont(u8g2_font_6x10_tf);
+  static char shown[136]; size_t si = 0;
+  for (size_t i = 0; i < len && si < sizeof(shown) - 2; ) {
+    int n = ((uint8_t)kb.buf[i] >= 0xC0) ? 2 : 1;
+    bool last = i + n >= len;
+    if (kb.pass && !(last && millis() - kb.lastTypeT < 900)) { shown[si++] = '*'; }
+    else { for (int k = 0; k < n && i + k < len; k++) shown[si++] = kb.buf[i + k]; }
+    i += n;
+  }
+  shown[si] = 0;
+  u8g2.setFont(UI_FONT);
   const char* vis = shown;
-  while (u8g2.getStrWidth(vis) > 116) vis++;        // прокрутка тексту вліво
-  u8g2.drawStr(4, 19, vis);
-  if ((millis() / 450) & 1) u8g2.drawVLine(5 + u8g2.getStrWidth(vis), 11, 8); // курсор
+  while (uiUTF8Width(vis) > 116) { vis++; while ((*vis & 0xC0) == 0x80) vis++; }
+  uiDrawUTF8(4, 18, vis);
+  if ((millis() / 450) & 1) u8g2.drawVLine(5 + uiUTF8Width(vis), 11, 8);
   // курсор клавіатури (пружина)
   float tx, tw;
   if (kb.row < 4) { tx = kb.col; tw = 1; }
@@ -605,31 +684,28 @@ KbResult kbRun() {
   int sx = X0 + (int)roundf(kb.cx * KW), sy = Y0 + (int)roundf(kb.cy * KH);
   u8g2.drawRBox(sx - 1, sy - 1, (int)roundf(kb.cw * KW) + 1, KH + 1, 2);
   // клавіші
-  u8g2.setFont(u8g2_font_5x7_tf);
+  u8g2.setFont(u8g2_font_5x7_t_cyrillic);
   for (int r = 0; r < 4; r++)
     for (int c = 0; c < 10; c++) {
-      char s[2] = {KB_ROWS[kb.page][r][c], 0};
+      char s[3] = {0}; utf8Enc(kbKey(kb.page, r, c), s);
       int x = X0 + c * KW, y = Y0 + r * KH;
-      bool on = (r == kb.row && c == kb.col);
-      u8g2.setDrawColor(on ? 0 : 1);
-      u8g2.drawStr(x + 3, y + 7, s);
+      u8g2.setDrawColor(r == kb.row && c == kb.col ? 0 : 1);
+      uiDrawUTF8(x + 3, y + 7, s);
     }
-  static const char* const SP[5] = {"Aa", "#+", "space", "<", "OK"};
-  for (int k = 0; k < 5; k++) {
+  static const char* const SP[6] = {"Aa", "#+", "UA", "space", "<", "OK"};
+  u8g2.setFont(u8g2_font_4x6_tf);
+  for (int k = 0; k < KB_NSPEC; k++) {
     int x = X0 + kbSpecialStart(k) * KW, w = KB_SPECIAL_W[k] * KW, y = Y0 + 4 * KH;
     bool on = (kb.row == 4 && kbSpecialAt(kb.col) == k);
     u8g2.setDrawColor(on ? 0 : 1);
     const char* lbl = SP[k];
-    if (k == 0 && kb.page == 1) lbl = "aA";
+    if (k == 2) lbl = kb.ua ? "EN" : "UA";
     if (k == 1 && kb.page == 2) lbl = "ab";
-    u8g2.setFont(u8g2_font_4x6_tf);
     u8g2.drawStr(x + (w - u8g2.getStrWidth(lbl)) / 2, y + 6, lbl);
     u8g2.setDrawColor(1);
-    if (!on && k < 4) u8g2.drawVLine(x + w - 1, y + 1, KH - 2);
+    if (!on && k < KB_NSPEC - 1) u8g2.drawVLine(x + w - 1, y + 1, KH - 2);
   }
   u8g2.setDrawColor(1);
-  // утримання B — смуга скасування
-  if (holdB > 0.2f) uiHoldShow(holdB, "Hold B: Cancel");
   u8g2.sendBuffer();
   return KB_RUNNING;
 }

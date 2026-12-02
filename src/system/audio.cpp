@@ -1,5 +1,6 @@
 // Voltix — звукова система (див. audio.h)
 #include "audio.h"
+#include "settings.h"
 #include <LittleFS.h>
 #include <driver/i2s.h>
 #include <freertos/FreeRTOS.h>
@@ -221,7 +222,8 @@ void audioBegin() {
 
 void audioSetVolume(uint8_t v) { vol = v > 5 ? 5 : v; }
 uint8_t audioVolume() { return vol; }
-void audioSetOutput(AudioOut o) { out = o; }
+// буззер і AUX на одному піні (Ultra) не можуть грати разом — тоді «Both» = AUX
+void audioSetOutput(AudioOut o) { out = (o == AUDIO_OUT_BOTH && buzPinV == auxPinV) ? AUDIO_OUT_AUX : o; }
 AudioOut audioOutput() { return out; }
 void audioSetPins(uint8_t b, uint8_t a) {
   if (buzAttached && b != buzPinV) { ledcWrite(BUZ_CH, 0); }
@@ -229,15 +231,18 @@ void audioSetPins(uint8_t b, uint8_t a) {
   if (a != auxPinV) { bool was = auxOn; if (was) auxStop(); auxPinV = a; }
 }
 
+bool isGameMode();
+static bool gameMuted() { return !vs.gameSound && isGameMode(); }   // «Game sounds» у налаштуваннях
+
 void audioTone(uint16_t f, uint16_t ms) {
-  if (!q || vol == 0 || ms == 0) return;
+  if (!q || vol == 0 || ms == 0 || gameMuted()) return;
   Note n = {f, ms};
   xQueueSend(q, &n, 0);
 }
 void audioRest(uint16_t ms) { if (q && ms) { Note n = {0, ms}; xQueueSend(q, &n, 0); } }
 void audioStop() { stopReq = true; }
 bool audioBusy() { return busyFlag || (q && uxQueueMessagesWaiting(q)); }
-void audioHold(uint16_t f) { holdFreq = (vol ? f : 0); }
+void audioHold(uint16_t f) { holdFreq = (vol && !gameMuted() ? f : 0); }
 
 // ── WAV API ──────────────────────────────────────────────────────────────────
 bool audioPlayWav(const char* path) {

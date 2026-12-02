@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Voltix — конвертер файлів для приставки (консольний; є і веб-версія в tools/converter.html).
+"""GameOS — конвертер картинок і відео для приставки Voltix (є і веб-версія: tools/converter.html).
 
-  python3 tools/convert.py image фото.jpg -o фото.vxi [--dither fs|atkinson|bayer|none] [--invert]
-  python3 tools/convert.py video кліп.gif -o кліп.vxv [--fps 15]        (GIF / анімований WebP)
-  python3 tools/convert.py frames кадри/*.png -o кліп.vxv [--fps 15]    (для відео: ffmpeg -i in.mp4 -vf fps=15 кадри/%04d.png)
+  python3 tools/convert.py фото.jpg                    → фото.vxi (картинка 128×64, 1 біт)
+  python3 tools/convert.py кліп.mp4 --fps 12           → кліп.vxv (відео; mp4/mov/avi/mkv/webm — через ffmpeg)
+  python3 tools/convert.py анімація.gif                → анімація.vxv
+  python3 tools/convert.py *.jpg *.png                 → кілька файлів одразу
+  python3 tools/convert.py кліп.mp4 --send 192.168.1.37  → одразу залити на приставку (Wi-Fi, веб-меню)
 
-Потрібен Pillow (pip install pillow). Формати описані в docs/FORMATS.md.
+  --dither fs|atkinson|bayer|none   візерунок відтінків (за замовчуванням: фото — fs, відео — bayer)
+  --mode fit|fill|stretch           вписати / заповнити (обрізати) / розтягнути
+  --invert                          інвертувати;  --start 5 --len 20  уривок відео (секунди)
+
+Потрібен Pillow (pip install pillow); для mp4 тощо — ffmpeg. Формати: docs/FORMATS.md.
 """
-import argparse, struct, sys
+import argparse, os, shutil, struct, subprocess, sys, tempfile, uuid, urllib.request
 
 try:
     from PIL import Image, ImageOps, ImageSequence
@@ -112,27 +118,80 @@ def vxv(frames, fps=15, method="bayer", invert=False, keyframe_every=30):
     return b"VXV1" + struct.pack("<HHBBI", w, h, fps, 0, n) + bytes(out)
 
 
+VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".flv", ".wmv", ".mpg", ".mpeg", ".3gp"}
+
+
+def video_frames_ffmpeg(path, fps, start=None, length=None):
+    """Кадри відео через ffmpeg (вже зменшені до 128×64 з полями чи обрізкою робить fit)."""
+    if not shutil.which("ffmpeg"):
+        sys.exit("Для відео потрібен ffmpeg (Arch: sudo pacman -S ffmpeg; Ubuntu: sudo apt install ffmpeg)")
+    tmp = tempfile.mkdtemp(prefix="gameos_")
+    cmd = ["ffmpeg", "-loglevel", "error"]
+    if start: cmd += ["-ss", str(start)]
+    cmd += ["-i", path]
+    if length: cmd += ["-t", str(length)]
+    cmd += ["-vf", f"fps={fps},scale=256:-1", os.path.join(tmp, "%05d.png")]
+    subprocess.run(cmd, check=True)
+    names = sorted(os.listdir(tmp))
+    frames = [Image.open(os.path.join(tmp, n)).copy() for n in names]
+    shutil.rmtree(tmp, ignore_errors=True)
+    return frames
+
+
+def send(host, path, folder):
+    """Залити файл на приставку через веб-меню (POST /api/fs/upload)."""
+    b = uuid.uuid4().hex
+    data = open(path, "rb").read()
+    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{os.path.basename(path)}\"\r\n"
+            f"Content-Type: application/octet-stream\r\n\r\n").encode() + data + f"\r\n--{b}--\r\n".encode()
+    url = f"http://{host}/api/fs/upload?path={folder}"
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        print(f"  → {host}{folder}/{os.path.basename(path)} ({r.status})")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("kind", choices=["image", "video", "frames"])
-    ap.add_argument("inputs", nargs="+")
-    ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("inputs", nargs="+", help="файли (або старий синтаксис: image|video|frames файли)")
+    ap.add_argument("-o", "--out", help="вихідний файл (для одного входу)")
     ap.add_argument("--dither", default=None, choices=["fs", "atkinson", "bayer", "none"])
     ap.add_argument("--invert", action="store_true")
-    ap.add_argument("--fps", type=int, default=15)
-    ap.add_argument("--mode", default="fit", choices=["fit", "fill", "stretch"])
+    ap.add_argument("--fps", type=int, default=12)
+    ap.add_argument("--mode", default=None, choices=["fit", "fill", "stretch"])
+    ap.add_argument("--start", type=float, default=None)
+    ap.add_argument("--len", type=float, default=None)
+    ap.add_argument("--send", metavar="IP", help="IP приставки або gameos.local — залити одразу")
     a = ap.parse_args()
-    if a.kind == "image":
-        data = vxi(Image.open(a.inputs[0]), a.dither or "fs", a.invert, a.mode)
-    elif a.kind == "video":
-        im = Image.open(a.inputs[0])
-        frames = [f.copy() for f in ImageSequence.Iterator(im)]
-        data = vxv(frames, a.fps, a.dither or "bayer", a.invert)
-    else:
-        frames = [Image.open(p) for p in sorted(a.inputs)]
-        data = vxv(frames, a.fps, a.dither or "bayer", a.invert)
-    open(a.out, "wb").write(data)
-    print(f"{a.out}: {len(data)} байт")
+    ins = a.inputs
+    kind = None
+    if ins[0] in ("image", "video", "frames"):
+        kind, ins = ins[0], ins[1:]
+    if kind == "frames":
+        frames = [Image.open(p) for p in sorted(ins)]
+        out = a.out or "video.vxv"
+        open(out, "wb").write(vxv(frames, a.fps, a.dither or "bayer", a.invert))
+        print(out); return
+    for path in ins:
+        ext = os.path.splitext(path)[1].lower()
+        is_video = kind == "video" or ext in VIDEO_EXT
+        if not is_video and ext in (".gif", ".webp"):
+            try: is_video = getattr(Image.open(path), "n_frames", 1) > 1
+            except Exception: pass
+        out = a.out if (a.out and len(ins) == 1) else os.path.splitext(path)[0] + (".vxv" if is_video else ".vxi")
+        if is_video:
+            if ext in VIDEO_EXT:
+                frames = video_frames_ffmpeg(path, a.fps, a.start, a.len)
+            else:
+                frames = [f.copy() for f in ImageSequence.Iterator(Image.open(path))]
+            data = vxv(frames, a.fps, a.dither or "bayer", a.invert)
+            folder = "/video"
+        else:
+            data = vxi(Image.open(path), a.dither or "fs", a.invert, a.mode or "fit")
+            folder = "/images"
+        open(out, "wb").write(data)
+        print(f"{path} → {out}: {len(data) // 1024} КБ" + (f", {len(frames)} кадрів" if is_video else ""))
+        if a.send:
+            send(a.send, out, folder)
 
 
 if __name__ == "__main__":
