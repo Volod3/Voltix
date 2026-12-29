@@ -40,6 +40,29 @@ void VoltixDisplay::sendBuffer() {
   if (now - fpsT >= 1000) { fpsValue = fpsCount > 255 ? 255 : fpsCount; fpsCount = 0; fpsT = now; }
 }
 
+// Кадр одразу з емулятора: u8g2 ділить передачу на пакети по 32 байти (+ окремі команди на кожну плитку),
+// через що повний кадр займав ~70 мс. Тут — по сторінці: 3 байти команд і 2 пакети по 64 байти даних.
+void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
+  uint8_t addr = getU8x8()->i2c_address >> 1;
+  if (!addr) addr = 0x3C;
+  for (uint8_t page = 0; page < 8; page++) {
+    const uint8_t* row = frame + page * 128;
+    uint8_t* srow = shadow + page * 128;
+    if (shadowValid && !memcmp(row, srow, 128)) continue;
+    Wire.beginTransmission(addr);
+    Wire.write((uint8_t)0x00); Wire.write((uint8_t)(0xB0 | page)); Wire.write((uint8_t)0x02); Wire.write((uint8_t)0x10);   // SH1106: зсув колонок на 2
+    Wire.endTransmission(true);
+    for (uint8_t h = 0; h < 2; h++) {
+      Wire.beginTransmission(addr);
+      Wire.write((uint8_t)0x40); Wire.write(row + h * 64, 64);
+      Wire.endTransmission(true);
+    }
+    memcpy(srow, row, 128);
+  }
+  shadowValid = true;
+  seq++; frames++;
+}
+
 void VoltixDisplay::sendBufferFull() {
   U8G2::sendBuffer();
   memcpy(shadow, getBufferPtr(), 1024);

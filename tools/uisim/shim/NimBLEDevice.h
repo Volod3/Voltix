@@ -4,6 +4,7 @@
 #include <string>
 typedef int esp_power_level_t;
 #define ESP_PWR_LVL_P9 9
+#define ESP_PWR_LVL_P3 3
 extern volatile bool emuBleConnected;
 struct ble_gap_conn_desc { uint8_t peer_id_addr[7]; };
 class NimBLEAddress { public: NimBLEAddress() {} NimBLEAddress(const uint8_t*) {} std::string toString() const { return "4c:8d:79:12:34:56"; } };
@@ -24,6 +25,9 @@ class NimBLEScan {
  public: NimBLEAdvertisedDeviceCallbacks* cb = nullptr;
   void setAdvertisedDeviceCallbacks(NimBLEAdvertisedDeviceCallbacks* c, bool = false) { cb = c; }
   void setActiveScan(bool) {}
+  void setInterval(uint16_t) {}
+  void setWindow(uint16_t) {}
+  void setMaxResults(uint8_t) {}
   bool start(uint32_t, void (*done)(NimBLEScanResults), bool = false) { NimBLEAdvertisedDevice d; if (cb) cb->onResult(&d); if (done) done(NimBLEScanResults()); return true; }
   void stop() {}
 };
@@ -39,4 +43,5 @@ class NimBLEDevice {
   static NimBLEAdvertising* getAdvertising() { static NimBLEAdvertising a; return &a; }
   static NimBLEScan* getScan() { static NimBLEScan s; return &s; }
   static void startAdvertising() {}
+  static bool getInitialized() { return srv() != nullptr; }
 };

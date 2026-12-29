@@ -177,11 +177,82 @@ const int settingsSize = 4;
 const char* settingNames[] = {"BRIGHTNESS", "VIBRATION", "BATTERY CALIB"};
 const int settingsSize = 3;
 #endif
-const char* ledColorNames[] = {"RAINBOW","OCEAN","FIRE","AURORA","PULSE","RED","GREEN","BLUE","YELLOW","CYAN","MAGENTA","WHITE"};
-const uint8_t ledColorR[] = { 0, 0,255, 0, 0,255, 0, 0,255, 0,255,255};
-const uint8_t ledColorG[] = { 0,160, 60,200, 0, 0,255, 0,255,255, 0,255};
-const uint8_t ledColorB[] = { 0,255, 0,180,255, 0, 0,255, 0,255,255,255};
-const int ledColorCount = 12;
+const char* ledColorNames[] = {"RAINBOW","OCEAN","FIRE","AURORA","PULSE","RED","GREEN","BLUE","YELLOW","CYAN","MAGENTA","WHITE",
+  "PLASMA","POLICE","STORM","CANDLE","DISCO","HEART","SUNSET","MATRIX","ICE","STROBE"};
+const uint8_t ledColorR[] = { 0, 0,255, 0, 0,255, 0, 0,255, 0,255,255, 0,0,0,0,0,0,0,0,0,0};
+const uint8_t ledColorG[] = { 0,160, 60,200, 0, 0,255, 0,255,255, 0,255, 0,0,0,0,0,0,0,0,0,0};
+const uint8_t ledColorB[] = { 0,255, 0,180,255, 0, 0,255, 0,255,255,255, 0,0,0,0,0,0,0,0,0,0};
+extern const int ledColorCount;   // без цього const мав би внутрішнє зв'язування і web.cpp/settings не побачили б його
+const int ledColorCount = 22;
+
+// ── Нові ефекти RGB-світлодіода (індекси 12..21) ─────────────────────────────
+// Кожен рахується від часу now, тож не залежить від частоти кадрів. Яскравістю керує
+// strip.setBrightness(ledBrightness) — повзунок у Settings → LED працює на всі ефекти.
+static inline uint8_t _fxHash8(uint32_t x) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x *= 2654435761u; return (uint8_t)(x >> 24); }
+uint32_t ledFxExtra(int idx, uint32_t now) {
+#if CFG_USE_NEOPIXEL
+  switch (idx) {
+    case 12: {   // PLASMA — три хвилі, що перетікають кольором
+      float a = sinf(now / 900.0f), b = sinf(now / 1400.0f + 2.0f), c = sinf(now / 2300.0f + 4.0f);
+      uint16_t h = (uint16_t)((a + b + c + 3.0f) * 7800.0f);
+      return strip.gamma32(strip.ColorHSV(h, 255, (uint8_t)(150 + 100 * sinf(now / 450.0f))));
+    }
+    case 13: {   // POLICE — подвійний червоний і подвійний синій спалах
+      uint8_t p = (now / 70) % 16;
+      if (p == 0 || p == 2) return strip.Color(255, 0, 0);
+      if (p == 8 || p == 10) return strip.Color(0, 0, 255);
+      return 0;
+    }
+    case 14: {   // STORM — темна хмара і блискавки
+      uint32_t slot = now / 55; uint8_t h = _fxHash8(slot / 9);
+      bool bolt = h < 40 && (slot % 9) < 3 + (h & 3) && ((slot % 9) & 1) == 0;
+      if (bolt) return strip.Color(235, 235, 255);
+      float t = 0.5f + 0.5f * sinf(now / 700.0f);
+      return strip.gamma32(strip.Color(10 + t * 20, 0, 40 + t * 70));
+    }
+    case 15: {   // CANDLE — тепле живе мерехтіння
+      uint8_t n = _fxHash8(now / 70);
+      float f = 0.55f + 0.25f * sinf(now / 330.0f) + n / 900.0f;
+      return strip.gamma32(strip.Color((uint8_t)constrain(255 * f, 0, 255), (uint8_t)constrain(95 * f, 0, 255), (uint8_t)(8 * f)));
+    }
+    case 16: {   // DISCO — різкі зміни кольору в ритм
+      uint32_t beat = now / 130;
+      uint16_t h = (uint16_t)(_fxHash8(beat) * 257);
+      float k = 1.0f - ((now % 130) / 130.0f) * 0.7f;
+      return strip.gamma32(strip.ColorHSV(h, 255, (uint8_t)(255 * k)));
+    }
+    case 17: {   // HEART — серцебиття: два удари і пауза
+      uint32_t tp = now % 1100; float v = 0;
+      if (tp < 140) v = sinf(tp / 140.0f * 3.1416f);
+      else if (tp > 220 && tp < 400) v = 0.7f * sinf((tp - 220) / 180.0f * 3.1416f);
+      return strip.gamma32(strip.Color((uint8_t)(255 * v), (uint8_t)(10 * v), (uint8_t)(25 * v)));
+    }
+    case 18: {   // SUNSET — повільний перехід червоний → помаранчевий → рожевий → фіолетовий
+      float t = 0.5f + 0.5f * sinf(now / 2600.0f);
+      uint16_t h = (uint16_t)(t < 0.5f ? t * 2 * 4500 : 4500 + (t - 0.5f) * 2 * 50000);
+      if (t > 0.5f) h = (uint16_t)(60000 + (t - 0.5f) * 2 * 5000);
+      return strip.gamma32(strip.ColorHSV(h, 235, (uint8_t)(120 + 120 * t)));
+    }
+    case 19: {   // MATRIX — зелений дощ з яскравими краплями
+      uint8_t n = _fxHash8(now / 60);
+      if (n > 225) return strip.Color(190, 255, 190);
+      float t = 0.4f + 0.3f * sinf(now / 260.0f);
+      return strip.gamma32(strip.Color(0, (uint8_t)(255 * t), (uint8_t)(30 * t)));
+    }
+    case 20: {   // ICE — холодне мерехтіння
+      uint8_t n = _fxHash8(now / 90);
+      float t = 0.45f + 0.35f * sinf(now / 600.0f);
+      uint8_t w = n > 215 ? 200 : 0;
+      return strip.gamma32(strip.Color(w, (uint8_t)(120 * t) + w / 2, (uint8_t)(255 * t) + w / 4));
+    }
+    case 21: {   // STROBE — швидкий стробоскоп із кольором, що крутиться
+      if ((now / 40) & 1) return 0;
+      return strip.gamma32(strip.ColorHSV((uint16_t)(now * 20), 200, 255));
+    }
+  }
+#endif
+  return 0;
+}
 int ledColorIndex = 1; // 0=RAINBOW, 1=OCEAN за замовч.
 int settingsPage = 0; // 0=сторінка1, 1=сторінка2(LED COLOR)
 int webLedMode = -1;
@@ -1029,6 +1100,31 @@ static void irSendSIRC(uint32_t code, uint8_t bits) {
  }
  irSpace(40000);
  if(builtinPin<40 && !irD2Locked) digitalWrite(builtinPin, builtinLedEnabled?HIGH:LOW);
+}
+
+// ── Нові ІЧ-екрани (system/ir.cpp) передають через те саме залізо, що й ТВ-вимикач ─────────────
+// Несуча 36/38/40 кГц — апаратний LEDC (стабільна навіть під Wi-Fi, Bluetooth і звуком), а
+// светодіод D2 повторює кожен імпульс (irMark/irSpace). Раніше ір.cpp модулював програмно —
+// це ламалося, коли паралельно працювали Wi-Fi/BLE/звук, і пульт «не реагував».
+void irTxBegin(uint32_t hz) {
+ if (builtinPin < 40 && !irD2Locked && builtinPin != irPin) { ledcDetachPin(builtinPin); pinMode(builtinPin, OUTPUT); digitalWrite(builtinPin, LOW); }
+ tvb_setCarrier(hz ? hz : 38000);
+ ledc_channel_config_t ch = {};
+ ch.speed_mode = LEDC_LOW_SPEED_MODE; ch.channel = LEDC_CHANNEL_0; ch.timer_sel = LEDC_TIMER_0;
+ ch.gpio_num = irPin; ch.duty = 0; ch.hpoint = 0;
+ ledc_channel_config(&ch);
+}
+void irTxEnd() {
+ ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
+ ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+ if (builtinPin < 40 && !irD2Locked && builtinPin != irPin) digitalWrite(builtinPin, LOW);   // далі ефект D2 продовжить applyBuiltinLed()
+}
+// Короткий спалах D2 (приймач: «щось ухопив»)
+void irMirrorD2(bool on) {
+ if (builtinPin >= 40 || irD2Locked || builtinPin == irPin) return;
+ if (toolMode == TOOL_LED2 || toolMode == TOOL_SERVO || toolMode == TOOL_LED) return;
+ if (toolMode == TOOL_GPIO16 && extraPin == builtinPin) return;
+ ledcDetachPin(builtinPin); pinMode(builtinPin, OUTPUT); digitalWrite(builtinPin, on ? HIGH : LOW);
 }
 
 // ── IR Receiver — один глобальний об'єкт, ніколи не видаляється ─────────────
@@ -2015,19 +2111,19 @@ void handleLedTool() {
 
  if(btn(BTN_LEFT) && now-lk>180) {
  ledColorIndex=(ledColorIndex-1+ledColorCount)%ledColorCount;
- wsTarget = ledEnabled ? 255.0f : 0.0f;
+ wsTarget = ledEnabled ? (float)ledBrightness : 0.0f;
  userLedLocked = true; // тримати цей ефект скрізь
  saveSettings(); lk=now;
  }
  if(btn(BTN_RIGHT) && now-lk>180) {
  ledColorIndex=(ledColorIndex+1)%ledColorCount;
- wsTarget = ledEnabled ? 255.0f : 0.0f;
+ wsTarget = ledEnabled ? (float)ledBrightness : 0.0f;
  userLedLocked = true; // тримати цей ефект скрізь
  saveSettings(); lk=now;
  }
  if(btn(BTN_A) && now-lk>200) {
  ledEnabled=!ledEnabled;
- wsTarget = ledEnabled ? 255.0f : 0.0f;
+ wsTarget = ledEnabled ? (float)ledBrightness : 0.0f;
  saveSettings(); lk=now;
  }
  if(btn(BTN_UP) && now-lk>200) {
@@ -2078,6 +2174,7 @@ void handleLedTool() {
  float s=0.5f+0.5f*sinf(t/500.0f);
  c=strip.Color(0,0,(uint8_t)(s*255)); break; }
  default: {
+ if (ledColorIndex >= 12) { c = ledFxExtra(ledColorIndex, t); break; }
  int i=ledColorIndex-5; if(i<0)i=0;
  const uint8_t rs[]={255,0,0,255,0,255,255};
  const uint8_t gs[]={0,255,0,255,255,0,255};
@@ -3147,7 +3244,7 @@ static void serialDiagnostics() {
   // ── LittleFS ───────────────────────────────────────────────────────────────
   if (diagLfsOk) {
     snprintf(val, sizeof(val), "%lu KB used / %lu KB total",
-             LittleFS.usedBytes()/1024, LittleFS.totalBytes()/1024);
+             fsUsedCached()/1024, LittleFS.totalBytes()/1024);
     _modOk("LittleFS", val);
   } else {
     _modFail("LittleFS", "mount failed — flash error?");
@@ -3603,7 +3700,8 @@ void applyMenuLed() {
     case 3: { s=0.55f+0.45f*sinf(now/1800.0f); h=(uint16_t)(38000+s*10000);
      c=strip.gamma32(strip.ColorHSV(h,255,(uint8_t)(50+s*150))); break; }
     case 4: { c=strip.Color(0,0,(uint8_t)(30+100*fabsf(sinf(now/700.0f))+20)); break; }
-    default: { s=0.55f+0.45f*sinf(now/1500.0f); uint8_t br=(uint8_t)(40+s*140);
+    default: { if (ledColorIndex >= 12) { c = ledFxExtra(ledColorIndex, now); break; }
+     s=0.55f+0.45f*sinf(now/1500.0f); uint8_t br=(uint8_t)(40+s*140);
      r=(uint8_t)(ledColorR[ledColorIndex]*br/255);
      g=(uint8_t)(ledColorG[ledColorIndex]*br/255);
      b=(uint8_t)(ledColorB[ledColorIndex]*br/255);
@@ -3622,7 +3720,8 @@ void applyMenuLed() {
    case 3: { float _fs=0.55f+0.45f*sinf(now/1800.0f);
     c=strip.gamma32(strip.ColorHSV((uint16_t)(38000+_fs*10000),255,(uint8_t)(50+_fs*150))); break; }
    case 4: { c=strip.Color(0,0,(uint8_t)(30+100*fabsf(sinf(now/700.0f)))); break; }
-   default: { float _fs=0.55f+0.45f*sinf(now/1500.0f); uint8_t _br=(uint8_t)(40+_fs*140);
+   default: { if (ledColorIndex >= 12) { c = ledFxExtra(ledColorIndex, now); break; }
+    float _fs=0.55f+0.45f*sinf(now/1500.0f); uint8_t _br=(uint8_t)(40+_fs*140);
     c=strip.Color((uint8_t)(ledColorR[ledColorIndex]*_br/255),
                   (uint8_t)(ledColorG[ledColorIndex]*_br/255),
                   (uint8_t)(ledColorB[ledColorIndex]*_br/255)); break; }

@@ -70,7 +70,7 @@ inline double ledcWriteTone(int, double f) { return f; }
 inline double ledcChangeFrequency(int, double f, int) { return f; }
 
 void simRestart();
-class EspClass { public: uint32_t getFreeHeap() { return 187 * 1024; } uint32_t getHeapSize() { return 300 * 1024; } void restart() { simRestart(); }
+class EspClass { public: uint32_t getFreeHeap() { return 187 * 1024; } uint32_t getMaxAllocHeap() { return 110 * 1024; } uint32_t getHeapSize() { return 300 * 1024; } void restart() { simRestart(); }
   uint32_t getFlashChipSize() { return 4 << 20; } uint32_t getCpuFreqMHz() { return 240; }
   uint32_t getSketchSize() { return 1708593; } uint32_t getFreeSketchSpace() { return 1966080 - 1708593; }
   uint32_t getPsramSize() { return 0; } uint32_t getFreePsram() { return 0; } const char* getChipModel() { return "ESP32-D0WDQ6"; } };
@@ -95,6 +95,7 @@ class String {
   String(float v, int d = 2) { char b[32]; snprintf(b, 32, "%.*f", d, v); s = b; }
   const char* c_str() const { return s.c_str(); }
   unsigned length() const { return s.size(); }
+  bool reserve(unsigned n) { s.reserve(n); return true; }
   String& operator+=(const String& o) { s += o.s; return *this; }
   String& operator+=(const char* o) { s += o; return *this; }
   String& operator+=(char c) { s += c; return *this; }

@@ -1,6 +1,7 @@
 // Voltix — мережа (див. net.h)
 #include "../voltix.h"
 #include "net.h"
+#include "blehost.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -18,17 +19,20 @@ static char curSsid[33] = "", pendPass[65] = "";
 static uint32_t connT = 0;
 static bool saveOnSuccess = false;
 static bool scanning = false;
+static int scanPass = 0, scanRetries = 0;
+static const int SCAN_PASSES = 2;
+static const uint32_t SCAN_MS_PER_CH = 300;
 static int scanCount = -1;
 static uint32_t scanT = 0;
-static NetAP aps[24];
+static NetAP aps[32];
 static bool timeStarted = false;
 
 static void applyMode() {
   wifi_mode_t m = radioOn && apOn ? WIFI_AP_STA : radioOn ? WIFI_STA : apOn ? WIFI_AP : WIFI_OFF;
   if (WiFi.getMode() != m) WiFi.mode(m);
   if (m != WIFI_OFF) {
-    WiFi.setSleep(false);                 // без енергозбереження — веб-меню відповідає швидше
-    esp_wifi_set_ps(WIFI_PS_NONE);
+    // без енергозбереження веб-меню відповідає швидше, але разом з Bluetooth потрібен MIN_MODEM
+    esp_wifi_set_ps(bleStackUp() ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
   }
   wifiEnabled = radioOn || apOn;
 }
@@ -70,8 +74,9 @@ void netLoop() {
   if (scanning) {
     int n = WiFi.scanComplete();
     if (n >= 0) {
-      int k = 0;
-      for (int i = 0; i < n && k < 24; i++) {
+      // кожен прохід доповнює список: слабкі мережі, що не встигли відповісти в першому, з'являються в другому
+      int k = scanPass == 0 ? 0 : max(0, scanCount);
+      for (int i = 0; i < n && k < 32; i++) {
         String s = WiFi.SSID(i);
         if (!s.length()) continue;                       // приховані мережі не показуємо
         bool dup = false;                                // одна назва — один рядок (найсильніший)
@@ -87,9 +92,13 @@ void netLoop() {
       for (int i = 1; i < k; i++) for (int j = i; j > 0 && aps[j].rssi > aps[j - 1].rssi; j--) std::swap(aps[j], aps[j - 1]);
       scanCount = k; scanT = millis();
       WiFi.scanDelete();
-      scanning = false;
+      if (++scanPass < SCAN_PASSES) WiFi.scanNetworks(true, false, false, SCAN_MS_PER_CH);   // ще один прохід
+      else scanning = false;
     } else if (n == WIFI_SCAN_FAILED) {
-      scanning = false; scanCount = 0;
+      // радіо зайняте (наприклад, якраз підключаємось) — пробуємо ще раз, старий список не стираємо
+      static uint32_t retryT = 0;
+      if (scanRetries < 3) { if (millis() - retryT > 600) { retryT = millis(); scanRetries++; WiFi.scanNetworks(true, false, false, SCAN_MS_PER_CH); } }
+      else { scanning = false; if (scanCount < 0) scanCount = 0; }
     }
   }
 
@@ -133,7 +142,9 @@ bool netRadioOn() { return radioOn; }
 void netScanStart() {
   if (scanning) return;
   if (!radioOn) netSetRadio(true);
-  WiFi.scanNetworks(true, false, false, 120);
+  // 300 мс на канал (роутери шлють «маячок» раз на ~100 мс) і два проходи — ~8 с, зате бачимо майже все
+  scanPass = 0; scanRetries = 0;
+  WiFi.scanNetworks(true, false, false, SCAN_MS_PER_CH);
   scanning = true;
 }
 bool netScanning() { return scanning; }

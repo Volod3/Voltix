@@ -92,10 +92,11 @@ static uint16_t wavCh = 1, wavBits = 16;
 static uint32_t wavRate = 22050, wavDataLen = 0, wavDataStart = 0;
 static volatile uint32_t wavPlayed = 0; // байтів даних
 
-static bool wavOpen(const char* path) {
+static bool wavOpen(const char* path, uint32_t base = 0) {
   if (wav) wav.close();
   wav = LittleFS.open(path, "r");
   if (!wav) return false;
+  if (base) wav.seek(base);                 // WAV може лежати всередині іншого файлу (звук у .vxv)
   uint8_t h[12];
   if (wav.read(h, 12) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) { wav.close(); return false; }
   bool fmtOk = false;
@@ -250,6 +251,18 @@ bool audioPlayWav(const char* path) {
   audioStop();
   vTaskDelay(pdMS_TO_TICKS(30));   // дати задачі закрити попередній файл
   if (!wavOpen(path)) return false;
+  wavOn = true;
+  return true;
+}
+// Те саме, але з довільного місця (для перемотки відео зі звуком)
+bool audioPlayWavAt(const char* path, uint32_t startMs, uint32_t base) {
+  if (!wantAux()) return false;
+  audioStop();
+  vTaskDelay(pdMS_TO_TICKS(30));
+  if (!wavOpen(path, base)) return false;
+  uint32_t fb = (wavBits / 8) * wavCh, off = (uint32_t)((uint64_t)startMs * wavRate / 1000) * fb;
+  if (off >= wavDataLen) { wav.close(); return false; }
+  wav.seek(wavDataStart + off); wavPlayed = off;
   wavOn = true;
   return true;
 }

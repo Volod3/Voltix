@@ -98,15 +98,24 @@ float easeOutCubic(float t) { t = constrain(t, 0.0f, 1.0f); float u = 1 - t; ret
 float easeOutBack(float t) { t = constrain(t, 0.0f, 1.0f); const float c1 = 1.70158f, c3 = c1 + 1; float u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; }
 float easeInOutQuad(float t) { t = constrain(t, 0.0f, 1.0f); return t < 0.5f ? 2 * t * t : 1 - powf(-2 * t + 2, 2) / 2; }
 
+// LittleFS::usedBytes() обходить усю файлову систему (десятки–сотні мс) — у кадрі малювання це давало лаги.
+// Кеш на 2 с; fsInvalidate() скидає його після запису/видалення.
+static size_t fsUsedC = 0; static uint32_t fsUsedT = 0; static bool fsUsedOk = false;
+size_t fsUsedCached() { if (!fsUsedOk || millis() - fsUsedT > 2000) { fsUsedC = LittleFS.usedBytes(); fsUsedT = millis(); fsUsedOk = true; } return fsUsedC; }
+size_t fsFreeCached() { size_t t = LittleFS.totalBytes(), u = fsUsedCached(); return t > u ? t - u : 0; }
+void fsInvalidate() { fsUsedOk = false; }
+
 uint32_t gameTickMs(uint32_t base) {
   static const float mul[3] = {1.25f, 1.0f, 0.8f};   // Relaxed / Normal / Fast
   return (uint32_t)(base * mul[vs.gameSpeed > 2 ? 1 : vs.gameSpeed] + 0.5f);
 }
 
+bool arduboyRunning();
 void frameLimiter(bool gamePace) {
   static uint32_t last = 0;
   uint32_t target;
-  if (gamePace) target = gameTickMs(33);
+  if (arduboyRunning()) target = 8;       // емулятор Arduboy сам тримає темп гри; екран оновлюємо щойно є новий кадр
+  else if (gamePace) target = gameTickMs(33);
   else target = vs.fpsCap == 0 ? 33 : vs.fpsCap == 1 ? 16 : 0;
   uint32_t el = millis() - last;
   if (el < target) vTaskDelay(pdMS_TO_TICKS(target - el));
@@ -136,10 +145,25 @@ static uint16_t utf8Next(const char*& p) {
   if ((c & 0xF0) == 0xE0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80) { uint16_t v = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F); p += 2; return v; }
   return '?';
 }
+// Чи є гліф у поточному шрифті. u8g2_IsGlyph шукає лінійно по всьому шрифту — на кожен символ
+// кожного кадру це і було причиною лагів у списках із текстом. Для 8 українських літер результат
+// кешуємо на шрифт, а для звичайної кирилиці/ASCII пошук не потрібен узагалі.
+static bool glyphOk(uint16_t cp) {
+  if (cp < 0x80) return true;
+  static const uint8_t* cf = nullptr; static uint8_t cache = 0, known = 0;
+  const uint8_t* f = u8g2.getU8g2()->font;
+  if (f != cf) { cf = f; cache = 0; known = 0; }
+  int bit = -1;
+  switch (cp) { case 0x456: bit = 0; break; case 0x457: bit = 1; break; case 0x454: bit = 2; break; case 0x491: bit = 3; break;
+                case 0x406: bit = 4; break; case 0x407: bit = 5; break; case 0x404: bit = 6; break; case 0x490: bit = 7; break; }
+  if (bit < 0) return u8g2_IsGlyph(u8g2.getU8g2(), cp);
+  if (!(known & (1 << bit))) { known |= 1 << bit; if (u8g2_IsGlyph(u8g2.getU8g2(), cp)) cache |= 1 << bit; }
+  return cache & (1 << bit);
+}
 static bool needsFallback(const char* s) {
   const uint8_t* f = u8g2.getU8g2()->font;
   if (f == FALLBACK_FONT) return false;
-  for (const char* p = s; *p; ) { uint16_t cp = utf8Next(p); if (cp >= 0x80 && !u8g2_IsGlyph(u8g2.getU8g2(), cp)) return true; }
+  for (const char* p = s; *p; ) { uint16_t cp = utf8Next(p); if (cp >= 0x80 && !glyphOk(cp)) return true; }
   return false;
 }
 int uiUTF8Width(const char* s) {
@@ -148,7 +172,7 @@ int uiUTF8Width(const char* s) {
   int w = 0;                                       // сума кроків (advance), як при малюванні
   for (const char* p = s; *p; ) {
     uint16_t cp = utf8Next(p);
-    if (cp >= 0x80 && !u8g2_IsGlyph(u8g2.getU8g2(), cp)) { u8g2.setFont(FALLBACK_FONT); w += u8g2_GetGlyphWidth(u8g2.getU8g2(), cp) + 1; u8g2.setFont(f); }
+    if (cp >= 0x80 && !glyphOk(cp)) { u8g2.setFont(FALLBACK_FONT); w += u8g2_GetGlyphWidth(u8g2.getU8g2(), cp) + 1; u8g2.setFont(f); }
     else w += u8g2_GetGlyphWidth(u8g2.getU8g2(), cp);
   }
   return w;
@@ -159,7 +183,7 @@ int uiDrawUTF8(int x, int y, const char* s) {
   char one[4]; int x0 = x;
   for (const char* p = s; *p; ) {
     const char* st = p; uint16_t cp = utf8Next(p); int n = p - st; memcpy(one, st, n); one[n] = 0;
-    if (cp >= 0x80 && !u8g2_IsGlyph(u8g2.getU8g2(), cp)) { u8g2.setFont(FALLBACK_FONT); x += u8g2.drawUTF8(x, y, one) + 1; u8g2.setFont(f); }
+    if (cp >= 0x80 && !glyphOk(cp)) { u8g2.setFont(FALLBACK_FONT); x += u8g2.drawUTF8(x, y, one) + 1; u8g2.setFont(f); }
     else x += u8g2.drawUTF8(x, y, one);
   }
   return x - x0;
@@ -323,13 +347,17 @@ void uiCenterStr(int y, const char* s) { uiDrawUTF8((128 - uiUTF8Width(s)) / 2, 
 void uiTextFit(int x, int y, const char* s, int maxW) {
   if (maxW <= 0) return;
   if (uiUTF8Width(s) <= maxW) { uiDrawUTF8(x, y, s); return; }
-  char b[48]; strlcpy(b, s, sizeof(b));
+  char b[96]; strlcpy(b, s, sizeof(b));
   int dots = u8g2.getStrWidth("..");
-  for (int n = strlen(b); n > 0; n--) {
-    b[n] = 0;
-    if ((b[n - 1] & 0xC0) == 0x80) continue; // не різати UTF-8 посередині
-    if (uiUTF8Width(b) + dots <= maxW) break;
+  int lo = 0, hi = strlen(b);                       // бінарний пошук довжини, що влізає (раніше — лінійно з кінця)
+  while (lo < hi) {
+    int mid = (lo + hi + 1) / 2;
+    int cut = mid; while (cut > 0 && (((uint8_t)b[cut]) & 0xC0) == 0x80) cut--;   // не різати UTF-8 посередині
+    char sv = b[cut]; b[cut] = 0; int w = uiUTF8Width(b); b[cut] = sv;
+    if (w + dots <= maxW) lo = mid; else hi = mid - 1;
   }
+  int cut = lo; while (cut > 0 && (((uint8_t)b[cut]) & 0xC0) == 0x80) cut--;
+  b[cut] = 0;
   uiDrawUTF8(x, y, b);
   u8g2.drawStr(x + uiUTF8Width(b), y, "..");
 }
@@ -358,7 +386,7 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   if (fabsf(want - l.scroll) > vis) l.scroll = want + (want > l.scroll ? -1.0f : 1.0f);
   animTo(l.scroll, want, 0.4f);
   if (fabsf(l.cur - l.idx) > 2) l.cur = l.idx + (l.cur > l.idx ? 1.0f : -1.0f);
-  springTo(l.cur, l.vel, (float)l.idx, 360, 26);
+  springTo(l.cur, l.vel, (float)l.idx, 360, 36);   // майже критичне згасання: без відскоку за край
 
   bool bar = l.count > vis;
   int right = bar ? 122 : 127;          // ширина рядка (місце під смугу прокрутки)
@@ -368,17 +396,22 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   int cy = l.top + (int)roundf((l.cur - l.scroll) * l.rowH);
   u8g2.setDrawColor(1);
   bool outline = vs.cursorStyle == 1;           // Settings → Display → Cursor style
-  if (outline) { u8g2.drawRFrame(0, cy, right, l.rowH, 3); u8g2.drawVLine(2, cy + 3, l.rowH - 6); }
-  else u8g2.drawRBox(0, cy, right, l.rowH, 2);
   int first = max(0, (int)floorf(l.scroll));
+  // 1) усі рядки малюються однаково (білим по чорному) — ніяких «вибраних» кольорів посеред руху
   for (int i = first; i < l.count && i <= first + vis; i++) {
     int y = l.top + (int)roundf((i - l.scroll) * l.rowH);
     if (y >= l.top + areaH || y + l.rowH <= l.top) continue;
     bool sel = fabsf(l.cur - i) < 0.5f;
-    u8g2.setDrawColor(sel && !outline ? 0 : 1);
+    u8g2.setDrawColor(1);
     drawItem(i, y, sel, ctx);
     u8g2.setDrawColor(1);
   }
+  // 2) курсор — XOR поверх рядків: інвертує рівно те, що під ним (значок, текст, перемикач),
+  //    тому між рядками, під час руху і біля значків нічого не «з'їжджає» і не зникає
+  u8g2.setDrawColor(2);
+  if (outline) u8g2.drawRFrame(0, cy, right, l.rowH, 3);
+  else u8g2.drawRBox(0, cy, right, l.rowH, 2);
+  u8g2.setDrawColor(1);
   // поява: рядки «відкриваються» зліва направо один за одним
   if (!l.t0 || navJustEntered()) l.t0 = millis();
   if (vs.listAnim && vs.animSpeed != 3) {
@@ -542,11 +575,16 @@ static void dialogFrame(const char* title, float t) {
   }
 }
 
+// Фон під діалогом: рідкі крапки (кожен 4-й піксель) — контури видно, але вони не конкурують із вікном
+static void dimBackground(uint8_t* bg) {
+  for (int i = 0; i < 1024; i++) bg[i] &= (i & 1) ? 0x00 : 0x55;
+}
+
 bool uiConfirm(const char* title, const char* l1, const char* l2) {
   // фон — поточний кадр, затемнений сіткою
   uint8_t* buf = u8g2.getBufferPtr();
   static uint8_t bg[1024]; memcpy(bg, buf, 1024);
-  for (int i = 0; i < 1024; i++) bg[i] &= (i & 1) ? 0xAA : 0x55;
+  dimBackground(bg);
   uint32_t t0 = millis();
   int sel = 1; float selX = 1, selV = 0;
   keyConsumeAll();
@@ -579,7 +617,7 @@ bool uiConfirm(const char* title, const char* l1, const char* l2) {
 void uiMessage(const char* title, const char* l1, const char* l2, uint16_t ms) {
   uint8_t* buf = u8g2.getBufferPtr();
   static uint8_t bg[1024]; memcpy(bg, buf, 1024);
-  for (int i = 0; i < 1024; i++) bg[i] &= (i & 1) ? 0xAA : 0x55;
+  dimBackground(bg);
   uint32_t t0 = millis();
   keyConsumeAll();
   while (millis() - t0 < ms) {

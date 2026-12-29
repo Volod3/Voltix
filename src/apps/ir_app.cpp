@@ -127,6 +127,7 @@ static IrCapture cap;
 static UiList pickL;
 static char nameBuf[24], fileBuf[24];
 static char target[48];
+static bool saveRaw = false;          // зберегти точну форму сигналу замість протоколу (надійніше для рідкісних пультів)
 
 static void waitAnim() {
   uint32_t t = millis();
@@ -164,6 +165,7 @@ static void runLearn() {
       return;
     }
     case L_GOT: {
+      if (keyPressed(BTN_RIGHT) && cap.known) { saveRaw = !saveRaw; audioEvent(SND_KEY); }
       if (keyPressed(BTN_UP) || keyPressed(BTN_B)) { ls = L_WAIT; setLed(0, 0, 0); return; }
       if (keyPressed(BTN_A)) { scanFiles(); pickL.idx = 0; pickL.cur = 0; ls = L_FILE; setLed(0, 0, 0); return; }
       u8g2.clearBuffer();
@@ -174,7 +176,8 @@ static void runLearn() {
       if (cap.known) { snprintf(b, sizeof b, "addr 0x%X  cmd 0x%X", (unsigned)cap.address, (unsigned)cap.command); u8g2.drawStr(2, 34, b); }
       else { snprintf(b, sizeof b, "%u pulses", cap.rawLen); u8g2.drawStr(2, 34, b); }
       drawWave(2, 38, 124, 10, cap);
-      u8g2.drawStr(2, 62, "A save   UP retry   B back");
+      u8g2.drawStr(2, 62, "A save  UP retry");
+      { const char* m = !cap.known ? "raw" : saveRaw ? ">: raw" : ">: parsed"; u8g2.drawStr(126 - u8g2.getStrWidth(m), 62, m); }
       u8g2.sendBuffer();
       return;
     }
@@ -202,7 +205,7 @@ static void runLearn() {
     case L_NAME: {
       KbResult r = kbRun();
       if (r == KB_DONE && nameBuf[0]) {
-        bool ok = irSaveCapture(target, nameBuf, cap);
+        bool ok = irSaveCapture(target, nameBuf, cap, saveRaw);
         char b[48]; snprintf(b, sizeof b, ok ? "Saved: %s" : "Save failed", nameBuf);
         uiToast(b, ICON_REMOTE);
         audioEvent(ok ? SND_SUCCESS : SND_ERROR);
@@ -255,7 +258,7 @@ static void runRx() {
 // ═════════════════════════════════════════════════════════════════════════════
 void appIrOpen(int m) {
   mode = (IrMode)m; irClosed = false;
-  curFile[0] = 0; ls = L_WAIT; nLog = 0;
+  curFile[0] = 0; ls = L_WAIT; nLog = 0; saveRaw = false;
   scanFiles();
   fileL.idx = 0; fileL.cur = 0;
 }

@@ -28,3 +28,11 @@ const char* aiError();
 int aiCount();
 const AiMsg& aiMsg(int i);
 void aiClear();
+
+// Кілька розмов: кожна має свою історію й свого асистента; перемикання неможливе, поки ШІ відповідає
+#define AI_CHATS 4
+int  aiChatCurrent();
+bool aiChatSwitch(int i);              // false — ШІ зараз відповідає
+int  aiChatMsgCount(int i);
+const char* aiChatPreview(int i);      // останнє повідомлення розмови (або "")
+int  aiChatBot(int i);                 // асистент розмови

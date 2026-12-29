@@ -11,6 +11,7 @@ class File {
   size_t read(uint8_t* b, size_t n) { return f ? fread(b, 1, n, f) : 0; }
   int read() { int c = f ? fgetc(f) : -1; return c; }
   size_t write(const uint8_t* b, size_t n) { return f ? fwrite(b, 1, n, f) : 0; }
+  void flush() { if (f) fflush(f); }
   size_t write(uint8_t c) { return f ? fputc(c, f), 1 : 0; }
   size_t print(const char* s) { return f ? fputs(s, f), strlen(s) : 0; }
   size_t println(const char* s = "") { print(s); return print("\n"); }

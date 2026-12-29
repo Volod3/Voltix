@@ -1,0 +1,180 @@
+// GameOS — текстовий редактор (Files → утримати A → Edit / New file)
+// ──────────────────────────────────────────────────────────────────────────────
+// Рядковий редактор для будь-яких текстових файлів у пам'яті приставки: .txt, .ini, .json, .ir,
+// .rtttl, .thm … Файл — список рядків; ↑/↓ — рядок, A — змінити рядок (екранна клавіатура, є укр.),
+// → — вставити новий рядок нижче, утримати A — меню (вставити, видалити, зберегти…), B — вихід.
+// Якщо є незбережені зміни, B відкриває меню з «Save & exit» — нічого не губиться.
+// Ліміти: файл до 16 КБ і до 400 рядків; рядок до 254 символів (довші розбиваються).
+#include "../voltix.h"
+#include <new>
+
+#define ED_MAX_LINES 400
+#define ED_MAX_BYTES 16384
+#define ED_LINE_CAP 255
+
+static String* L = nullptr;
+static int nL = 0;
+static char path[96];
+static bool dirty = false, closed = false, menuOn = false, typing = false, insertAfterType = false;
+static UiList lineL, menuL;
+static char buf[ED_LINE_CAP];
+
+static const char* const EMENU[7] = {"Edit line", "Insert below", "Insert above", "Delete line", "Save", "Save & exit", "Discard & exit"};
+
+static void freeAll() { delete[] L; L = nullptr; nL = 0; }
+
+static bool insertLine(int at, const String& s) {
+  if (nL >= ED_MAX_LINES) { uiToast("Too many lines", ICON_TEXT); return false; }
+  for (int i = nL; i > at; i--) L[i] = L[i - 1];
+  L[at] = s; nL++; dirty = true;
+  return true;
+}
+static void deleteLine(int at) {
+  if (nL <= 1) { L[0] = ""; dirty = true; return; }
+  for (int i = at; i < nL - 1; i++) L[i] = L[i + 1];
+  L[nL - 1] = ""; nL--; dirty = true;
+}
+
+static bool save() {
+  // пишемо у тимчасовий файл, потім підміняємо — обрив живлення не знищить оригінал
+  uint32_t need = 0; for (int i = 0; i < nL; i++) need += L[i].length() + 1;
+  if (LittleFS.totalBytes() - LittleFS.usedBytes() < need + 4096) { uiToast("Storage full", ICON_TEXT); audioEvent(SND_ERROR); return false; }
+  const char* tmp = "/_edit.tmp";
+  File f = LittleFS.open(tmp, "w");
+  if (!f) { uiToast("Cannot write", ICON_TEXT); audioEvent(SND_ERROR); return false; }
+  for (int i = 0; i < nL; i++) {
+    if (i == nL - 1 && !L[i].length()) break;                 // порожній останній рядок — це лише завершальний перенос
+    f.print(L[i]); f.print('\n');
+    if (!(i & 15)) esp_task_wdt_reset();
+  }
+  f.close();
+  LittleFS.remove(path);
+  if (!LittleFS.rename(tmp, path)) { uiToast("Save failed", ICON_TEXT); audioEvent(SND_ERROR); return false; }
+  dirty = false;
+  uiToast("Saved", ICON_CHECK); audioEvent(SND_SUCCESS);
+  return true;
+}
+
+// Відкрити файл. create=true — створити порожній. false — не вдалось (причина в тості).
+bool editorOpen(const char* p, bool create) {
+  freeAll();
+  strlcpy(path, p, sizeof path);
+  L = new (std::nothrow) String[ED_MAX_LINES + 1];
+  if (!L) { uiToast("Not enough memory", ICON_TEXT); return false; }
+  nL = 0; dirty = false; closed = false; menuOn = false; typing = false;
+  bool split = false;
+  if (create) { L[nL++] = ""; }
+  else {
+    File f = LittleFS.open(p, "r");
+    if (!f || f.isDirectory()) { uiToast("Cannot open", ICON_TEXT); freeAll(); return false; }
+    if (f.size() > ED_MAX_BYTES) { uiToast("File too big (16K max)", ICON_TEXT); f.close(); freeAll(); return false; }
+    String cur;
+    while (f.available()) {
+      int c = f.read();
+      if (c == 0) { uiToast("Binary file", ICON_TEXT); f.close(); freeAll(); return false; }
+      if (c == '\r') continue;
+      if (c == '\n') { if (nL < ED_MAX_LINES) L[nL++] = cur; cur = ""; continue; }
+      cur += (char)c;
+      if (cur.length() >= ED_LINE_CAP - 1) {                   // дуже довгий рядок ріжемо, не посередині UTF-8
+        int cut = cur.length();
+        while (cut > 0 && (((uint8_t)cur[cut - 1]) & 0xC0) == 0x80) cut--;
+        if (cut > 0 && ((uint8_t)cur[cut - 1]) >= 0xC0) cut--;
+        String rest = cur.substring(cut); cur = cur.substring(0, cut);
+        if (nL < ED_MAX_LINES) L[nL++] = cur;
+        cur = rest; split = true;
+      }
+    }
+    if (cur.length() && nL < ED_MAX_LINES) L[nL++] = cur;
+    f.close();
+    if (!nL) L[nL++] = "";
+  }
+  lineL = UiList(); lineL.wrap = false;
+  menuL = UiList(); menuL.wrap = true;
+  if (split) uiToast("Long lines were split", ICON_TEXT);
+  return true;
+}
+
+static void lineItem(int i, int y, bool, void*) {
+  u8g2.setFont(u8g2_font_4x6_tf);
+  char n[6]; snprintf(n, sizeof n, "%d", i + 1);
+  u8g2.drawStr(1, y + 7, n);
+  u8g2.setFont(u8g2_font_6x12_t_cyrillic);
+  uiTextFit(18, y + 9, L[i].c_str(), 102);
+}
+
+static void menuItem(int i, int y, bool, void*) {
+  u8g2.setFont(UI_FONT);
+  uiDrawUTF8(6, y + 9, EMENU[i]);
+}
+
+static void startEdit(bool afterInsert) {
+  strlcpy(buf, L[lineL.idx].c_str(), sizeof buf);
+  char t[20]; snprintf(t, sizeof t, "Line %d", lineL.idx + 1);
+  insertAfterType = afterInsert;
+  kbOpen(t, buf, sizeof buf);
+  typing = true;
+}
+
+static bool exitNow() { freeAll(); closed = true; return false; }
+
+// false — редактор закрито
+bool editorRun() {
+  if (!L) return false;
+  if (typing) {
+    KbResult r = kbRun();
+    if (r == KB_DONE) { if (strcmp(buf, L[lineL.idx].c_str()) != 0) dirty = true; L[lineL.idx] = buf; typing = false; }
+    else if (r == KB_CANCEL) {
+      typing = false;
+      if (insertAfterType && !L[lineL.idx].length()) { deleteLine(lineL.idx); lineL.idx = max(0, lineL.idx - 1); }   // скасували нову порожню — прибираємо
+    }
+    return true;
+  }
+
+  if (menuOn) {
+    menuL.count = 7; menuL.top = 13; menuL.rowH = 12; menuL.visible = 4;
+    uiListInput(menuL);
+    if (keyPressed(BTN_B)) { menuOn = false; audioEvent(SND_BACK); return true; }
+    if (keyPressed(BTN_A)) {
+      audioEvent(SND_SELECT);
+      switch (menuL.idx) {
+        case 0: menuOn = false; startEdit(false); return true;
+        case 1: menuOn = false; if (insertLine(lineL.idx + 1, "")) { lineL.idx++; startEdit(true); } return true;
+        case 2: menuOn = false; if (insertLine(lineL.idx, "")) startEdit(true); return true;
+        case 3: menuOn = false; deleteLine(lineL.idx); lineL.idx = min(lineL.idx, nL - 1); uiToast("Line deleted", ICON_TEXT); return true;
+        case 4: save(); menuOn = false; return true;
+        case 5: if (save()) return exitNow(); menuOn = false; return true;
+        case 6:
+          if (!dirty || uiConfirm("Discard?", "Changes will be lost")) return exitNow();
+          return true;
+      }
+    }
+    u8g2.clearBuffer();
+    uiHeader(dirty ? "Menu *" : "Menu");
+    uiListDraw(menuL, menuItem);
+    u8g2.sendBuffer();
+    return true;
+  }
+
+  lineL.count = nL; lineL.top = 13; lineL.rowH = 10; lineL.visible = 5; lineL.wrap = false;
+  uiListInput(lineL);
+  uint32_t h = keyHeldMs(BTN_A);
+  lineL.hold = h > 250 ? min(1.0f, (h - 250) / 350.0f) : 0;
+  if (h >= 600) { keyConsume(BTN_A); lineL.hold = 0; menuOn = true; menuL.idx = menuL.cur = 0; audioEvent(SND_SELECT); return true; }
+  if (keyTapped(BTN_A, 600)) { startEdit(false); audioEvent(SND_SELECT); return true; }
+  if (keyPressed(BTN_RIGHT)) { if (insertLine(lineL.idx + 1, "")) { lineL.idx++; startEdit(true); } return true; }
+  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) {
+    audioEvent(SND_BACK);
+    if (!dirty) return exitNow();
+    menuOn = true; menuL.idx = menuL.cur = 5;                      // «Save & exit» під рукою
+    uiToast("Unsaved changes", ICON_TEXT);
+    keyConsumeAll();
+    return true;
+  }
+  u8g2.clearBuffer();
+  const char* nm = strrchr(path, '/'); nm = nm ? nm + 1 : path;
+  char t[40]; snprintf(t, sizeof t, dirty ? "%s *" : "%s", nm);
+  uiHeader(t);
+  uiListDraw(lineL, lineItem);
+  u8g2.sendBuffer();
+  return true;
+}

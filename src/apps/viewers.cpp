@@ -3,8 +3,8 @@
 // Зображення: .vxi (свій формат, 1 біт), .bmp (1/4/8/24/32 біт, без стиснення —
 //             зменшується і дизериться прямо на пристрої), .pbm (P4).
 //             ←/→ — попереднє/наступне в теці, A — інверсія, ↑/↓ — прокрутка великих.
-// Відео:      .vxv — A пауза, ←/→ перемотка 5 с, B вихід. Якщо поруч лежить
-//             .wav з тим самим ім'ям і вихід AUX — грає зі звуком.
+// Відео:      .vxv — A пауза, ←/→ перемотка 5 с, B вихід. Звук: поруч «те саме ім'я».wav (AUX)
+//             або .vxa (доріжка для буззера); пауза і перемотка синхронізують звук.
 // Текст:      .txt .md .log .csv .json — ↑/↓ рядок, ←/→ сторінка, A — розмір шрифту.
 // Музика:     .wav (AUX) і .rtttl/.rtx (буззер або AUX). A — пауза/повтор.
 // Формати описані в docs/FORMATS.md, конвертер — у веб-меню і tools/converter.html.
@@ -206,12 +206,30 @@ static int vW, vH, vFps; static uint32_t vFrames, vCur;
 static uint32_t* vIndex = nullptr;      // зсув кожного кадру у файлі
 static uint8_t* vBuf = nullptr;
 static uint32_t vNextT; static bool vPaused; static uint32_t vOsdT;
-static bool vSound;
+static bool vSound;                     // WAV (AUX) грає
+static uint16_t* vTone = nullptr; static uint32_t vToneN = 0; static uint8_t vToneStep = 50;   // доріжка для буззера (.vxa)
+static char vWavPath[100]; static uint32_t vWavOff = 0;
+static uint32_t vToneLast = 0xFFFFFFFF;
+
+// Звук відео: AUX → «відео.wav», буззер → «відео.vxa» (послідовність частот, крок vToneStep мс)
+static void videoSoundSync(bool pausedNow) {
+  if (pausedNow) { if (vSound) { audioWavStop(); vSound = false; } audioHold(0); vToneLast = 0xFFFFFFFF; return; }
+  if (vTone) {
+    uint32_t i = (uint64_t)vCur * 1000 / vFps / vToneStep;
+    if (i != vToneLast) { vToneLast = i; audioHold(i < vToneN ? vTone[i] : 0); }
+  }
+}
+static void videoSoundStart(uint32_t fromFrame) {
+  uint32_t ms = (uint64_t)fromFrame * 1000 / vFps;
+  if (vWavPath[0]) { audioWavStop(); vSound = audioPlayWavAt(vWavPath, ms, vWavOff); }
+}
 
 static void closeVideo() {
   if (vf) vf.close();
   free(vIndex); vIndex = nullptr; free(vBuf); vBuf = nullptr;
   if (vSound) audioWavStop();
+  vSound = false; audioHold(0);
+  free(vTone); vTone = nullptr; vToneN = 0; vWavPath[0] = 0; vWavOff = 0;
 }
 
 static bool openVideo(const char* p) {
@@ -237,10 +255,42 @@ static bool openVideo(const char* p) {
   }
   vCur = 0; vNextT = millis(); vPaused = false; vOsdT = millis();
   // звук: «відео.wav» поруч
-  vSound = false;
-  if (audioOutput() != AUDIO_OUT_BUZZER) {
-    char w[100]; strlcpy(w, p, sizeof w); strcpy(w + strlen(w) - 4, ".wav");
-    if (LittleFS.exists(w)) vSound = audioPlayWav(w);
+  vSound = false; vTone = nullptr; vToneN = 0; vWavPath[0] = 0; vWavOff = 0; vToneLast = 0xFFFFFFFF;
+  // Звук усередині самого .vxv: після кадрів іде блок "VXAU", далі шматки [тег u8][довжина u32][дані]:
+  //   'W' — повний WAV-файл (AUX), 'T' — тони для буззера: [крок мс u8][u16 частоти…]
+  uint32_t wavAt = 0, toneAt = 0, toneLen = 0;
+  vf.seek(pos);
+  uint8_t tr[4];
+  if (vf.read(tr, 4) == 4 && !memcmp(tr, "VXAU", 4)) {
+    uint8_t ch[5];
+    while (vf.read(ch, 5) == 5) {
+      uint32_t len = ch[1] | (ch[2] << 8) | (ch[3] << 16) | ((uint32_t)ch[4] << 24), at = vf.position();
+      if (ch[0] == 'W') wavAt = at; else if (ch[0] == 'T') { toneAt = at; toneLen = len; }
+      if (!vf.seek(at + len)) break;
+    }
+  }
+  bool aux = audioOutput() != AUDIO_OUT_BUZZER, buz = audioOutput() != AUDIO_OUT_AUX;
+  char w[100]; strlcpy(w, p, sizeof w);
+  if (aux) {
+    if (wavAt) { strlcpy(vWavPath, p, sizeof vWavPath); vWavOff = wavAt; videoSoundStart(0); }
+    else { strcpy(w + strlen(w) - 4, ".wav"); if (LittleFS.exists(w)) { strlcpy(vWavPath, w, sizeof vWavPath); videoSoundStart(0); } }
+  }
+  if (!vWavPath[0] && buz) {                                       // немає WAV або вибрано буззер — тональна доріжка
+    if (toneAt && toneLen > 3) {
+      uint32_t n = (toneLen - 1) / 2;
+      if (n < 60000) {
+        vTone = (uint16_t*)malloc(n * 2);
+        if (vTone) { vf.seek(toneAt); uint8_t st = vf.read(); vToneStep = st ? st : 50; vToneN = vf.read((uint8_t*)vTone, n * 2) / 2; }
+      }
+    } else {                                                       // старий варіант: «відео.vxa» поруч
+      strcpy(w + strlen(w) - 4, ".vxa");
+      File af = LittleFS.open(w, "r"); uint8_t ah[8];
+      if (af && af.read(ah, 8) == 8 && !memcmp(ah, "VXA1", 4) && ah[4]) {
+        uint32_t n = ah[5] | (ah[6] << 8) | (ah[7] << 16);
+        if (n && n < 60000) { vTone = (uint16_t*)malloc(n * 2); if (vTone) { vToneN = af.read((uint8_t*)vTone, n * 2) / 2; vToneStep = ah[4]; } }
+      }
+      if (af) af.close();
+    }
   }
   return vFrames > 0;
 }
@@ -268,13 +318,16 @@ static void decodeFrame(uint32_t n) {
 }
 
 static void runVideo() {
-  if (keyPressed(BTN_A)) { vPaused = !vPaused; vOsdT = millis(); vNextT = millis(); }
+  if (keyPressed(BTN_A)) {
+    vPaused = !vPaused; vOsdT = millis(); vNextT = millis();
+    if (vPaused) videoSoundSync(true); else videoSoundStart(vCur);       // пауза глушить звук, продовження — з того ж місця
+  }
   int seek = keyRepeat(BTN_RIGHT) ? 5 : keyRepeat(BTN_LEFT) ? -5 : 0;
   if (seek) {
     int32_t nf = (int32_t)vCur + seek * vFps;
     vCur = constrain(nf, 0, (int32_t)vFrames - 1);
     decodeFrame(vCur); vOsdT = millis(); vNextT = millis();
-    if (vSound) audioWavStop(), vSound = false;   // після перемотки — без звуку (WAV не перемотується)
+    if (!vPaused) { vToneLast = 0xFFFFFFFF; videoSoundStart(vCur); }   // звук підхоплює з нової позиції
   }
   uint32_t now = millis();
   bool step = !vPaused && (int32_t)(now - vNextT) >= 0;
@@ -282,7 +335,8 @@ static void runVideo() {
     decodeFrame(vCur);
     vNextT += 1000 / vFps;
     if ((int32_t)(now - vNextT) > 200) vNextT = now;   // відстали — не наздоганяємо
-    if (++vCur >= vFrames) { vCur = 0; vPaused = true; vOsdT = now; }
+    if (++vCur >= vFrames) { vCur = 0; vPaused = true; vOsdT = now; videoSoundSync(true); }
+    else videoSoundSync(false);
   }
   u8g2.clearBuffer();
   u8g2.setBitmapMode(1);

@@ -17,6 +17,7 @@ extern bool invertColors, builtinLedEnabled;
 extern uint8_t ssTimeoutSec;
 extern int ledColorIndex;
 extern const char* ledColorNames[];
+extern const int ledColorCount;
 extern int webLedMode;
 extern uint32_t webLedColor;
 void saveSettings();
@@ -219,11 +220,11 @@ static void hGetSettings() {
   d["aiModel"] = vs.aiModel; d["aiProvider"] = vs.aiProvider;
   JsonArray bots = d["aiBots"].to<JsonArray>(); for (int i = 0; i < aiBotCount(); i++) { JsonObject b = bots.add<JsonObject>(); b["name"] = aiBot(i).name; b["by"] = aiBot(i).by; }
   JsonObject keys = d["aiKeys"].to<JsonObject>();
-  for (int p = 1; p < AP_COUNT; p++) keys[aiProvName((AiProv)p)] = aiHasKey((AiProv)p);
+  for (int p = 0; p < AP_COUNT; p++) keys[aiProvName((AiProv)p)] = aiHasKey((AiProv)p);
 #if defined(BOARD_ULTRA)
   d["ultra"] = true;
 #endif
-  JsonArray fx = d["ledEffects"].to<JsonArray>(); for (int i = 0; i < 12; i++) fx.add(ledColorNames[i]);
+  JsonArray fx = d["ledEffects"].to<JsonArray>(); for (int i = 0; i < ledColorCount; i++) fx.add(ledColorNames[i]);
   char th[8][24]; int n = audioListThemes(th, 8);
   JsonArray ta = d["themes"].to<JsonArray>(); for (int i = 0; i < n; i++) ta.add(th[i]);
   sendJson(d);
@@ -240,7 +241,7 @@ static void hPostSettings() {
   if (d["bootSound"].is<bool>()) vs.bootSound = d["bootSound"];
   if (d["led"].is<bool>()) { ledEnabled = d["led"]; if (!ledEnabled) setLed(0, 0, 0); }
   if (d["ledBrightness"].is<int>()) ledBrightness = constrain((int)d["ledBrightness"], 5, 255);
-  if (d["ledEffect"].is<int>()) ledColorIndex = constrain((int)d["ledEffect"], 0, 11);
+  if (d["ledEffect"].is<int>()) ledColorIndex = constrain((int)d["ledEffect"], 0, ledColorCount - 1);
   if (d["d2"].is<bool>()) builtinLedEnabled = d["d2"];
   if (d["fpsCap"].is<int>()) vs.fpsCap = constrain((int)d["fpsCap"], 0, 2);
   if (d["showFps"].is<bool>()) vs.showFps = d["showFps"];
@@ -267,7 +268,7 @@ static void hPostSettings() {
   if (d["aiProvider"].is<int>()) vs.aiProvider = constrain((int)d["aiProvider"], 0, AP_COUNT - 1);
   // ключі ШІ: {"aiKey": {"Google": "..."}}
   if (d["aiKey"].is<JsonObject>()) for (JsonPair kv : d["aiKey"].as<JsonObject>())
-    for (int p = 1; p < AP_COUNT; p++) if (!strcmp(kv.key().c_str(), aiProvName((AiProv)p))) aiSetKey((AiProv)p, kv.value() | "");
+    for (int p = 0; p < AP_COUNT; p++) if (!strcmp(kv.key().c_str(), aiProvName((AiProv)p))) aiSetKey((AiProv)p, kv.value() | "");
   saveSettings(); settingsSave();
   ok();
 }
@@ -312,7 +313,7 @@ static void hLed() {
   if (deserializeJson(d, server.arg("plain"))) return fail("bad json");
   if (d["off"].is<bool>() && d["off"]) { webLedMode = 0; webLedColor = 0; }
   if (d["color"].is<const char*>()) { webLedColor = strtoul((const char*)d["color"] + 1, nullptr, 16); webLedMode = 1; }
-  if (d["effect"].is<int>()) { webLedMode = -1; ledColorIndex = constrain((int)d["effect"], 0, 11); saveSettings(); }
+  if (d["effect"].is<int>()) { webLedMode = -1; ledColorIndex = constrain((int)d["effect"], 0, ledColorCount - 1); saveSettings(); }
   ok();
 }
 static void hReboot() { ok(); delay(200); ESP.restart(); }

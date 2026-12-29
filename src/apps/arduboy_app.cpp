@@ -11,12 +11,21 @@
 // по I2C більше не гальмує гру, і темп ідентичний справжньому Arduboy.
 #include "../voltix.h"
 #pragma GCC optimize("O2")             // гарячий цикл інтерпретатора — найшвидший код
+// У IRAM лежить лише runCycles (зібраний з -Os, ~7 КБ) — без промахів кешу флешу. Якщо лінкер скаже
+// «iram0_0_seg overflowed» — додайте у build_flags: -DARDUBOY_NO_IRAM
+#if !defined(ARDUBOY_NO_IRAM) && !defined(GAMEOS_EMU)
+#define HOT IRAM_ATTR
+#else
+#define HOT
+#endif
+#define INL static inline __attribute__((always_inline))
 static void emuStart(); static void emuStop();
 
 // ═══════════════════════════ Процесор ═══════════════════════════════════════
 static uint8_t* flash = nullptr;      // 32 КБ програми
 static uint8_t* ram = nullptr;        // 0x000..0xAFF: регістри, I/O, 2.5 КБ SRAM
 static uint8_t* eep = nullptr;        // 1 КБ EEPROM
+static uint8_t* opc = nullptr;        // 16 К номерів операцій (попередньо розібрана програма)
 static const int RAMSZ = 0xB00;
 static uint16_t pc, sp;
 static uint8_t sreg;
@@ -25,7 +34,7 @@ static bool irqPending = false, eepDirty = false;
 
 // таймери
 static uint32_t t0acc, t0per, t1acc, t1per, t3acc, t3per;
-static uint16_t presc(uint8_t cs) { static const uint16_t P[8] = {0, 1, 8, 64, 256, 1024, 0, 0}; return P[cs & 7]; }
+INL uint16_t presc(uint8_t cs) { switch (cs & 7) { case 1: return 1; case 2: return 8; case 3: return 64; case 4: return 256; case 5: return 1024; default: return 0; } }
 
 // дисплей
 static uint8_t oCol, oPage, oC0 = 0, oC1 = 127, oP0 = 0, oP1 = 7, oCmdArgs = 0, oCmd = 0;
@@ -42,9 +51,11 @@ enum { C_ = 0, Z_ = 1, N_ = 2, V_ = 3, S_ = 4, H_ = 5, T_ = 6, I_ = 7 };
 #define SETF(b, v) (sreg = (v) ? (sreg | (1 << (b))) : (sreg & ~(1 << (b))))
 #define R ram                      // регістри r0..r31 = ram[0..31]
 
-static inline uint16_t fw(uint16_t a) { a &= 0x3FFF; return flash[a * 2] | (flash[a * 2 + 1] << 8); }   // слово програми
+INL uint16_t fw(uint16_t a) { a &= 0x3FFF; return flash[a * 2] | (flash[a * 2 + 1] << 8); }   // слово програми
 
+static void timersSync(); static void timersNext();
 static void timersRecalc() {
+  timersSync();
   uint16_t p0 = presc(ram[0x45]);
   t0per = p0 ? 256u * p0 : 0;
   uint16_t p1 = presc(ram[0x81]);
@@ -53,17 +64,37 @@ static void timersRecalc() {
   uint16_t p3 = presc(ram[0x91]);
   bool ctc3 = (ram[0x91] & 0x18) == 0x08;
   t3per = (p3 && ctc3) ? ((ram[0x98] | (ram[0x99] << 8)) + 1u) * p3 : 0;
+  timersNext();
 }
 
-static inline void tick(uint32_t n) {
-  cyc += n;
-  if (t0per && (t0acc += n) >= t0per) { t0acc -= t0per; ram[0x35] |= 1; if (ram[0x6E] & 1) irqPending = true; }
-  if (t1per && (t1acc += n) >= t1per) { t1acc -= t1per; ram[0x36] |= 2; if (ram[0x6F] & 2) irqPending = true; }
-  if (t3per && (t3acc += n) >= t3per) { t3acc -= t3per; ram[0x38] |= 2; if (ram[0x71] & 2) irqPending = true; }
+// Таймери рахуються «ліниво»: tick() лише додає такти й порівнює з найближчою подією (nextEv);
+// самі лічильники пересуваються разом, коли подія настала або коли хтось читає/пише таймер.
+static uint32_t tsync = 0, nextEv = 0xFFFFFFFFu;
+static inline uint32_t remain(uint32_t per, uint32_t acc) { return acc >= per ? 1 : per - acc; }
+static void timersNext() {
+  uint32_t m = 0xFFFFFFFFu;
+  if (t0per) m = min(m, remain(t0per, t0acc));
+  if (t1per) m = min(m, remain(t1per, t1acc));
+  if (t3per) m = min(m, remain(t3per, t3acc));
+  nextEv = m == 0xFFFFFFFFu ? m : cyc + m;
 }
+static void timersSync() {
+  uint32_t dl = cyc - tsync; tsync = cyc;
+  if (dl) {
+    if (t0per && (t0acc += dl) >= t0per) { t0acc %= t0per; ram[0x35] |= 1; if (ram[0x6E] & 1) irqPending = true; }
+    if (t1per && (t1acc += dl) >= t1per) { t1acc %= t1per; ram[0x36] |= 2; if (ram[0x6F] & 2) irqPending = true; }
+    if (t3per && (t3acc += dl) >= t3per) { t3acc %= t3per; ram[0x38] |= 2; if (ram[0x71] & 2) irqPending = true; }
+  }
+  timersNext();
+}
+INL void tick(uint32_t n) { cyc += n; if (cyc >= nextEv) timersSync(); }
 
-static bool kd(uint8_t pin) { return keyRawDown(pin); }
+// Кнопки опитуються раз на відрізок (~2 мс), а не при кожному читанні PINx
+static bool bB, bA, bU, bR, bL, bD;
+static void readButtons() { bB = keyRawDown(BTN_B); bA = keyRawDown(BTN_A); bU = keyRawDown(BTN_UP); bR = keyRawDown(BTN_RIGHT); bL = keyRawDown(BTN_LEFT); bD = keyRawDown(BTN_DOWN); }
 
+
+static uint8_t oMode = 0;
 static void oledByte(uint8_t b) {
   bool data = ram[0x2B] & 0x10;          // PD4 = D/C
   if (!data) {
@@ -72,9 +103,15 @@ static void oledByte(uint8_t b) {
       if (oCmd == 0x21) { if (oCmdArgs == 1) oC0 = b & 127; else { oC1 = b & 127; oCol = oC0; } }
       else if (oCmd == 0x22) { if (oCmdArgs == 1) oP0 = b & 7; else { oP1 = b & 7; oPage = oP0; } }
       else if (oCmd == 0x81) pendingContrast = b;
+      else if (oCmd == 0x20) { oMode = b & 3; }
       return;
     }
     oCmd = b;
+    if (oMode == 2) {                         // page-режим: B0..B7 — сторінка, 00..0F/10..1F — колонка
+      if ((b & 0xF8) == 0xB0) { oPage = b & 7; return; }
+      if (b < 0x10) { oCol = (oCol & 0x70) | b; return; }
+      if (b < 0x20) { oCol = (oCol & 0x0F) | ((b & 7) << 4); return; }
+    }
     switch (b) {
       case 0x21: case 0x22: oCmdArgs = 2; break;
       case 0x81: case 0xD5: case 0xA8: case 0xD3: case 0x8D: case 0xD9: case 0xDB: case 0x20: case 0xDA: oCmdArgs = 1; break;
@@ -84,17 +121,18 @@ static void oledByte(uint8_t b) {
     return;
   }
   vram[oPage * 128 + oCol] = b;
+  if (oMode == 2) { if (++oCol > 127) oCol = 127; if (oPage == 7 && oCol == 127) { memcpy(front, vram, 1024); frameSeq++; } return; }
   if (++oCol > oC1) { oCol = oC0; if (++oPage > oP1) { oPage = oP0; memcpy(front, vram, 1024); frameSeq++; } }
 }
 
 static uint8_t ioRead(uint16_t a) {
   switch (a) {
-    case 0x23: return kd(BTN_B) ? 0xEF : 0xFF;                                    // PINB: B = PB4
-    case 0x2C: return kd(BTN_A) ? 0xBF : 0xFF;                                    // PINE: A = PE6
-    case 0x2F: return 0xFF & ~((kd(BTN_UP) << 7) | (kd(BTN_RIGHT) << 6) | (kd(BTN_LEFT) << 5) | (kd(BTN_DOWN) << 4));
-    case 0x46: { uint16_t p = presc(ram[0x45]); return p ? (uint8_t)(t0acc / p) : ram[0x46]; }
-    case 0x84: { uint16_t p = presc(ram[0x81]); return p ? (uint8_t)(t1acc / p) : 0; }
-    case 0x85: { uint16_t p = presc(ram[0x81]); return p ? (uint8_t)((t1acc / p) >> 8) : 0; }
+    case 0x23: return bB ? 0xEF : 0xFF;                                    // PINB: B = PB4
+    case 0x2C: return bA ? 0xBF : 0xFF;                                    // PINE: A = PE6
+    case 0x2F: return 0xFF & ~((bU << 7) | (bR << 6) | (bL << 5) | (bD << 4));
+    case 0x46: { timersSync(); uint16_t p = presc(ram[0x45]); return p ? (uint8_t)(t0acc / p) : ram[0x46]; }
+    case 0x84: { timersSync(); uint16_t p = presc(ram[0x81]); return p ? (uint8_t)(t1acc / p) : 0; }
+    case 0x85: { timersSync(); uint16_t p = presc(ram[0x81]); return p ? (uint8_t)((t1acc / p) >> 8) : 0; }
     case 0x4D: return 0x80;                                                       // SPSR: SPIF — передача завжди готова
     case 0x49: return ram[0x49] | 1;                                              // PLLCSR: PLL «захопився»
     case 0x5D: return sp & 0xFF;
@@ -127,44 +165,18 @@ static void ioWrite(uint16_t a, uint8_t v) {
     case 0x5D: sp = (sp & 0xFF00) | v; return;
     case 0x5E: sp = (sp & 0x00FF) | (v << 8); return;
     case 0x5F: sreg = v; if (v & 0x80) irqPending = true; return;
-    case 0x46: { uint16_t p = presc(ram[0x45]); t0acc = p ? v * p : 0; ram[a] = v; return; }
-    case 0x84: case 0x94: (a == 0x84 ? t1acc : t3acc) = 0; ram[a] = v; return;
+    case 0x46: { timersSync(); uint16_t p = presc(ram[0x45]); t0acc = p ? v * p : 0; ram[a] = v; timersNext(); return; }
+    case 0x84: case 0x94: timersSync(); (a == 0x84 ? t1acc : t3acc) = 0; ram[a] = v; timersNext(); return;
     case 0x45: case 0x81: case 0x88: case 0x89: case 0x91: case 0x98: case 0x99: ram[a] = v; timersRecalc(); return;
     case 0x6E: case 0x6F: case 0x71: ram[a] = v; irqPending = true; return;
   }
   ram[a] = v;
 }
 
-static inline uint8_t rd(uint16_t a) {
-  if (a < 0x20) return R[a];
-  if (a < 0x100) return ioRead(a);
-  return a < RAMSZ ? ram[a] : 0;
-}
-static inline void wr(uint16_t a, uint8_t v) {
-  if (a < 0x20) R[a] = v;
-  else if (a < 0x100) ioWrite(a, v);
-  else if (a < RAMSZ) ram[a] = v;
-}
-static inline void push(uint8_t v) { if (sp < RAMSZ) ram[sp] = v; sp--; }
-static inline uint8_t pop() { sp++; return sp < RAMSZ ? ram[sp] : 0; }
-static inline void pushPc(uint16_t p) { push(p & 0xFF); push(p >> 8); }
-static inline uint16_t popPc() { uint16_t h = pop(); return (h << 8) | pop(); }
+INL bool twoWord(uint16_t w) { return (w & 0xFE0E) == 0x940C || (w & 0xFE0E) == 0x940E || (w & 0xFE0F) == 0x9000 || (w & 0xFE0F) == 0x9200; }
 
-static inline bool twoWord(uint16_t w) { return (w & 0xFE0E) == 0x940C || (w & 0xFE0E) == 0x940E || (w & 0xFE0F) == 0x9000 || (w & 0xFE0F) == 0x9200; }
-
-static inline void flagsZNS(uint8_t r) { SETF(Z_, r == 0); SETF(N_, r >> 7); SETF(S_, FLAG(N_) ^ FLAG(V_)); }
-static inline uint8_t doAdd(uint8_t a, uint8_t b, uint8_t c) {
-  uint16_t s = a + b + c; uint8_t r = s;
-  SETF(C_, s >> 8); SETF(H_, ((a & 15) + (b & 15) + c) >> 4); SETF(V_, (~(a ^ b) & (a ^ r)) >> 7 & 1);
-  flagsZNS(r); return r;
-}
-static inline uint8_t doSub(uint8_t a, uint8_t b, uint8_t c, bool keepZ) {
-  uint8_t r = a - b - c;
-  SETF(C_, (uint16_t)b + c > a); SETF(H_, (b & 15) + c > (a & 15)); SETF(V_, ((a ^ b) & (a ^ r)) >> 7 & 1);
-  bool z = r == 0; SETF(N_, r >> 7); SETF(Z_, keepZ ? (z && FLAG(Z_)) : z); SETF(S_, FLAG(N_) ^ FLAG(V_));
-  return r;
-}
-static inline void logicFlags(uint8_t r) { SETF(V_, 0); flagsZNS(r); }
+INL void push(uint8_t v) { if (sp < RAMSZ) ram[sp] = v; sp--; }
+INL void pushPc(uint16_t p) { push(p & 0xFF); push(p >> 8); }
 
 static void interrupt() {
   irqPending = false;
@@ -181,165 +193,16 @@ static void interrupt() {
 
 // Сон: «перемотати» час до найближчої події таймера
 static void sleepSkip() {
+  timersSync();
   uint32_t n = 20000;
-  if (t0per) n = min(n, t0per - t0acc);
-  if (t1per) n = min(n, t1per - t1acc);
-  if (t3per) n = min(n, t3per - t3acc);
+  if (t0per) n = min(n, remain(t0per, t0acc));
+  if (t1per) n = min(n, remain(t1per, t1acc));
+  if (t3per) n = min(n, remain(t3per, t3acc));
   tick(max(n, (uint32_t)1));
 }
 
-static void step() {
-  uint16_t w = fw(pc++);
-  uint8_t d = (w >> 4) & 31, r = (w & 15) | ((w >> 5) & 16);
-  switch (w >> 12) {
-    case 0x0:
-      if ((w & 0xFF00) == 0x0100) { uint8_t dd = (w >> 4 & 15) * 2, rr = (w & 15) * 2; R[dd] = R[rr]; R[dd + 1] = R[rr + 1]; tick(1); return; }   // MOVW
-      if ((w & 0xFF00) == 0x0200) { int16_t m = (int8_t)R[16 + (w >> 4 & 15)] * (int8_t)R[16 + (w & 15)]; R[0] = m; R[1] = m >> 8; SETF(C_, (uint16_t)m >> 15); SETF(Z_, m == 0); tick(2); return; }   // MULS
-      if ((w & 0xFF00) == 0x0300) {
-        uint8_t a = R[16 + (w >> 4 & 7)], b = R[16 + (w & 7)]; int32_t m;
-        switch (w & 0x88) {
-          case 0x00: m = (int8_t)a * (uint8_t)b; break;            // MULSU
-          case 0x08: m = (uint8_t)a * (uint8_t)b; break;           // FMUL
-          case 0x80: m = (int8_t)a * (int8_t)b; break;             // FMULS
-          default: m = (int8_t)a * (uint8_t)b; break;              // FMULSU
-        }
-        uint16_t u = m; SETF(C_, u >> 15);
-        if (w & 0x88) u <<= 1;
-        R[0] = u; R[1] = u >> 8; SETF(Z_, u == 0); tick(2); return;
-      }
-      if (w == 0) { tick(1); return; }                                                        // NOP
-      switch (w & 0x0C00) {
-        case 0x0400: doSub(R[d], R[r], FLAG(C_), true); break;                                // CPC
-        case 0x0800: R[d] = doSub(R[d], R[r], FLAG(C_), true); break;                         // SBC
-        case 0x0C00: R[d] = doAdd(R[d], R[r], 0); break;                                      // ADD
-      }
-      tick(1); return;
-    case 0x1:
-      switch (w & 0x0C00) {
-        case 0x0000: if (R[d] == R[r]) { uint16_t n = fw(pc); pc += twoWord(n) ? 2 : 1; tick(2); } else tick(1); return;   // CPSE
-        case 0x0400: doSub(R[d], R[r], 0, false); break;                                      // CP
-        case 0x0800: R[d] = doSub(R[d], R[r], 0, false); break;                               // SUB
-        case 0x0C00: R[d] = doAdd(R[d], R[r], FLAG(C_)); break;                               // ADC
-      }
-      tick(1); return;
-    case 0x2:
-      switch (w & 0x0C00) {
-        case 0x0000: R[d] &= R[r]; logicFlags(R[d]); break;                                   // AND
-        case 0x0400: R[d] ^= R[r]; logicFlags(R[d]); break;                                   // EOR
-        case 0x0800: R[d] |= R[r]; logicFlags(R[d]); break;                                   // OR
-        case 0x0C00: R[d] = R[r]; break;                                                      // MOV
-      }
-      tick(1); return;
-    case 0x3: { uint8_t K = ((w >> 4) & 0xF0) | (w & 15); doSub(R[16 + (w >> 4 & 15)], K, 0, false); tick(1); return; }      // CPI
-    case 0x4: { uint8_t K = ((w >> 4) & 0xF0) | (w & 15), i = 16 + (w >> 4 & 15); R[i] = doSub(R[i], K, FLAG(C_), true); tick(1); return; }  // SBCI
-    case 0x5: { uint8_t K = ((w >> 4) & 0xF0) | (w & 15), i = 16 + (w >> 4 & 15); R[i] = doSub(R[i], K, 0, false); tick(1); return; }        // SUBI
-    case 0x6: { uint8_t K = ((w >> 4) & 0xF0) | (w & 15), i = 16 + (w >> 4 & 15); R[i] |= K; logicFlags(R[i]); tick(1); return; }           // ORI
-    case 0x7: { uint8_t K = ((w >> 4) & 0xF0) | (w & 15), i = 16 + (w >> 4 & 15); R[i] &= K; logicFlags(R[i]); tick(1); return; }           // ANDI
-    case 0x8: case 0xA: {                                                                     // LDD / STD (Y+q, Z+q)
-      uint8_t q = (w & 7) | ((w >> 7) & 0x18) | ((w >> 8) & 0x20);
-      uint16_t base = (w & 8) ? (R[28] | (R[29] << 8)) : (R[30] | (R[31] << 8));
-      if (w & 0x0200) wr(base + q, R[d]); else R[d] = rd(base + q);
-      tick(2); return;
-    }
-    case 0x9: break;
-    case 0xB: {                                                                               // IN / OUT
-      uint8_t A = (w & 15) | ((w >> 5) & 0x30);
-      if (w & 0x0800) wr(A + 0x20, R[d]); else R[d] = rd(A + 0x20);
-      tick(1); return;
-    }
-    case 0xC: { int16_t k = w & 0x0FFF; if (k & 0x800) k -= 0x1000; pc += k; tick(2); return; }                 // RJMP
-    case 0xD: { int16_t k = w & 0x0FFF; if (k & 0x800) k -= 0x1000; pushPc(pc); pc += k; tick(3); return; }     // RCALL
-    case 0xE: R[16 + (w >> 4 & 15)] = ((w >> 4) & 0xF0) | (w & 15); tick(1); return;                          // LDI
-    case 0xF: {
-      if (!(w & 0x0800)) {                                                                    // BRBS / BRBC
-        bool set = (sreg >> (w & 7)) & 1;
-        if (set == !(w & 0x0400)) { int8_t k = (w >> 3) & 0x7F; if (k & 0x40) k -= 0x80; pc += k; tick(2); } else tick(1);
-        return;
-      }
-      uint8_t b = w & 7;
-      switch (w & 0x0E00) {
-        case 0x0800: R[d] = FLAG(T_) ? (R[d] | (1 << b)) : (R[d] & ~(1 << b)); break;          // BLD
-        case 0x0A00: SETF(T_, (R[d] >> b) & 1); break;                                        // BST
-        case 0x0C00: case 0x0E00: {                                                           // SBRC / SBRS
-          bool bit = (R[d] >> b) & 1;
-          if (bit == (bool)(w & 0x0200)) { uint16_t n = fw(pc); pc += twoWord(n) ? 2 : 1; tick(2); } else tick(1);
-          return;
-        }
-      }
-      tick(1); return;
-    }
-  }
-  // ── 0x9xxx ─────────────────────────────────────────────────────────────────
-  if ((w & 0xFC00) == 0x9000) {                                                               // LD / ST / LPM / PUSH / POP / LDS / STS
-    bool st = w & 0x0200;
-    uint16_t X = R[26] | (R[27] << 8), Y = R[28] | (R[29] << 8), Z = R[30] | (R[31] << 8);
-    switch (w & 15) {
-      case 0x0: { uint16_t k = fw(pc++); if (st) wr(k, R[d]); else R[d] = rd(k); tick(2); return; }
-      case 0x1: if (st) wr(Z, R[d]); else R[d] = rd(Z); Z++; R[30] = Z; R[31] = Z >> 8; tick(2); return;
-      case 0x2: Z--; R[30] = Z; R[31] = Z >> 8; if (st) wr(Z, R[d]); else R[d] = rd(Z); tick(2); return;
-      case 0x4: case 0x6: if (!st) { R[d] = flash[Z & 0x7FFF]; tick(3); return; } break;
-      case 0x5: case 0x7: if (!st) { R[d] = flash[Z & 0x7FFF]; Z++; R[30] = Z; R[31] = Z >> 8; tick(3); return; } break;
-      case 0x9: if (st) wr(Y, R[d]); else R[d] = rd(Y); Y++; R[28] = Y; R[29] = Y >> 8; tick(2); return;
-      case 0xA: Y--; R[28] = Y; R[29] = Y >> 8; if (st) wr(Y, R[d]); else R[d] = rd(Y); tick(2); return;
-      case 0xC: if (st) wr(X, R[d]); else R[d] = rd(X); tick(2); return;
-      case 0xD: if (st) wr(X, R[d]); else R[d] = rd(X); X++; R[26] = X; R[27] = X >> 8; tick(2); return;
-      case 0xE: X--; R[26] = X; R[27] = X >> 8; if (st) wr(X, R[d]); else R[d] = rd(X); tick(2); return;
-      case 0xF: if (st) push(R[d]); else R[d] = pop(); tick(2); return;
-    }
-    tick(1); return;
-  }
-  if ((w & 0xFE08) == 0x9400 || (w & 0xFE0F) == 0x940A) {                                    // однооперандні
-    uint8_t v = R[d];
-    switch (w & 15) {
-      case 0x0: v = ~v; SETF(C_, 1); logicFlags(v); break;                                    // COM
-      case 0x1: { uint8_t o = v; v = 0 - o; SETF(C_, v != 0); SETF(H_, ((v | o) >> 3) & 1); SETF(V_, v == 0x80); flagsZNS(v); break; }  // NEG
-      case 0x2: v = (v << 4) | (v >> 4); break;                                               // SWAP
-      case 0x3: v++; SETF(V_, v == 0x80); flagsZNS(v); break;                                 // INC
-      case 0x5: SETF(C_, v & 1); v = (v >> 1) | (v & 0x80); SETF(N_, v >> 7); SETF(V_, FLAG(N_) ^ FLAG(C_)); SETF(Z_, v == 0); SETF(S_, FLAG(N_) ^ FLAG(V_)); break;   // ASR
-      case 0x6: SETF(C_, v & 1); v >>= 1; SETF(N_, 0); SETF(V_, FLAG(C_)); SETF(Z_, v == 0); SETF(S_, FLAG(V_)); break;                      // LSR
-      case 0x7: { uint8_t c = FLAG(C_); SETF(C_, v & 1); v = (v >> 1) | (c << 7); SETF(N_, c); SETF(V_, FLAG(N_) ^ FLAG(C_)); SETF(Z_, v == 0); SETF(S_, FLAG(N_) ^ FLAG(V_)); break; }  // ROR
-      case 0xA: v--; SETF(V_, v == 0x7F); flagsZNS(v); break;                                 // DEC
-    }
-    R[d] = v; tick(1); return;
-  }
-  if ((w & 0xFE0E) == 0x940C) { uint16_t k = fw(pc); pc = k; tick(3); return; }              // JMP
-  if ((w & 0xFE0E) == 0x940E) { uint16_t k = fw(pc); pushPc(pc + 1); pc = k; tick(4); return; }   // CALL
-  if ((w & 0xFF8F) == 0x9408) { SETF((w >> 4) & 7, 1); if (((w >> 4) & 7) == I_) irqPending = true; tick(1); return; }   // BSET (SEI, SEC...)
-  if ((w & 0xFF8F) == 0x9488) { SETF((w >> 4) & 7, 0); tick(1); return; }                    // BCLR
-  switch (w) {
-    case 0x9508: pc = popPc(); tick(4); return;                                               // RET
-    case 0x9518: pc = popPc(); sreg |= 0x80; irqPending = true; tick(4); return;              // RETI
-    case 0x9588: if (sreg & 0x80) sleepSkip(); else tick(1); return;                          // SLEEP
-    case 0x9598: case 0x95A8: case 0x95E8: tick(1); return;                                   // BREAK, WDR, SPM
-    case 0x95C8: case 0x95D8: { uint16_t Z = R[30] | (R[31] << 8); R[0] = flash[Z & 0x7FFF]; tick(3); return; }   // LPM / ELPM
-    case 0x9409: case 0x9419: pc = R[30] | (R[31] << 8); tick(2); return;                    // IJMP
-    case 0x9509: case 0x9519: pushPc(pc); pc = R[30] | (R[31] << 8); tick(3); return;        // ICALL
-  }
-  if ((w & 0xFE00) == 0x9600) {                                                               // ADIW / SBIW
-    uint8_t i = 24 + ((w >> 4) & 3) * 2, K = ((w >> 2) & 0x30) | (w & 15);
-    uint16_t a = R[i] | (R[i + 1] << 8), res;
-    if (!(w & 0x0100)) { res = a + K; SETF(V_, (~a & res) >> 15 & 1); SETF(C_, (~res & a) >> 15 & 1); }
-    else { res = a - K; SETF(V_, (a & ~res) >> 15 & 1); SETF(C_, (res & ~a) >> 15 & 1); }
-    R[i] = res; R[i + 1] = res >> 8;
-    SETF(Z_, res == 0); SETF(N_, res >> 15); SETF(S_, FLAG(N_) ^ FLAG(V_)); tick(2); return;
-  }
-  if ((w & 0xFC00) == 0x9800) {                                                               // CBI / SBIC / SBI / SBIS
-    uint8_t A = ((w >> 3) & 31) + 0x20, b = w & 7;
-    switch (w & 0x0300) {
-      case 0x0000: wr(A, rd(A) & ~(1 << b)); tick(2); return;
-      case 0x0200: wr(A, rd(A) | (1 << b)); tick(2); return;
-      default: {
-        bool bit = (rd(A) >> b) & 1;
-        if (bit == (bool)(w & 0x0200)) { uint16_t n = fw(pc); pc += twoWord(n) ? 2 : 1; tick(2); } else tick(1);
-        return;
-      }
-    }
-  }
-  if ((w & 0xFC00) == 0x9C00) { uint16_t m = R[d] * R[r]; R[0] = m; R[1] = m >> 8; SETF(C_, m >> 15); SETF(Z_, m == 0); tick(2); return; }   // MUL
-  tick(1);                                                                                    // невідома — пропускаємо
-}
-
 // ═══════════════════════════ Завантаження .hex ══════════════════════════════
+static void predecode();
 static int hx(char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; }
 static bool loadHex(const char* path) {
   File f = LittleFS.open(path, "r");
@@ -359,12 +222,14 @@ static bool loadHex(const char* path) {
     else if (type == 1) break;
   }
   f.close();
+  if (any) predecode();
   return any;
 }
 
 static void cpuReset() {
+  oMode = 0;
   memset(ram, 0, RAMSZ);
-  pc = 0; sp = RAMSZ - 1; sreg = 0; cyc = 0;
+  pc = 0; sp = RAMSZ - 1; sreg = 0; cyc = 0; tsync = 0; nextEv = 0xFFFFFFFFu;
   t0acc = t1acc = t3acc = 0; t0per = t1per = t3per = 0;
   oCol = oPage = 0; oC0 = 0; oC1 = 127; oP0 = 0; oP1 = 7; oCmdArgs = 0;
   toggles = 0; lastPortC = 0; irqPending = false;
@@ -400,7 +265,7 @@ static void saveEep() {
 static void freeAll() {
   emuStop();
   saveEep();
-  free(flash); free(ram); free(eep); flash = ram = eep = nullptr;
+  free(flash); free(ram); free(eep); free(opc); flash = ram = eep = nullptr; opc = nullptr;
   running = false; audioHold(0);
 }
 
@@ -422,13 +287,257 @@ static bool startGame(int i) {
   return true;
 }
 
-static void runCycles(uint32_t budget) { cyc = 0; while (cyc < budget) { step(); if (irqPending) interrupt(); } }
+#undef R
+// ═══ Швидке ядро: попередньо розібраний код + прямі переходи (computed goto) + стан у регістрах ═══
+// Кожне слово програми один раз перетворюється на номер операції (opc[]), далі цикл просто стрибає
+// на потрібний обробник. pc/sreg/sp/cyc живуть у локальних змінних (регістрах процесора), а не в
+// пам'яті — у старій версії кожен запис у R[] змушував компілятор перечитувати їх заново.
+#define OPS(X) X(NOP1) X(MOVW) X(MULS) X(MULSU) X(CPC) X(SBC) X(ADD) X(CPSE) X(CP) X(SUB) X(ADC) X(AND) X(EOR) X(OR) X(MOV) \
+  X(CPI) X(SBCI) X(SUBI) X(ORI) X(ANDI) X(LDD) X(IN) X(OUT) X(RJMP) X(RCALL) X(LDI) X(BRANCH) X(BLD) X(BST) X(SBR) \
+  X(LDS) X(LDZP) X(LDZM) X(LPMZ) X(LPMZP) X(LDYP) X(LDYM) X(LDX) X(LDXP) X(LDXM) X(PUSHPOP) \
+  X(COM) X(NEG) X(SWAP) X(INC) X(ASR) X(LSR) X(ROR) X(DEC) X(JMP) X(CALL) X(BSET) X(BCLR) \
+  X(RET) X(RETI) X(SLEEP) X(LPM0) X(IJMP) X(ICALL) X(ADIW) X(CBISBI) X(MUL)
+enum { 
+#define X(n) O_##n,
+  OPS(X)
+#undef X
+  O_COUNT };
+
+static uint8_t decodeOp(uint16_t w) {
+  switch (w >> 12) {
+    case 0x0:
+      if ((w & 0xFF00) == 0x0100) return O_MOVW;
+      if ((w & 0xFF00) == 0x0200) return O_MULS;
+      if ((w & 0xFF00) == 0x0300) return O_MULSU;
+      if (w == 0) return O_NOP1;
+      switch (w & 0x0C00) { case 0x0400: return O_CPC; case 0x0800: return O_SBC; case 0x0C00: return O_ADD; }
+      return O_NOP1;
+    case 0x1: switch (w & 0x0C00) { case 0x0000: return O_CPSE; case 0x0400: return O_CP; case 0x0800: return O_SUB; default: return O_ADC; }
+    case 0x2: switch (w & 0x0C00) { case 0x0000: return O_AND; case 0x0400: return O_EOR; case 0x0800: return O_OR; default: return O_MOV; }
+    case 0x3: return O_CPI; case 0x4: return O_SBCI; case 0x5: return O_SUBI; case 0x6: return O_ORI; case 0x7: return O_ANDI;
+    case 0x8: case 0xA: return O_LDD;
+    case 0xB: return O_IN;       // IN/OUT розрізняє обробник за бітом 0x0800 — тому два різні номери нижче
+    case 0xC: return O_RJMP; case 0xD: return O_RCALL; case 0xE: return O_LDI;
+    case 0xF:
+      if (!(w & 0x0800)) return O_BRANCH;
+      switch (w & 0x0E00) { case 0x0800: return O_BLD; case 0x0A00: return O_BST; default: return O_SBR; }
+  }
+  // 0x9xxx
+  if ((w & 0xFC00) == 0x9000) {
+    bool st = w & 0x0200;
+    switch (w & 15) {
+      case 0x0: return O_LDS; case 0x1: return O_LDZP; case 0x2: return O_LDZM;
+      case 0x4: case 0x6: return st ? O_NOP1 : O_LPMZ;
+      case 0x5: case 0x7: return st ? O_NOP1 : O_LPMZP;
+      case 0x9: return O_LDYP; case 0xA: return O_LDYM; case 0xC: return O_LDX; case 0xD: return O_LDXP; case 0xE: return O_LDXM; case 0xF: return O_PUSHPOP;
+    }
+    return O_NOP1;
+  }
+  if ((w & 0xFE08) == 0x9400 || (w & 0xFE0F) == 0x940A) {
+    switch (w & 15) { case 0x0: return O_COM; case 0x1: return O_NEG; case 0x2: return O_SWAP; case 0x3: return O_INC; case 0x5: return O_ASR; case 0x6: return O_LSR; case 0x7: return O_ROR; case 0xA: return O_DEC; }
+    return O_NOP1;
+  }
+  if ((w & 0xFE0E) == 0x940C) return O_JMP;
+  if ((w & 0xFE0E) == 0x940E) return O_CALL;
+  if ((w & 0xFF8F) == 0x9408) return O_BSET;
+  if ((w & 0xFF8F) == 0x9488) return O_BCLR;
+  switch (w) {
+    case 0x9508: return O_RET; case 0x9518: return O_RETI; case 0x9588: return O_SLEEP;
+    case 0x9598: case 0x95A8: case 0x95E8: return O_NOP1;
+    case 0x95C8: case 0x95D8: return O_LPM0;
+    case 0x9409: case 0x9419: return O_IJMP;
+    case 0x9509: case 0x9519: return O_ICALL;
+  }
+  if ((w & 0xFE00) == 0x9600) return O_ADIW;
+  if ((w & 0xFC00) == 0x9800) return O_CBISBI;
+  if ((w & 0xFC00) == 0x9C00) return O_MUL;
+  return O_NOP1;
+}
+static void predecode() {
+  if (!opc) opc = (uint8_t*)malloc(16384);
+  if (!opc) return;
+  for (int i = 0; i < 16384; i++) opc[i] = decodeOp(flash[i * 2] | (flash[i * 2 + 1] << 8));
+}
+
+// Прапорці без розгалужень (s — локальна копія SREG)
+INL uint8_t addF(uint8_t& s, uint8_t a, uint8_t b, uint8_t c) {
+  uint16_t sm = a + b + c; uint8_t r = sm;
+  uint8_t C = sm >> 8, H = (((a & 15) + (b & 15) + c) >> 4) & 1, V = ((~(a ^ b) & (a ^ r)) >> 7) & 1, N = r >> 7, Z = (r == 0);
+  s = (s & 0xC0) | C | (Z << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4) | (H << 5);
+  return r;
+}
+INL uint8_t subF(uint8_t& s, uint8_t a, uint8_t b, uint8_t c, bool keepZ) {
+  uint8_t r = a - b - c;
+  uint8_t C = ((uint16_t)b + c > a), H = ((b & 15) + c > (a & 15)), V = (((a ^ b) & (a ^ r)) >> 7) & 1, N = r >> 7;
+  uint8_t Z = keepZ ? ((r == 0) & ((s >> 1) & 1)) : (r == 0);
+  s = (s & 0xC0) | C | (Z << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4) | (H << 5);
+  return r;
+}
+INL void logicF(uint8_t& s, uint8_t r) { uint8_t n = r >> 7; s = (s & 0xE1) | ((r == 0) << 1) | (n << 2) | (n << 4); }
+
+static volatile uint32_t cycTot = 0, ioCnt = 0, ioRate = 0; static uint32_t sndC = 0;   // усього виконано тактів AVR; звернень до портів (діагностика)
+// Повільний шлях портів — поза runCycles (економить IRAM): зберігає стан, викликає ioRead/ioWrite
+static __attribute__((noinline)) uint8_t ioRdS(uint16_t a, uint16_t lpc, uint16_t lsp, uint8_t lsr, uint32_t lc) { ioCnt++; pc = lpc; sp = lsp; sreg = lsr; cyc = lc; return ioRead(a); }
+static __attribute__((noinline)) void ioWrS(uint16_t a, uint8_t v, uint16_t lpc, uint16_t lsp, uint8_t lsr, uint32_t lc) { ioCnt++; pc = lpc; sp = lsp; sreg = lsr; cyc = lc; ioWrite(a, v); }
+static void HOT __attribute__((optimize("Os"))) runCycles(uint32_t budget) {
+  static void* const DT[] = {
+#define X(n) &&L_##n,
+    OPS(X)
+#undef X
+  };
+  uint16_t lpc, lsp; uint8_t lsr; uint32_t lc, lim;
+  uint16_t w = 0;
+  uint8_t* const R = ram; const uint16_t* const fl = (const uint16_t*)flash; const uint8_t* const op = opc;
+  cyc = 0; tsync = 0; readButtons(); timersNext();
+  lpc = pc; lsp = sp; lsr = sreg; lc = 0;
+  if (budget == 0) goto done;
+#define SAVE() do { pc = lpc; sp = lsp; sreg = lsr; cyc = lc; } while (0)
+#define LOADALL() do { lpc = pc; lsp = sp; lsr = sreg; lc = cyc; } while (0)
+#define RELIM() do { lim = irqPending ? 0u : (budget < nextEv ? budget : nextEv); } while (0)
+#define NEXT() do { if (__builtin_expect(lc >= lim, 0)) goto slow; goto fetch; } while (0)
+#define T(n) (lc += (n))
+#define RD(a) ({ uint16_t _a = (a); uint8_t _v; if (_a >= 0x100) _v = _a < RAMSZ ? R[_a] : 0; else if (_a < 0x20) _v = R[_a]; \
+                 else { _v = ioRdS(_a, lpc, lsp, lsr, lc); lsr = sreg; lsp = sp; RELIM(); } _v; })
+#define WR(a, v) do { uint16_t _a = (a); uint8_t _v = (v); if (_a >= 0x100) { if (_a < RAMSZ) R[_a] = _v; } else if (_a < 0x20) R[_a] = _v; \
+                 else { ioWrS(_a, _v, lpc, lsp, lsr, lc); lsr = sreg; lsp = sp; RELIM(); } } while (0)
+#define PUSH8(v) do { uint8_t _p = (v); if (lsp < RAMSZ) R[lsp] = _p; lsp--; } while (0)
+#define POP8() ({ lsp++; lsp < RAMSZ ? R[lsp] : (uint8_t)0; })
+#define PUSHPC(p) do { uint16_t _q = (p); PUSH8(_q & 0xFF); PUSH8(_q >> 8); } while (0)
+#define POPPC() ({ uint16_t _h = POP8(); (uint16_t)((_h << 8) | POP8()); })
+#define SKIP2() do { uint16_t _n = fl[lpc & 0x3FFF]; lpc += twoWord(_n) ? 2 : 1; T(2); } while (0)
+#define Dd ((w >> 4) & 31)
+#define Rr ((w & 15) | ((w >> 5) & 16))
+#define Kk ((uint8_t)(((w >> 4) & 0xF0) | (w & 15)))
+#define Hi (16 + ((w >> 4) & 15))
+#define X16 (uint16_t)(R[26] | (R[27] << 8))
+#define Y16 (uint16_t)(R[28] | (R[29] << 8))
+#define Z16 (uint16_t)(R[30] | (R[31] << 8))
+  RELIM();
+  goto fetch;
+
+fetch: { uint16_t idx = lpc & 0x3FFF; w = fl[idx]; lpc++; goto *DT[op[idx]]; }
+
+slow:
+  SAVE();
+  if (cyc >= nextEv) timersSync();
+  if (irqPending) interrupt();
+  LOADALL();
+  if (lc >= budget) goto done;
+  RELIM();
+  goto fetch;
+
+L_NOP1: T(1); NEXT();
+L_MOVW: { uint8_t dd = (w >> 4 & 15) * 2, rr = (w & 15) * 2; R[dd] = R[rr]; R[dd + 1] = R[rr + 1]; T(1); NEXT(); }
+L_MULS: { int16_t m = (int8_t)R[16 + (w >> 4 & 15)] * (int8_t)R[16 + (w & 15)]; R[0] = m; R[1] = m >> 8; lsr = (lsr & ~3) | ((uint16_t)m >> 15) | ((m == 0) << 1); T(2); NEXT(); }
+L_MULSU: {
+  uint8_t a = R[16 + (w >> 4 & 7)], b = R[16 + (w & 7)]; int32_t m;
+  switch (w & 0x88) {
+    case 0x00: m = (int8_t)a * (uint8_t)b; break;
+    case 0x08: m = (uint8_t)a * (uint8_t)b; break;
+    case 0x80: m = (int8_t)a * (int8_t)b; break;
+    default: m = (int8_t)a * (uint8_t)b; break;
+  }
+  uint16_t u = m; uint8_t C = u >> 15;
+  if (w & 0x88) u <<= 1;
+  R[0] = u; R[1] = u >> 8; lsr = (lsr & ~3) | C | ((u == 0) << 1); T(2); NEXT(); }
+L_CPC: { uint8_t d = Dd, r = Rr; subF(lsr, R[d], R[r], lsr & 1, true); T(1); NEXT(); }
+L_SBC: { uint8_t d = Dd, r = Rr; R[d] = subF(lsr, R[d], R[r], lsr & 1, true); T(1); NEXT(); }
+L_ADD: { uint8_t d = Dd, r = Rr; R[d] = addF(lsr, R[d], R[r], 0); T(1); NEXT(); }
+L_CPSE: { uint8_t d = Dd, r = Rr; if (R[d] == R[r]) SKIP2(); else T(1); NEXT(); }
+L_CP: { uint8_t d = Dd, r = Rr; subF(lsr, R[d], R[r], 0, false); T(1); NEXT(); }
+L_SUB: { uint8_t d = Dd, r = Rr; R[d] = subF(lsr, R[d], R[r], 0, false); T(1); NEXT(); }
+L_ADC: { uint8_t d = Dd, r = Rr; R[d] = addF(lsr, R[d], R[r], lsr & 1); T(1); NEXT(); }
+L_AND: { uint8_t d = Dd, r = Rr; R[d] &= R[r]; logicF(lsr, R[d]); T(1); NEXT(); }
+L_EOR: { uint8_t d = Dd, r = Rr; R[d] ^= R[r]; logicF(lsr, R[d]); T(1); NEXT(); }
+L_OR: { uint8_t d = Dd, r = Rr; R[d] |= R[r]; logicF(lsr, R[d]); T(1); NEXT(); }
+L_MOV: { uint8_t d = Dd, r = Rr; R[d] = R[r]; T(1); NEXT(); }
+L_CPI: { subF(lsr, R[Hi], Kk, 0, false); T(1); NEXT(); }
+L_SBCI: { uint8_t i = Hi; R[i] = subF(lsr, R[i], Kk, lsr & 1, true); T(1); NEXT(); }
+L_SUBI: { uint8_t i = Hi; R[i] = subF(lsr, R[i], Kk, 0, false); T(1); NEXT(); }
+L_ORI: { uint8_t i = Hi; R[i] |= Kk; logicF(lsr, R[i]); T(1); NEXT(); }
+L_ANDI: { uint8_t i = Hi; R[i] &= Kk; logicF(lsr, R[i]); T(1); NEXT(); }
+L_LDD: {
+  uint8_t d = Dd, q = (w & 7) | ((w >> 7) & 0x18) | ((w >> 8) & 0x20);
+  uint16_t base = (w & 8) ? Y16 : Z16;
+  if (w & 0x0200) WR(base + q, R[d]); else R[d] = RD(base + q);
+  T(2); NEXT(); }
+L_IN: {
+  uint8_t d = Dd, A = (w & 15) | ((w >> 5) & 0x30);
+  if (w & 0x0800) WR(A + 0x20, R[d]); else R[d] = RD(A + 0x20);
+  T(1); NEXT(); }
+L_OUT: goto L_IN;
+L_RJMP: { int16_t k = w & 0x0FFF; if (k & 0x800) k -= 0x1000; lpc += k; T(2); NEXT(); }
+L_RCALL: { int16_t k = w & 0x0FFF; if (k & 0x800) k -= 0x1000; PUSHPC(lpc); lpc += k; T(3); NEXT(); }
+L_LDI: R[Hi] = Kk; T(1); NEXT();
+L_BRANCH: {
+  bool set = (lsr >> (w & 7)) & 1;
+  if (set == !(w & 0x0400)) { int8_t k = (w >> 3) & 0x7F; if (k & 0x40) k -= 0x80; lpc += k; T(2); } else T(1);
+  NEXT(); }
+L_BLD: { uint8_t d = Dd, b = w & 7; R[d] = (lsr & 0x40) ? (R[d] | (1 << b)) : (R[d] & ~(1 << b)); T(1); NEXT(); }
+L_BST: { uint8_t d = Dd, b = w & 7; lsr = (lsr & ~0x40) | (((R[d] >> b) & 1) << 6); T(1); NEXT(); }
+L_SBR: { uint8_t d = Dd, b = w & 7; bool bit = (R[d] >> b) & 1; if (bit == (bool)(w & 0x0200)) SKIP2(); else T(1); NEXT(); }
+L_LDS: { uint8_t d = Dd; uint16_t k = fl[lpc & 0x3FFF]; lpc++; if (w & 0x0200) WR(k, R[d]); else R[d] = RD(k); T(2); NEXT(); }
+L_LDZP: { uint8_t d = Dd; uint16_t Z = Z16; if (w & 0x0200) WR(Z, R[d]); else R[d] = RD(Z); Z++; R[30] = Z; R[31] = Z >> 8; T(2); NEXT(); }
+L_LDZM: { uint8_t d = Dd; uint16_t Z = Z16; Z--; R[30] = Z; R[31] = Z >> 8; if (w & 0x0200) WR(Z, R[d]); else R[d] = RD(Z); T(2); NEXT(); }
+L_LPMZ: { uint8_t d = Dd; uint16_t Z = Z16; R[d] = flash[Z & 0x7FFF]; T(3); NEXT(); }
+L_LPMZP: { uint8_t d = Dd; uint16_t Z = Z16; R[d] = flash[Z & 0x7FFF]; Z++; R[30] = Z; R[31] = Z >> 8; T(3); NEXT(); }
+L_LDYP: { uint8_t d = Dd; uint16_t Y = Y16; if (w & 0x0200) WR(Y, R[d]); else R[d] = RD(Y); Y++; R[28] = Y; R[29] = Y >> 8; T(2); NEXT(); }
+L_LDYM: { uint8_t d = Dd; uint16_t Y = Y16; Y--; R[28] = Y; R[29] = Y >> 8; if (w & 0x0200) WR(Y, R[d]); else R[d] = RD(Y); T(2); NEXT(); }
+L_LDX: { uint8_t d = Dd; uint16_t X = X16; if (w & 0x0200) WR(X, R[d]); else R[d] = RD(X); T(2); NEXT(); }
+L_LDXP: { uint8_t d = Dd; uint16_t X = X16; if (w & 0x0200) WR(X, R[d]); else R[d] = RD(X); X++; R[26] = X; R[27] = X >> 8; T(2); NEXT(); }
+L_LDXM: { uint8_t d = Dd; uint16_t X = X16; X--; R[26] = X; R[27] = X >> 8; if (w & 0x0200) WR(X, R[d]); else R[d] = RD(X); T(2); NEXT(); }
+L_PUSHPOP: { uint8_t d = Dd; if (w & 0x0200) PUSH8(R[d]); else R[d] = POP8(); T(2); NEXT(); }
+L_COM: { uint8_t d = Dd; uint8_t v = ~R[d]; logicF(lsr, v); lsr |= 1; R[d] = v; T(1); NEXT(); }
+L_NEG: { uint8_t d = Dd; uint8_t o = R[d], v = 0 - o; uint8_t C = v != 0, H = ((v | o) >> 3) & 1, V = v == 0x80, N = v >> 7;
+  lsr = (lsr & 0xC0) | C | ((v == 0) << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4) | (H << 5); R[d] = v; T(1); NEXT(); }
+L_SWAP: { uint8_t d = Dd; uint8_t v = R[d]; R[d] = (v << 4) | (v >> 4); T(1); NEXT(); }
+L_INC: { uint8_t d = Dd; uint8_t v = R[d] + 1; uint8_t V = v == 0x80, N = v >> 7; lsr = (lsr & 0xE1) | ((v == 0) << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4); R[d] = v; T(1); NEXT(); }
+L_ASR: { uint8_t d = Dd; uint8_t v = R[d]; uint8_t C = v & 1; v = (v >> 1) | (v & 0x80); uint8_t N = v >> 7, V = N ^ C;
+  lsr = (lsr & 0xE0) | C | ((v == 0) << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4); R[d] = v; T(1); NEXT(); }
+L_LSR: { uint8_t d = Dd; uint8_t v = R[d]; uint8_t C = v & 1; v >>= 1; uint8_t V = C;
+  lsr = (lsr & 0xE0) | C | ((v == 0) << 1) | (V << 3) | (V << 4); R[d] = v; T(1); NEXT(); }
+L_ROR: { uint8_t d = Dd; uint8_t v = R[d]; uint8_t c = lsr & 1, C = v & 1; v = (v >> 1) | (c << 7); uint8_t N = c, V = N ^ C;
+  lsr = (lsr & 0xE0) | C | ((v == 0) << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4); R[d] = v; T(1); NEXT(); }
+L_DEC: { uint8_t d = Dd; uint8_t v = R[d] - 1; uint8_t V = v == 0x7F, N = v >> 7; lsr = (lsr & 0xE1) | ((v == 0) << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4); R[d] = v; T(1); NEXT(); }
+L_JMP: { lpc = fl[lpc & 0x3FFF]; T(3); NEXT(); }
+L_CALL: { uint16_t k = fl[lpc & 0x3FFF]; PUSHPC(lpc + 1); lpc = k; T(4); NEXT(); }
+L_BSET: { uint8_t b = (w >> 4) & 7; lsr |= 1 << b; if (b == 7) { irqPending = true; lim = 0; } T(1); NEXT(); }
+L_BCLR: { uint8_t b = (w >> 4) & 7; lsr &= ~(1 << b); T(1); NEXT(); }
+L_RET: lpc = POPPC(); T(4); NEXT();
+L_RETI: lpc = POPPC(); lsr |= 0x80; irqPending = true; lim = 0; T(4); NEXT();
+L_SLEEP: if (lsr & 0x80) { SAVE(); sleepSkip(); LOADALL(); RELIM(); } else T(1); NEXT();
+L_LPM0: { uint16_t Z = Z16; R[0] = flash[Z & 0x7FFF]; T(3); NEXT(); }
+L_IJMP: lpc = Z16; T(2); NEXT();
+L_ICALL: PUSHPC(lpc); lpc = Z16; T(3); NEXT();
+L_ADIW: {
+  uint8_t i = 24 + ((w >> 4) & 3) * 2, K = ((w >> 2) & 0x30) | (w & 15);
+  uint16_t a = R[i] | (R[i + 1] << 8), res; uint8_t V, C;
+  if (!(w & 0x0100)) { res = a + K; V = (~a & res) >> 15 & 1; C = (~res & a) >> 15 & 1; }
+  else { res = a - K; V = (a & ~res) >> 15 & 1; C = (res & ~a) >> 15 & 1; }
+  R[i] = res; R[i + 1] = res >> 8;
+  { uint8_t N = res >> 15; lsr = (lsr & 0xE0) | C | ((res == 0) << 1) | (N << 2) | (V << 3) | ((N ^ V) << 4); }
+  T(2); NEXT(); }
+L_CBISBI: {
+  uint8_t A = ((w >> 3) & 31) + 0x20, b = w & 7;
+  switch (w & 0x0300) {
+    case 0x0000: { uint8_t v = RD(A); WR(A, v & ~(1 << b)); T(2); NEXT(); }
+    case 0x0200: { uint8_t v = RD(A); WR(A, v | (1 << b)); T(2); NEXT(); }
+    default: { bool bit = (RD(A) >> b) & 1; if (bit == (bool)(w & 0x0200)) SKIP2(); else T(1); NEXT(); }
+  } }
+L_MUL: { uint8_t d = Dd, r = Rr; uint16_t m = R[d] * R[r]; R[0] = m; R[1] = m >> 8; lsr = (lsr & ~3) | (m >> 15) | ((m == 0) << 1); T(2); NEXT(); }
+
+done:
+  SAVE();
+  timersSync();
+}
 
 // ── Хід часу: «борг» тактів = скільки мав би виконати процесор за минулий реальний час ──
 static volatile bool emuActive = false;
+static volatile uint32_t emuSpeedPct = 100, emuRunPct = 0, dispFps = 0, dispMsX10 = 0;   // діагностика: швидкість, частка часу в інтерпретаторі, кадри/с і мс на кадр екрана
 #if !defined(GAMEOS_EMU)
 static TaskHandle_t emuTask = nullptr;
 static volatile bool taskIdle = true;
+static uint32_t spdCyc = 0, spdT = 0, spdRunUs = 0;
 static void emuLoop(void*) {
   uint32_t lastUs = micros(), yieldT = millis(); int32_t debt = 0;
   for (;;) {
@@ -437,15 +546,47 @@ static void emuLoop(void*) {
     uint32_t now = micros(); debt += (int32_t)((now - lastUs) * 16); lastUs = now;
     if (debt > 480000) debt = 480000;            // відстали більш ніж на 30 мс — не «доганяємо» ривком
     if (debt <= 0) { vTaskDelay(1); continue; }
-    runCycles(min<int32_t>(debt, 32000)); debt -= (int32_t)cyc;
-    if (millis() - yieldT >= 8) { yieldT = millis(); vTaskDelay(1); }   // дати подихати Wi-Fi і сторожу
+    runCycles(min<int32_t>(debt, 32000)); debt -= (int32_t)cyc; cycTot += cyc;
+    spdCyc += cyc; spdRunUs += micros() - now;
+    if (now - spdT >= 1000000) { uint32_t dt = now - spdT; emuSpeedPct = (uint32_t)((uint64_t)spdCyc * 100 / (16ull * dt)); emuRunPct = (uint32_t)((uint64_t)spdRunUs * 100 / dt); ioRate = (uint32_t)((uint64_t)ioCnt * 1000000 / dt); ioCnt = 0; spdCyc = 0; spdRunUs = 0; spdT = now; }   // швидкість відносно справжнього Arduboy
+    if (millis() - yieldT >= 20) { yieldT = millis(); vTaskDelay(1); }   // раз на 40 мс — відпочинок для сторожа (на ядрі 1 він не критичний)
   }
 }
-static void emuStart() {
-  if (!emuTask) xTaskCreatePinnedToCore(emuLoop, "arduboy", 4096, nullptr, 1, &emuTask, 0);
-  emuActive = true;
+
+// ── Окреме завдання для екрана (ядро 0): I2C-передача більше не відбирає час у емулятора на ядрі 1 ──
+static TaskHandle_t dispTask = nullptr;
+static volatile bool dispOn = false, dispBusy = false;
+static void dispLoop(void*) {
+  static uint8_t snap[1024];
+  uint32_t cnt = 0, us = 0, t = millis();
+  for (;;) {
+    dispBusy = true;
+    if (!dispOn) { dispBusy = false; vTaskDelay(5); continue; }
+    if (pendingContrast >= 0) { u8g2.setContrast(pendingContrast); pendingContrast = -1; }
+    if (pendingInvert >= 0) { u8g2.sendF("c", (uint8_t)pendingInvert); pendingInvert = -1; }
+    if (frameSeq != shownSeq) {
+      shownSeq = frameSeq; memcpy(snap, front, 1024);
+      uint32_t t0 = micros(); u8g2.sendFrameFast(snap); us += micros() - t0; cnt++;
+    } else { dispBusy = false; vTaskDelay(2); }
+    if (millis() - t >= 1000) { dispFps = cnt; dispMsX10 = cnt ? us / cnt / 100 : 0; cnt = 0; us = 0; t = millis(); }
+    dispBusy = false;
+    vTaskDelay(1);
+  }
 }
-static void emuStop() { emuActive = false; uint32_t t = millis(); while (!taskIdle && millis() - t < 200) delay(1); }
+static void dispStart() {
+  if (!dispTask) xTaskCreatePinnedToCore(dispLoop, "abdisp", 4096, nullptr, 1, &dispTask, 0);
+  u8g2.invalidate(); shownSeq = frameSeq - 1;     // перший кадр — повністю
+  dispOn = true;
+}
+static void dispStop() { dispOn = false; uint32_t t = millis(); while (dispBusy && millis() - t < 300) delay(1); }
+static void emuStart() {
+  // ядро 1, той самий пріоритет, що й loop(): вони ділять процесор порівну, поки loop чекає на
+  // I2C-екран, емуляція отримує всі такти. Ядро 0 (Wi-Fi, Bluetooth, звук) лишається вільним.
+  if (!emuTask) xTaskCreatePinnedToCore(emuLoop, "arduboy", 4096, nullptr, 2, &emuTask, 1);
+  emuActive = true;
+  dispStart();
+}
+static void emuStop() { emuActive = false; uint32_t t = millis(); while (!taskIdle && millis() - t < 200) delay(1); dispStop(); }
 #else
 static uint32_t emuLastUs = 0; static int32_t emuDebt = 0;
 static void emuStart() { emuActive = true; emuLastUs = micros(); emuDebt = 0; }
@@ -457,17 +598,20 @@ static void runFrame() {
   // емулятор ПК: усе в одному потоці
   uint32_t nowUs = micros(); emuDebt += (int32_t)((nowUs - emuLastUs) * 16); emuLastUs = nowUs;
   if (emuDebt > 800000) emuDebt = 800000;
-  while (emuDebt > 0) { runCycles(min<int32_t>(emuDebt, 32000)); emuDebt -= (int32_t)cyc; }
+  while (emuDebt > 0) { runCycles(min<int32_t>(emuDebt, 32000)); emuDebt -= (int32_t)cyc; cycTot += cyc; }
 #endif
+#if defined(GAMEOS_EMU)
   if (pendingContrast >= 0) { u8g2.setContrast(pendingContrast); pendingContrast = -1; }
   if (pendingInvert >= 0) { u8g2.sendF("c", (uint8_t)pendingInvert); pendingInvert = -1; }
   if (frameSeq != shownSeq) { shownSeq = frameSeq; memcpy(u8g2.getBufferPtr(), front, 1024); u8g2.sendBuffer(); }
+#endif
   uint32_t now = millis();
   // звук: частота = перемикання піна / 2 за проміжок
   if (now - sndT >= 40) {
-    uint32_t f = toggles * 1000 / (now - sndT) / 2;
+    // частота рахується за ТАКТАМИ AVR, а не за годинником: тон лишається правильним, навіть якщо емуляція повільніша за 100%
+    uint32_t ct = cycTot, dC = ct - sndC; uint32_t f = dC ? (uint32_t)((uint64_t)toggles * 8000000ull / dC) : 0;
     audioHold(f > 30 && f < 8000 ? f : 0);
-    toggles = 0; sndT = now;
+    toggles = 0; sndT = now; sndC = ct;
   }
   static uint32_t eepT = 0;
   if (eepDirty && now - eepT > 3000) { eepT = now; saveEep(); }
@@ -478,7 +622,7 @@ void appArduboyRun() {
   if (running) {
     // утримати A + B півтори секунди — меню паузи
     if (!paused) {
-      if (keyRawDown(BTN_A) && keyRawDown(BTN_B)) { if (!abHold) abHold = millis(); else if (millis() - abHold > 1500) { emuStop(); paused = true; pauseSel = 0; audioHold(0); keyConsumeAll(); abHold = 0; } }
+      if (keyRawDown(BTN_A) && keyRawDown(BTN_B)) { if (!abHold) abHold = millis(); else if (millis() - abHold > 1500) { emuStop(); memcpy(u8g2.getBufferPtr(), front, 1024); paused = true; pauseSel = 0; audioHold(0); keyConsumeAll(); abHold = 0; } }
       else abHold = 0;
       if (!paused) { runFrame(); return; }
     }
@@ -494,6 +638,7 @@ void appArduboyRun() {
     // вікно паузи поверх замороженого кадру гри
     u8g2.setDrawColor(0); u8g2.drawRBox(24, 10, 80, 46, 5); u8g2.setDrawColor(1); u8g2.drawRFrame(24, 10, 80, 46, 5);
     u8g2.setFont(UI_FONT); uiCenterStr(21, "Paused");
+    { char sp[40]; snprintf(sp, sizeof sp, "%u%% cpu%u%% %ufps %ums io%uk", (unsigned)emuSpeedPct, (unsigned)emuRunPct, (unsigned)dispFps, (unsigned)(dispMsX10 / 10), (unsigned)(ioRate / 1000)); u8g2.setFont(u8g2_font_4x6_tf); u8g2.setDrawColor(0); u8g2.drawBox(0, 57, 128, 7); u8g2.setDrawColor(1); u8g2.drawStr(64 - u8g2.getStrWidth(sp) / 2, 63, sp); u8g2.setFont(UI_FONT); }
     static const char* const P[3] = {"Resume", "Restart", "Exit"};
     for (int i = 0; i < 3; i++) {
       if (i == pauseSel) { u8g2.drawRBox(30, 24 + i * 10, 68, 10, 2); u8g2.setDrawColor(0); }

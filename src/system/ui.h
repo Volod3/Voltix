@@ -103,3 +103,8 @@ void uiRevealStart();               // зображення «вмикаєтьс
 // ── Модальне підтвердження (блокує до відповіді) ─────────────────────────────
 bool uiConfirm(const char* title, const char* line1, const char* line2 = nullptr);
 void uiMessage(const char* title, const char* line1, const char* line2 = nullptr, uint16_t ms = 1500);
+
+// Зайнятість файлової системи з кешем (usedBytes() повільний — не викликати кожен кадр)
+size_t fsUsedCached();
+size_t fsFreeCached();
+void fsInvalidate();

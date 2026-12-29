@@ -6,6 +6,7 @@
 //            B — правий клік, A+B — вихід. Є MPU6050 на I2C — курсор за нахилом.
 // Примітка: ESP32 вміє і класичний Bluetooth (навушники), ESP32-S3 — лише BLE.
 #include "../voltix.h"
+#include <mutex>
 #include "../system/blehost.h"
 #include "wifi_art.h"
 #include "bt_art.h"
@@ -49,13 +50,15 @@ class SrvCb : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer*) override { connected = false; NimBLEDevice::startAdvertising(); }
 };
 
+static SrvCb srvCb;                      // один на весь час (раніше new на кожне вмикання — витік пам'яті)
 static void hidStart() {
   if (started) return;
+  if (ESP.getMaxAllocHeap() < 28000 && !NimBLEDevice::getInitialized()) { uiToast("Low memory", ICON_BT); return; }   // не запускаємо стек, якщо він не влізе
   NimBLEDevice::init(BT_NAME);
   NimBLEDevice::setSecurityAuth(true, false, true);          // з'єднання запам'ятовується
-  NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+  NimBLEDevice::setPower(ESP_PWR_LVL_P3);   // P9 на батареї давав просідання напруги і перезавантаження (brownout)
   srv = NimBLEDevice::createServer();
-  srv->setCallbacks(new SrvCb());
+  srv->setCallbacks(&srvCb);
   hid = new NimBLEHIDDevice(srv);
   inKb = hid->inputReport(1); inMedia = hid->inputReport(2); inMouse = hid->inputReport(3);
   hid->manufacturer()->setValue("GameOS");
@@ -70,12 +73,17 @@ static void hidStart() {
   adv->setScanResponse(true);
   adv->start();
   started = true;
+  bleCoexSync();
 }
 
 static void hidStop() {
   if (!started) return;
+  bhDisconnect();                         // клавіатуру-хост відключаємо ДО deinit, інакше її клієнт зависне у повітрі
+  bhOnBleDeinit();
+  delete hid;                             // обгортка (сервіси належать серверу й звільняються в deinit)
   NimBLEDevice::deinit(true);
-  started = false; connected = false; hid = nullptr; srv = nullptr;
+  started = false; connected = false; hid = nullptr; srv = nullptr; inKb = inMedia = inMouse = nullptr;
+  bleCoexSync();
 }
 
 bool btEnabled() { return started; }
@@ -83,19 +91,19 @@ bool btConnected() { return started && connected; }
 void btSetEnabled(bool on) { if (on) hidStart(); else hidStop(); }
 
 static void sendMouse(uint8_t btns, int dx, int dy, int wheel = 0) {
-  if (!connected) return;
+  if (!connected || !inMouse) return;
   uint8_t r[4] = {btns, (uint8_t)(int8_t)constrain(dx, -127, 127), (uint8_t)(int8_t)constrain(dy, -127, 127), (uint8_t)(int8_t)wheel};
   inMouse->setValue(r, 4); inMouse->notify();
 }
 static void sendKey(uint8_t mod, uint8_t key) {
-  if (!connected) return;
+  if (!connected || !inKb) return;
   uint8_t r[8] = {mod, 0, key, 0, 0, 0, 0, 0};
   inKb->setValue(r, 8); inKb->notify();
   delay(8);
   memset(r, 0, 8); inKb->setValue(r, 8); inKb->notify();
 }
 static void sendMedia(uint8_t bits) {
-  if (!connected) return;
+  if (!connected || !inMedia) return;
   uint8_t r[1] = {bits}; inMedia->setValue(r, 1); inMedia->notify();
   delay(8);
   r[0] = 0; inMedia->setValue(r, 1); inMedia->notify();
@@ -284,22 +292,47 @@ static void runType() {
 }
 
 // ── Сканер BLE ───────────────────────────────────────────────────────────────
-struct BleDev { char name[20]; char addr[18]; int rssi; };
-static BleDev devs[20]; static int nDevs = 0; static bool scanning = false;
+struct BleDev { char name[20]; char addr[18]; int rssi; bool named; };
+static BleDev devs[24]; static volatile int nDevs = 0; static volatile bool scanning = false;
 static UiList scanL;
+static std::mutex devMu;                 // колбек Bluetooth пише з іншої задачі — без замка список «б'ється»
 
 class ScanCb : public NimBLEAdvertisedDeviceCallbacks {
   void onResult(NimBLEAdvertisedDevice* d) override {
     std::string a = d->getAddress().toString();
-    for (int i = 0; i < nDevs; i++) if (!strcmp(devs[i].addr, a.c_str())) { devs[i].rssi = d->getRSSI(); return; }
-    if (nDevs >= 20) return;
-    BleDev& b = devs[nDevs++];
+    std::lock_guard<std::mutex> l(devMu);
+    for (int i = 0; i < nDevs; i++) if (!strcmp(devs[i].addr, a.c_str())) {
+      devs[i].rssi = (devs[i].rssi * 3 + d->getRSSI()) / 4;                     // згладжений сигнал
+      if (!devs[i].named && d->haveName()) { strlcpy(devs[i].name, d->getName().c_str(), sizeof devs[i].name); devs[i].named = true; }   // ім'я часто приходить пізніше
+      return;
+    }
+    if (nDevs >= 24) return;
+    BleDev& b = devs[nDevs];
     strlcpy(b.addr, a.c_str(), sizeof b.addr);
-    strlcpy(b.name, d->haveName() ? d->getName().c_str() : "(no name)", sizeof b.name);
+    b.named = d->haveName() && d->getName().length();
+    if (b.named) strlcpy(b.name, d->getName().c_str(), sizeof b.name);
+    else snprintf(b.name, sizeof b.name, "%s", a.c_str() + 9);           // без імені — кінець адреси
     b.rssi = d->getRSSI();
+    nDevs = nDevs + 1;
   }
 };
+static ScanCb scanCb;                  // один на весь час (раніше — new на кожне сканування)
 static void scanDone(NimBLEScanResults) { scanning = false; }
+static void startNearbyScan();
+
+// Пошук поруч: свій обробник щоразу (екран «Connect keyboard» ставить інший), безперервне
+// слухання (вікно = інтервалу), повтори пакетів — для імен і сили сигналу, 10 секунд
+static void startNearbyScan() {
+  { std::lock_guard<std::mutex> l(devMu); nDevs = 0; }
+  NimBLEScan* sc = NimBLEDevice::getScan();
+  sc->stop();
+  sc->setAdvertisedDeviceCallbacks(&scanCb, true);
+  sc->setActiveScan(true);
+  sc->setInterval(100); sc->setWindow(99);
+  sc->setMaxResults(0);                    // результати тримаємо самі — бібліотека не з'їдає пам'ять
+  scanning = true;
+  sc->start(10, scanDone, false);
+}
 
 static void scanItem(int i, int y, bool, void*) {
   uiSignal(4, y + 2, devs[i].rssi);                     // 4 стовпчики, 11 px
@@ -311,10 +344,12 @@ static void scanItem(int i, int y, bool, void*) {
 }
 
 static void runScan() {
-  if (keyPressed(BTN_B)) { NimBLEDevice::getScan()->stop(); scr = BS_MENU; audioEvent(SND_BACK); return; }
-  if (keyPressed(BTN_A) && !scanning) { nDevs = 0; scanning = true; NimBLEDevice::getScan()->start(6, scanDone, false); audioEvent(SND_SELECT); }
-  // сильніші зверху
-  for (int i = 1; i < nDevs; i++) for (int j = i; j > 0 && devs[j].rssi > devs[j - 1].rssi; j--) std::swap(devs[j], devs[j - 1]);
+  if (!NimBLEDevice::getInitialized()) { scanning = false; scr = BS_MENU; return; }   // стек вимкнули під час пошуку
+  if (keyPressed(BTN_B)) { if (NimBLEDevice::getInitialized()) NimBLEDevice::getScan()->stop(); scr = BS_MENU; audioEvent(SND_BACK); return; }
+  if (keyPressed(BTN_A) && !scanning) { startNearbyScan(); audioEvent(SND_SELECT); }
+  // сильніші зверху (під замком — колбек може дописувати в цей момент)
+  { std::lock_guard<std::mutex> l(devMu);
+    for (int i = 1; i < nDevs; i++) for (int j = i; j > 0 && devs[j].rssi > devs[j - 1].rssi; j--) std::swap(devs[j], devs[j - 1]); }
   scanL.count = nDevs; scanL.top = 13; scanL.rowH = 12; scanL.visible = 4;
   uiListInput(scanL);
   u8g2.clearBuffer();
@@ -374,7 +409,6 @@ static void runHost() {
   u8g2.sendBuffer();
 }
 
-static ScanCb scanCb;                  // один на весь час (раніше — new на кожне сканування)
 // Перший рядок — перемикач Bluetooth (як у телефоні), далі — режими
 static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Nearby devices", "Connect keyboard"};
 static float btKnob = -1;
@@ -394,7 +428,7 @@ static void menuItem(int i, int y, bool, void*) {
 
 void appBluetoothRun() {
   if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }
-  if (scr != BS_MENU && scr != BS_HOST) hidStart();
+  if (scr != BS_MENU && scr != BS_HOST) { hidStart(); if (!started) { scr = BS_MENU; return; } }   // не запустилось (мало пам'яті) — назад у меню
   switch (scr) {
     case BS_MOUSE: runMouse(); return;
     case BS_MEDIA: runMedia(); return;
@@ -420,7 +454,7 @@ void appBluetoothRun() {
       case 2: scr = BS_MEDIA; break;
       case 3: scr = BS_KEYS; break;
       case 5: scr = BS_HOST; hostL = UiList(); if (bhState() != BH_CONNECTED) bhScanStart(); break;
-      case 4: hidStart(); scr = BS_SCAN; nDevs = 0; scanning = true; NimBLEDevice::getScan()->setAdvertisedDeviceCallbacks(&scanCb, false); NimBLEDevice::getScan()->setActiveScan(true); NimBLEDevice::getScan()->start(6, scanDone, false); break;
+      case 4: hidStart(); if (started) { scr = BS_SCAN; startNearbyScan(); } break;
     }
     keyConsumeAll();
     return;

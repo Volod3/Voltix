@@ -7,13 +7,16 @@ bool viewerCanOpen(const char* p);
 bool viewerOpen(const char* p);
 bool viewerRun();
 bool irPlayFile(const char* path);
+bool editorOpen(const char* p, bool create);
+bool editorRun();
 
 struct Entry { char name[40]; uint32_t size; bool dir; };
 static Entry* ents = nullptr;
 static int nEnts = 0;
 static char cwd[80] = "/";
 static UiList fl;
-static bool inViewer = false;
+static bool inViewer = false, inEditor = false;
+static int newKind = 0;                          // 1 — новий файл, 2 — нова тека (чекаємо ім'я з клавіатури)
 static bool menuOpen = false; static int menuSel = 0; static float menuY = 0, menuV = 0;
 static char renameBuf[40]; static bool renaming = false;
 
@@ -113,29 +116,45 @@ static void item(int i, int y, bool sel, void*) {
   (void)sel;
 }
 
-static const char* const MENU[4] = {"Open", "Rename", "Delete", "Cancel"};
+static const int NMENU = 6;
+static const char* const MENU[NMENU] = {"Open", "Edit", "Rename", "Delete", "New file", "New folder"};
 
 static void drawMenu() {
   springTo(menuY, menuV, menuOpen ? 1.0f : 0.0f, 300, 24);
   if (menuY < 0.02f) return;
-  int h = 46, y = 64 - (int)(menuY * h);
+  int h = 58, y = 64 - (int)(menuY * h);
   u8g2.setDrawColor(0); u8g2.drawRBox(14, y - 2, 100, h + 6, 5); u8g2.setDrawColor(1);
   u8g2.drawRFrame(14, y, 100, h + 4, 5);
   const Entry& e = ents[fl.idx];
   char inf[32], sz[12]; fmtSize(e.size, sz, sizeof sz);
   snprintf(inf, sizeof inf, "%s", e.dir ? "folder" : sz);
   u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(18, y + 7, inf);
-  for (int i = 0; i < 4; i++) {
-    int iy = y + 10 + i * 9;
-    if (i == menuSel) { u8g2.drawRBox(17, iy, 94, 9, 2); u8g2.setDrawColor(0); }
+  for (int i = 0; i < NMENU; i++) {
+    int iy = y + 9 + i * 8;
+    if (i == menuSel) { u8g2.drawRBox(17, iy, 94, 8, 2); u8g2.setDrawColor(0); }
     u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(22, iy + 7, MENU[i]);
     u8g2.setDrawColor(1);
   }
 }
 
 void appFilesRun() {
-  if (navJustEntered()) { inViewer = false; menuOpen = false; menuY = 0; renaming = false; scan(); fl.cur = fl.idx; }
+  if (navJustEntered()) { inViewer = false; inEditor = false; newKind = 0; menuOpen = false; menuY = 0; renaming = false; scan(); fl.cur = fl.idx; }
+  if (inEditor) { if (!editorRun()) { inEditor = false; scan(); u8g2.startTransition(-1); } return; }
   if (inViewer) { if (!viewerRun()) { inViewer = false; scan(); u8g2.startTransition(-1); } return; }
+  if (renaming && newKind) {
+    KbResult r = kbRun();
+    if (r == KB_DONE && renameBuf[0]) {
+      char nm[40]; strlcpy(nm, renameBuf, sizeof nm);
+      for (char* c = nm; *c; c++) if (*c == '/' || *c == '\\') *c = '_';          // без підтек у імені
+      if (newKind == 1 && !strchr(nm, '.')) strlcat(nm, ".txt", sizeof nm);
+      char np[96]; fullPath(nm, np, sizeof np);
+      if (LittleFS.exists(np)) { uiToast("Already exists", ICON_FOLDER); audioEvent(SND_ERROR); }
+      else if (newKind == 2) { bool ok = LittleFS.mkdir(np); uiToast(ok ? "Folder created" : "Can't create", ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR); scan(); }
+      else if (editorOpen(np, true)) { inEditor = true; u8g2.startTransition(1); audioEvent(SND_SELECT); }
+    }
+    if (r != KB_RUNNING) { renaming = false; newKind = 0; }
+    return;
+  }
   if (renaming) {
     KbResult r = kbRun();
     if (r == KB_DONE && renameBuf[0] && nEnts) {
@@ -150,16 +169,21 @@ void appFilesRun() {
 
   fl.top = 12; fl.rowH = 17; fl.visible = 3; fl.wrap = true; fl.count = nEnts;
   if (menuOpen) {
-    if (keyPressed(BTN_UP)) { menuSel = (menuSel + 3) % 4; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_DOWN)) { menuSel = (menuSel + 1) % 4; audioEvent(SND_NAV); }
+    if (keyPressed(BTN_UP)) { menuSel = (menuSel + NMENU - 1) % NMENU; audioEvent(SND_NAV); }
+    if (keyPressed(BTN_DOWN)) { menuSel = (menuSel + 1) % NMENU; audioEvent(SND_NAV); }
     if (keyPressed(BTN_B)) { menuOpen = false; audioEvent(SND_BACK); }
     if (keyPressed(BTN_A)) {
       menuOpen = false;
       const Entry& e = ents[fl.idx];
       char p[96]; fullPath(e.name, p, sizeof p);
       if (menuSel == 0) openEntry(e);
-      else if (menuSel == 1) { strlcpy(renameBuf, e.name, sizeof renameBuf); kbOpen("New name", renameBuf, sizeof renameBuf); renaming = true; }
-      else if (menuSel == 2) {
+      else if (menuSel == 1) {
+        if (e.dir) { uiToast("Folders can't be edited", ICON_FOLDER); audioEvent(SND_ERROR); }
+        else if (editorOpen(p, false)) { inEditor = true; audioEvent(SND_SELECT); u8g2.startTransition(1); }
+        else audioEvent(SND_ERROR);
+      }
+      else if (menuSel == 2) { strlcpy(renameBuf, e.name, sizeof renameBuf); kbOpen("New name", renameBuf, sizeof renameBuf); renaming = true; newKind = 0; }
+      else if (menuSel == 3) {
         if (uiConfirm("Delete?", e.name, e.dir ? "folder must be empty" : nullptr)) {
           bool ok = e.dir ? LittleFS.rmdir(p) : LittleFS.remove(p);
           uiToast(ok ? "Deleted" : "Can't delete", ICON_FOLDER);
@@ -167,6 +191,7 @@ void appFilesRun() {
           scan();
         }
       }
+      else { newKind = menuSel == 4 ? 1 : 2; renameBuf[0] = 0; kbOpen(newKind == 1 ? "New file name" : "New folder name", renameBuf, sizeof renameBuf); renaming = true; }
     }
   } else {
     uiListInput(fl);
@@ -174,22 +199,23 @@ void appFilesRun() {
     fl.hold = h > 200 ? min(1.0f, (h - 200) / 400.0f) : 0;
     if (nEnts && h >= 600) { keyConsume(BTN_A); fl.hold = 0; menuOpen = true; menuSel = 0; audioEvent(SND_SELECT); }
     else if (nEnts && (keyTapped(BTN_A, 600) || keyPressed(BTN_RIGHT))) openEntry(ents[fl.idx]);
+    else if (!nEnts && keyTapped(BTN_A, 600)) { newKind = 1; renameBuf[0] = 0; kbOpen("New file name", renameBuf, sizeof renameBuf); renaming = true; }
     if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) {
       audioEvent(SND_BACK);
       if (strcmp(cwd, "/")) upDir(); else { free(ents); ents = nullptr; navBack(); return; }
     }
   }
-  if (inViewer || renaming) return;
+  if (inViewer || renaming || inEditor) return;
 
   u8g2.clearBuffer();
   uiHeader(strcmp(cwd, "/") ? cwd : "Files", ICON_FOLDER);
   if (!nEnts) {
     u8g2.setFont(UI_FONT); uiCenterStr(30, "Empty folder");
-    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, "upload from the web menu");
+    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, "A: new file  |  or upload from web");
     // скільки пам'яті зайнято — підписана смужка
-    char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
+    char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)(fsUsedCached() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
     uiCenterStr(54, b);
-    uiBar(24, 57, 80, 5, (float)LittleFS.usedBytes() / max((size_t)1, LittleFS.totalBytes()));
+    uiBar(24, 57, 80, 5, (float)fsUsedCached() / max((size_t)1, LittleFS.totalBytes()));
   } else uiListDraw(fl, item);
   drawMenu();
   u8g2.sendBuffer();

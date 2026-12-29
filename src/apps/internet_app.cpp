@@ -30,6 +30,12 @@ static void drawLoading(const char* what) {
   uiSpinner(64, 32, 8);
   uiCenterStr(54, what);
 }
+// порожній екран: тільки BUSY — крутилка; у стані IDLE — підказка (раніше «Loading» міг висіти вічно)
+static void drawWait(InetJob j, const char* what) {
+  if (inetStatus(j) == IS_BUSY) { drawLoading(what); return; }
+  u8g2.setFont(u8g2_font_6x10_tf); uiCenterStr(34, "No data yet");
+  u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(48, "A: load   B: back");
+}
 static void drawError(InetJob j) {
   u8g2.setFont(u8g2_font_6x10_tf);
   u8g2.drawCircle(64, 28, 9); u8g2.drawBox(63, 22, 2, 8); u8g2.drawBox(63, 32, 2, 2);
@@ -130,7 +136,7 @@ static void runWeather() {
   u8g2.clearBuffer();
   uiHeader(inetWeather.valid ? inetWeather.city : "Weather", ICON_PARTLY);
   if (!inetWeather.valid) {
-    if (s == IS_ERROR) drawError(IJ_WEATHER); else drawLoading("Loading weather");
+    if (s == IS_ERROR) drawError(IJ_WEATHER); else drawWait(IJ_WEATHER, "Loading weather");
   } else {
     // три сторінки поруч, зсуваються пружиною
     for (int p = 0; p < 3; p++) {
@@ -169,7 +175,7 @@ static void runRates() {
   u8g2.clearBuffer();
   uiHeader("NBU, UAH", ICON_CHIP);
   if (!inetRates.valid) {
-    if (inetStatus(IJ_RATES) == IS_ERROR) drawError(IJ_RATES); else drawLoading("Loading rates");
+    if (inetStatus(IJ_RATES) == IS_ERROR) drawError(IJ_RATES); else drawWait(IJ_RATES, "Loading rates");
   } else {
     ratesL.count = inetRates.n; ratesL.top = 12; ratesL.rowH = 11; ratesL.visible = 4; ratesL.wrap = false;
     uiListInput(ratesL);
@@ -188,7 +194,7 @@ static void runIp() {
   u8g2.clearBuffer();
   uiHeader("My IP", ICON_GLOBE);
   if (!inetIp.valid) {
-    if (inetStatus(IJ_IPINFO) == IS_ERROR) drawError(IJ_IPINFO); else drawLoading("Asking ip-api.com");
+    if (inetStatus(IJ_IPINFO) == IS_ERROR) drawError(IJ_IPINFO); else drawWait(IJ_IPINFO, "Asking ip-api.com");
   } else {
     u8g2.setFont(u8g2_font_7x13B_tf);
     uiCenterStr(27, inetIp.ip);

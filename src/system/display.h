@@ -13,6 +13,9 @@ public:
   void sendBuffer();        // часткове оновлення (замість U8G2::sendBuffer)
   void sendBufferFull();    // повне оновлення — після сну, інверсії, зміни шини
   void invalidate() { shadowValid = false; }
+  // Швидка відправка готового кадру 1024 Б (Arduboy): сторінки цілком, великими I2C-пакетами, без u8g2.
+  // Викликати лише з одного потоку, поки інші не чіпають екран.
+  void sendFrameFast(const uint8_t* frame);
 
   uint8_t fps() const { return fpsValue; }
   uint32_t framesSent() const { return frames; }

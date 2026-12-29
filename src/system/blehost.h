@@ -18,6 +18,9 @@ void bhDisconnect();
 BhState bhState();
 const char* bhConnectedName();
 uint8_t bhConnectedKind();
+bool bleStackUp();               // NimBLE запущено (Wi-Fi тоді не можна без енергозбереження)
+void bleCoexSync();              // підігнати режим живлення Wi-Fi під стан Bluetooth
+void bhOnBleDeinit();            // викликати перед NimBLEDevice::deinit: забути клієнта
 void bhLoop();                   // у loop(): переводить натискання в кнопки приставки
 void bhDrawCursor();             // курсор миші поверх екрана (з uiOverlay)
 void hidInjectReport(const uint8_t* d, size_t len, uint8_t kind);   // для USB-хоста (Ultra)

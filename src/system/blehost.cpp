@@ -120,10 +120,21 @@ uint8_t bhConnectedKind() { return connKind; }
 #if !defined(GAMEOS_EMU)
 // ═══════════════════════ Справжній Bluetooth (NimBLE) ═══════════════════════
 #include <NimBLEDevice.h>
+#include <WiFi.h>
+#include <esp_wifi.h>
 
 static const NimBLEUUID HID_SVC((uint16_t)0x1812), REPORT_CHR((uint16_t)0x2A4D);
 static BhDevice devs[10]; static NimBLEAddress addrs[10]; static int nDevs = 0;
 static NimBLEClient* client = nullptr;
+
+bool bleStackUp() { return NimBLEDevice::getInitialized(); }
+// Wi-Fi + Bluetooth ділять одне радіо: з WIFI_PS_NONE коекзистенція ламається (зависання, перезавантаження).
+void bleCoexSync() {
+  if (WiFi.getMode() == WIFI_OFF) return;
+  esp_wifi_set_ps(NimBLEDevice::getInitialized() ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+}
+// NimBLEDevice::deinit(true) звільняє клієнта — вказівник у нас більше не дійсний (раніше → краш)
+void bhOnBleDeinit() { client = nullptr; state = BH_IDLE; nDevs = 0; for (uint8_t p : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}) keyRemote(p, false); }
 
 static uint8_t kindOf(uint16_t app) { return app == 0x3C1 ? 1 : app == 0x3C2 ? 2 : 0; }
 
@@ -154,16 +165,19 @@ static void ensureInit() {
   if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("GameOS");
   NimBLEDevice::setSecurityAuth(true, false, true);              // бонд, без PIN, Secure Connections
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+  bleCoexSync();
 }
 
 static void scanDoneCb(NimBLEScanResults) { if (state == BH_SCANNING) state = BH_IDLE; }
 void bhScanStart() {
+  if (ESP.getMaxAllocHeap() < 24000 && !NimBLEDevice::getInitialized()) { state = BH_FAILED; return; }   // мало пам'яті — не ризикуємо
   ensureInit();
   nDevs = 0; state = BH_SCANNING;
   NimBLEScan* s = NimBLEDevice::getScan();
-  s->setAdvertisedDeviceCallbacks(&scanCb, false);
-  s->setActiveScan(true); s->setInterval(80); s->setWindow(60);
-  s->start(8, scanDoneCb, false);
+  s->stop();
+  s->setAdvertisedDeviceCallbacks(&scanCb, true);
+  s->setActiveScan(true); s->setInterval(100); s->setWindow(99); s->setMaxResults(0);
+  s->start(12, scanDoneCb, false);
 }
 int bhCount() { return nDevs; }
 const BhDevice* bhDevice(int i) { return i >= 0 && i < nDevs ? &devs[i] : nullptr; }
@@ -212,4 +226,7 @@ bool bhConnect(int i) { if (i < 0 || i > 1) return false; strlcpy(connName, devs
 bool bhReconnectLast() { return bhConnect(0); }
 void bhDisconnect() { state = BH_IDLE; }
 void bhEmuReport(const uint8_t* d, int len) { pushReport(d, len); }
+bool bleStackUp() { return false; }
+void bleCoexSync() {}
+void bhOnBleDeinit() {}
 #endif

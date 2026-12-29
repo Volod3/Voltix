@@ -5,9 +5,11 @@
 
 void appIrOpen(int m);
 bool appIrRun();
+void recorderOpen();
+bool recorderRun();
 
 struct Tool { const char* name; const uint8_t* icon; const char* hint; int kind; int arg; };
-// kind: 0 — новий ІЧ (arg = режим), 1 — старий інструмент (arg = ToolMode), 2 — тест кнопок
+// kind: 0 — новий ІЧ (arg = режим), 1 — старий інструмент (arg = ToolMode), 2 — тест кнопок, 3 — диктофон
 static const Tool TOOLS[] = {
   {"IR remotes", ICON_REMOTE, "Flipper .ir", 0, 0},
   {"IR learn", ICON_REMOTE, "copy a remote", 0, 1},
@@ -18,6 +20,7 @@ static const Tool TOOLS[] = {
   {"Servo", ICON_SERVO, "0-180 deg", 1, TOOL_SERVO},
   {"GPIO", ICON_CHIP, "pin on/off", 1, TOOL_GPIO16},
   {"2.4 GHz scan", ICON_RADIO, "nRF24 spectrum", 1, TOOL_NRF24_SPECTRUM},
+  {"Recorder", ICON_MIC, "mic, play wav", 3, 0},
   {"Melodies", ICON_MUSIC, "buzzer songs", 1, TOOL_BUZZER},
   {"Button test", ICON_KEYBOARD, "check keys", 2, 0},
 };
@@ -39,7 +42,7 @@ void appToolsRun() {
   if (navJustEntered()) { running = -1; toolMode = TOOL_MENU; tl.cur = tl.idx; }
   if (running >= 0) {
     const Tool& t = TOOLS[running];
-    bool alive = t.kind == 0 ? appIrRun() : legacyToolRun();
+    bool alive = t.kind == 0 ? appIrRun() : t.kind == 3 ? recorderRun() : legacyToolRun();
     if (currentMode != MODE_TOOLS) return;          // старий інструмент сам вийшов у меню
     if (!alive) { running = -1; toolMode = TOOL_MENU; keyConsumeAll(); u8g2.startTransition(-1); }
     return;
@@ -51,7 +54,7 @@ void appToolsRun() {
     audioEvent(SND_SELECT);
     if (t.kind == 2) { bootButtonTest(); return; }
     running = tl.idx;
-    if (t.kind == 0) appIrOpen(t.arg); else legacyToolStart(t.arg);
+    if (t.kind == 0) appIrOpen(t.arg); else if (t.kind == 3) recorderOpen(); else legacyToolStart(t.arg);
     keyConsumeAll();
     u8g2.startTransition(1);
     return;

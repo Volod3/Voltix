@@ -162,6 +162,8 @@ static void drawScan() {
   int sx = (int)(easeInOutQuad(p < 0.5f ? p * 2 : 2 - p * 2) * (w - seg));
   u8g2.drawRFrame(64, 51, w + 4, 7, 3);
   u8g2.drawRBox(66 + sx, 53, seg, 3, 1);
+  // скільки вже знайдено (після першого проходу)
+  if (netScanCount() > 0) { char f[16]; snprintf(f, sizeof f, "%d found", netScanCount()); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(64, 36, f); }
   u8g2.sendBuffer();
 }
 

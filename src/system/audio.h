@@ -61,6 +61,7 @@ int  audioListThemes(char names[][24], int max);
 
 // WAV (тільки AUX/BOTH)
 bool audioPlayWav(const char* path);
+bool audioPlayWavAt(const char* path, uint32_t startMs, uint32_t base = 0);   // з позиції (мс)
 bool audioWavPlaying();
 uint32_t audioWavPosMs();
 uint32_t audioWavLenMs();

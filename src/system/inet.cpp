@@ -16,23 +16,32 @@ PingData inetPing;
 static volatile InetStatus status[IJ_COUNT];
 static char errText[IJ_COUNT][40];
 static QueueHandle_t jobs = nullptr;
+static uint32_t startT[IJ_COUNT];            // коли запит почався (для таймауту «вічного завантаження»)
 
 static void setErr(InetJob j, const char* e) { strlcpy(errText[j], e, sizeof errText[j]); status[j] = IS_ERROR; }
 
-// GET з таймаутом; для https сертифікат не перевіряється (на мікроконтролері нема сховища CA)
-static int httpGet(const char* url, String& out, uint32_t timeoutMs = 9000) {
+// GET з таймаутом і однією повторною спробою; для https сертифікат не перевіряється
+// (на мікроконтролері нема сховища CA)
+static int httpGetOnce(const char* url, String& out, uint32_t timeoutMs) {
   HTTPClient http;
   WiFiClient plain;
   WiFiClientSecure tls;
   bool https = !strncmp(url, "https", 5);
-  if (https) { tls.setInsecure(); if (!http.begin(tls, url)) return -1; }
+  if (https) { tls.setInsecure(); tls.setTimeout(timeoutMs / 1000 + 1); if (!http.begin(tls, url)) return -1; }
   else if (!http.begin(plain, url)) return -1;
   http.setTimeout(timeoutMs);
   http.setConnectTimeout(timeoutMs);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);   // раніше 301/302 давали «Server error»
   http.setUserAgent("Voltix/" VOLTIX_VERSION);
   int code = http.GET();
   if (code == 200) out = http.getString();
   http.end();
+  return code;
+}
+static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) {
+  int code = httpGetOnce(url, out, timeoutMs);
+  if (code < 0 && netState() == NET_CONNECTED) { vTaskDelay(pdMS_TO_TICKS(300)); code = httpGetOnce(url, out, timeoutMs); }   // DNS/TLS іноді з другої спроби
   return code;
 }
 
@@ -184,12 +193,22 @@ void inetRequest(InetJob j) {
   if (j >= IJ_COUNT || status[j] == IS_BUSY) return;
   if (!jobs) {
     jobs = xQueueCreate(8, 1);
-    xTaskCreatePinnedToCore(worker, "inet", 12288, nullptr, 1, nullptr, 0);
+    // якщо задача не створилась (мало пам'яті) — раніше запит «висів» вічно: тепер одразу помилка
+    if (!jobs || xTaskCreatePinnedToCore(worker, "inet", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+      if (jobs) { vQueueDelete(jobs); jobs = nullptr; }
+      setErr(j, "Out of memory");
+      return;
+    }
   }
+  startT[j] = millis();
   status[j] = IS_BUSY; errText[j][0] = 0;
   uint8_t b = j;
   xQueueSend(jobs, &b, 0);
 }
 
-InetStatus inetStatus(InetJob j) { return j < IJ_COUNT ? status[j] : IS_IDLE; }
+InetStatus inetStatus(InetJob j) {
+  if (j >= IJ_COUNT) return IS_IDLE;
+  if (status[j] == IS_BUSY && millis() - startT[j] > 40000) setErr(j, "Timed out");   // нескінченне завантаження неможливе
+  return status[j];
+}
 const char* inetError(InetJob j) { return j < IJ_COUNT ? errText[j] : ""; }

@@ -41,6 +41,7 @@ uint16_t audioCurrentFreq() {
 uint8_t audioLevel() { return audioCurrentFreq() ? 150 : 0; }
 static bool wavOn = false; static uint32_t wavT = 0;
 bool audioPlayWav(const char*) { wavOn = true; wavT = millis(); return true; }
+bool audioPlayWavAt(const char*, uint32_t startMs, uint32_t) { wavOn = true; wavT = millis() - startMs; return true; }
 bool audioWavPlaying() { if (wavOn && millis() - wavT > 30000) wavOn = false; return wavOn; }
 uint32_t audioWavPosMs() { return wavOn ? millis() - wavT : 0; }
 uint32_t audioWavLenMs() { return 30000; }

@@ -31,8 +31,12 @@ struct Item {
 static void saveAll() { saveSettings(); settingsSave(); }
 
 // ═══════════ Display ═════════════════════════════════════════════════════════
-static int gBright() { return map(displayBrightness, 50, 255, 1, 20); }
-static void sBright(int v) { displayBrightness = map(v, 1, 20, 50, 255); u8g2.setContrast(displayBrightness); saveAll(); }
+// Рівні 1..20 ↔ значення lo..hi. Раніше integer-map округлявся вниз, тож get() після set() повертав
+// той самий рівень, і слайдер «застрягав» (яскравість не можна було підвищити). Тепер — з округленням.
+static int lvlOf(int val, int lo, int hi) { return constrain((int)lroundf((val - lo) * 19.0f / (hi - lo)) + 1, 1, 20); }
+static int valOf(int lvl, int lo, int hi) { return lo + (int)lroundf((lvl - 1) * (float)(hi - lo) / 19.0f); }
+static int gBright() { return lvlOf(displayBrightness, 50, 255); }
+static void sBright(int v) { displayBrightness = valOf(v, 50, 255); u8g2.setContrast(displayBrightness); saveAll(); }
 static const char* lPct20(int v) { static char b[8]; snprintf(b, sizeof b, "%d%%", v * 5); return b; }
 static int gInvert() { return invertColors; }
 static void sInvert(int v) { setInvert(v); }
@@ -156,8 +160,8 @@ static const Item GAME_ITEMS[] = {
 // ═══════════ LED ═════════════════════════════════════════════════════════════
 static int gLed() { return ledEnabled; }
 static void sLed(int v) { ledEnabled = v; if (!v) setLed(0, 0, 0); saveAll(); }
-static int gLedBr() { return map(ledBrightness, 5, 255, 1, 20); }
-static void sLedBr(int v) { ledBrightness = map(v, 1, 20, 5, 255); saveAll(); }
+static int gLedBr() { return lvlOf(ledBrightness, 5, 255); }
+static void sLedBr(int v) { ledBrightness = (uint8_t)valOf(v, 5, 255); saveAll(); }
 static int gLedFx() { return ledColorIndex; }
 static void sLedFx(int v) { ledColorIndex = v; saveAll(); }
 static const char* lLedFx(int v) { return ledColorNames[v]; }
@@ -167,7 +171,7 @@ static void sD2(int v) { builtinLedEnabled = v; extern uint8_t d2EffectGlobal; d
 static const Item LED_ITEMS[] = {
   {"RGB LED", T_TOGGLE, gLed, sLed, 0, 1, 1, nullptr, nullptr},
   {"Brightness", T_SLIDER, gLedBr, sLedBr, 1, 20, 1, lPct20, nullptr},
-  {"Menu effect", T_CHOICE, gLedFx, sLedFx, 0, 11, 1, lLedFx, nullptr},
+  {"Menu effect", T_CHOICE, gLedFx, sLedFx, 0, 21, 1, lLedFx, nullptr},
   {"Board LED", T_TOGGLE, gD2, sD2, 0, 1, 1, nullptr, nullptr},
 };
 
@@ -257,7 +261,7 @@ static const Item BAT_ITEMS[] = {
 
 // ═══════════ System ══════════════════════════════════════════════════════════
 static const char* lStorage(int) {
-  static char b[24]; snprintf(b, sizeof b, "%uK / %uK", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024)); return b;
+  static char b[24]; snprintf(b, sizeof b, "%uK / %uK", (unsigned)(fsUsedCached() / 1024), (unsigned)(LittleFS.totalBytes() / 1024)); return b;
 }
 static const char* lRam(int) { static char b[16]; snprintf(b, sizeof b, "%uK free", (unsigned)(ESP.getFreeHeap() / 1024)); return b; }
 static const char* lVer(int) { return "GameOS " VOLTIX_VERSION; }
