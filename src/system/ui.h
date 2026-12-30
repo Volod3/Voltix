@@ -4,6 +4,25 @@
 // і на 100 к/с. Віджети малюють у буфер u8g2, sendBuffer() викликає екран.
 #pragma once
 #include <Arduino.h>
+#include "../config.h"
+
+// Файли: LittleFS дозволяє назви до 64 байтів (українська літера — два), шлях — тека + назва
+#define FS_NAME 65
+#define FS_PATH 160
+
+// ── Спільний доступ до інтерфейсу ────────────────────────────────────────────
+// Ultra: веб-сервер живе у своїй задачі, щоб повільний браузер не зупиняв екран. Головний цикл тримає
+// замок весь кадр і відпускає його на час паузи між кадрами; веб бере його лише на саму дію.
+#if HAS_PSRAM && !defined(GAMEOS_EMU)
+bool uiLock(uint32_t ms = 0xFFFFFFFF);
+void uiUnlock();
+extern volatile bool uiWanted;      // веб чекає — відпустити замок хоч на мить
+#else
+inline bool uiLock(uint32_t = 0) { return true; }
+inline void uiUnlock() {}
+static const bool uiWanted = false;
+#endif
+struct UiGuard { UiGuard() { uiLock(); } ~UiGuard() { uiUnlock(); } };
 
 // ── Час кадру і анімації ─────────────────────────────────────────────────────
 void  uiFrameBegin();               // на початку loop(): рахує dt
@@ -41,8 +60,16 @@ bool keyRawDown(uint8_t pin);       // фізична або віддалена 
 // Текст UTF-8: літери, яких немає в шрифті (і, ї, є, ґ…), малюються запасним шрифтом
 int uiDrawUTF8(int x, int y, const char* s);
 int uiUTF8Width(const char* s);
+int uiGlyphAdv(uint16_t cp);                                     // крок літери в поточному шрифті (з таблиці, миттєво)
+// Перенос слів поточним шрифтом без копіювання тексту
+const char* uiWrapNext(const char* p, int maxW, const char*& ls, int& len);   // наступний рядок; nullptr — кінець
+int  uiWrapCount(const char* s, int maxW, int* firstW = nullptr);             // скільки рядків; ширина першого
+int  uiDrawWrapped(int x, int y, int maxW, int lh, const char* s, int y0 = 0, int y1 = 64);   // малює лише видимі рядки
+void uiDrawN(int x, int y, const char* s, int len);
+void uiQr(const char* data, int x, int y, int maxPx, float reveal = 1);       // QR-код на світлому полі
 
 // ── Базові віджети ───────────────────────────────────────────────────────────
+void uiXorBox(int x, int y, int w, int h, int r = 1);             // інверсія ділянки із заокругленими кутами
 void uiHeader(const char* title, const uint8_t* icon = nullptr); // назва + рядок стану (значок ігнорується)
 int  uiStatus(int right);                                        // BT, Wi-Fi, 75%, батарея; повертає лівий край
 void uiFooter(const char* left, const char* right = nullptr);
@@ -57,7 +84,10 @@ void uiScrollbar(int x, int y, int h, int first, int visible, int total);
 void uiSignal(int x, int y, int rssi);                           // 4 стовпчики
 void uiSpinner(int cx, int cy, int r);                           // крутилка
 void uiCenterStr(int y, const char* s);
+void uiCenterFit(int cx, int y, const char* s, int maxW);        // по центру cx; довгий текст скорочується «..»
 void uiTextFit(int x, int y, const char* s, int maxW);           // з «…» якщо не влазить
+void uiTextRow(int x, int y, const char* s, int maxW, bool sel);  // рядок списку: у вибраному довгий текст плавно їде туди й назад
+int uiPageX(int page, float pos);                                // де малювати сторінку, поки гортання їде; біля цілі стає рівно
 void uiIcon(int x, int y, const uint8_t* icon16);                // 16×16 XBM
 
 // ── Анімований список ────────────────────────────────────────────────────────
@@ -84,14 +114,33 @@ void uiListDraw(UiList& l, void (*drawItem)(int i, int y, bool sel, void* ctx), 
 float uiHold(uint8_t pin, uint32_t ms, bool& fired);
 void  uiHoldShow(float progress, const char* label);  // показати панель на цей кадр
 
-// ── Екранна клавіатура ───────────────────────────────────────────────────────
+// ── Меню дій ─────────────────────────────────────────────────────────────────
+// Панель справа поверх екрана: намалювати екран → uiMenuRun() → sendBuffer().
+struct UiMenuItem { const char* name; const char* value; };
+void uiMenuOpen(int sel = 0, const char* title = "Menu");
+void uiMenuClose();
+bool uiMenuActive();                // відкрите або ще їде назад
+int  uiMenuRun(const UiMenuItem* it, int n);   // ≥0 — вибрали пункт (меню лишається), −1 — нічого, −2 — закрили
+
+// Знімок екрана у /shots/<назва>-NNN.vxi (без аргументу кадру — те, що зараз на екрані)
+bool uiScreenshot(const char* name, const uint8_t* frame = nullptr);
+
+// ── Екранна клавіатура (keyboard.cpp) ────────────────────────────────────────
+// Стрілки — клавіші; A — ввести, утримати A — велика літера; B — стерти, утримати B — скасувати;
+// вгору з літер — підказки слів, ще раз вгору — курсор у тексті; клавіша з телефоном — набір з телефона.
 enum KbResult : uint8_t { KB_RUNNING, KB_DONE, KB_CANCEL };
-void kbOpen(const char* title, char* buf, size_t cap, bool password = false);
+enum KbFlags : uint8_t { KB_PLAIN = 0, KB_PASS = 1, KB_SMART = 2 };   // SMART — підказки слів і велика літера на початку речення
+void kbOpen(const char* title, char* buf, size_t cap, uint8_t flags = KB_PLAIN);
 KbResult kbRun();                   // малює і обробляє кнопки, сам шле кадр
-bool kbIsActive();                  // для фізичної клавіатури (Bluetooth)
+bool kbIsActive();                  // для фізичної клавіатури (Bluetooth) і набору з телефона
 void kbInputChar(char c);
+void kbInputText(const char* utf8);
 void kbInputBackspace();
 void kbInputEnter();
+const char* kbTitle();
+const char* kbText();               // "" для паролів
+void kbRemoteSet(const char* utf8, bool done);   // текст із телефона замінює весь рядок
+void kbRemoteSeen();                // сторінка набору на телефоні відкрита
 
 // ── Сповіщення поверх будь-якого екрана ──────────────────────────────────────
 void uiToast(const char* text, const uint8_t* icon = nullptr, uint16_t ms = 1600);

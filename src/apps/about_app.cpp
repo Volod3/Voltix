@@ -247,10 +247,11 @@ void appAboutRun() {
     else if (tapCount >= 3 && !vs.devMode) { char b[32]; snprintf(b, sizeof b, "%d more taps", 7 - tapCount); uiToast(b, nullptr, 700); }
   }
   springTo(pageX, pageV, (float)page, 260, 24);
+  if (fabsf(pageX - page) < 0.012f && fabsf(pageV) < 0.2f) { pageX = page; pageV = 0; }   // інакше край сусідньої сторінки світиться крапками
   u8g2.clearBuffer();
   u8g2.setFontMode(1);
   for (int p = 0; p < PAGES; p++) {
-    int ox = (int)roundf((p - pageX) * 128);
+    int ox = uiPageX(p, pageX);
     if (ox <= -128 || ox >= 128) continue;
     switch (p) { case 0: pageLogo(ox); break; case 1: pageAuthor(ox); break; case 2: pageFeatures(ox); break; case 3: pageDevice(ox); break;
                  case 4: pageNet(ox); break; case 5: pageKeys(ox); break; case 6: pageThanks(ox); break; }

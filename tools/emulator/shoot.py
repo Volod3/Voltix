@@ -4,7 +4,8 @@
   python3 tools/emulator/shoot.py                 # усі сценарії
   python3 tools/emulator/shoot.py menu games      # лише вибрані
 Результат: tools/emulator/shots/<сценарій>/*.png і contact.png (аркуш усіх кадрів).
-Сценарій — список кроків: ("key", "a") натиснути, ("hold", "b", мс), ("wait", мс), ("shot", "назва").
+Сценарії йдуть паралельно (JOBS=6), кожен у власному процесі. SAN=1 LD_PRELOAD="$(gcc -print-file-name=libasan.so)" — з ASan/UBSan.
+Сценарій — список кроків: ("key", "a") натиснути, ("hold", "b" або "a+b", мс), ("wait", мс), ("shot", "назва").
 """
 import ctypes, os, sys, shutil, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,11 +13,18 @@ from PIL import Image, ImageDraw
 
 KEYS = {"up": 0, "down": 1, "left": 2, "right": 3, "a": 4, "b": 5}
 S = 3
+BOARD = os.environ.get("BOARD", "ultra")       # ultra або wroom
+
+def build():
+    if os.environ.get("NOBUILD"): return       # уже зібрано (кілька перевірок ідуть одночасно)
+    subprocess.run(["bash", os.path.join(HERE, "build.sh")], check=True, stdout=subprocess.DEVNULL)
 
 def lib():
-    san = os.environ.get("SAN") == "1"
-    subprocess.run(["bash", os.path.join(HERE, "build.sh")], check=True, stdout=subprocess.DEVNULL)
-    L = ctypes.CDLL(os.path.join(HERE, "build", "libgameos_san.so" if san else "libgameos.so"))
+    build(); return load()
+
+def load():
+    san = "_san" if os.environ.get("SAN") == "1" else ""
+    L = ctypes.CDLL(os.path.join(HERE, "build", f"libgameos_{BOARD}{san}.so"))
     L.emu_start.argtypes = [ctypes.c_char_p, ctypes.c_int]
     L.emu_run.argtypes = [ctypes.c_int]
     L.emu_key.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
@@ -41,11 +49,16 @@ def run(L, name, steps, outdir):
         if k == "key":
             L.emu_key(KEYS[st[1]], 1, 1); L.emu_key(KEYS[st[1]], 0, 60); L.emu_run(st[2] if len(st) > 2 else 260)
         elif k == "hold":
-            L.emu_key(KEYS[st[1]], 1, 1); L.emu_key(KEYS[st[1]], 0, st[2]); L.emu_run(st[2] + 200)
+            ks = [KEYS[x] for x in st[1].split("+")]          # "a+b" — кілька кнопок разом
+            for x in ks: L.emu_key(x, 1, 1)
+            for x in ks: L.emu_key(x, 0, st[2])
+            L.emu_run(st[2] + 200)
         elif k == "wait":
             L.emu_run(st[1])
         elif k == "set":
             L.emu_set(st[1].encode(), st[2])
+        elif k == "file":                                     # ("file", "/тека/назва", "вміст") — покласти файл на диск приставки
+            p = os.path.join(DATA, "fs", st[1].lstrip("/")); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(st[2])
         elif k == "shot":
             L.emu_frame(buf); im = frame_png(buf.raw)
             p = os.path.join(outdir, f"{len(shots):02d}_{st[1]}.png"); im.save(p); shots.append((st[1], im))
@@ -59,20 +72,34 @@ def sheet(shots, path):
         sh.paste(im, (x, y + 16)); d.text((x + 2, y + 2), n, fill=(255, 255, 255))
     sh.save(path)
 
+def one(name):
+    global DATA                             # один сценарій у власному процесі: своя копія прошивки і свій «диск»
+    from scenarios import SCENARIOS
+    L = load()
+    data = os.path.join(HERE, "build", "shoot_data_" + BOARD, name)
+    shutil.rmtree(data, ignore_errors=True); os.makedirs(os.path.dirname(data), exist_ok=True)
+    DATA = data; L.emu_start(data.encode(), 0)
+    L.emu_run(2600)                       # заставка
+    out = os.path.join(HERE, "shots" if BOARD == "ultra" else "shots_" + BOARD, name)
+    os.makedirs(out, exist_ok=True)
+    shots = run(L, name, dict((n, s) for n, s in SCENARIOS)[name], out)
+    sheet(shots, os.path.join(out, "contact.png"))
+    print(name, len(shots), "кадрів →", os.path.relpath(out), flush=True)
+    os._exit(0)                           # без деструкторів: потоки прошивки ще живі
+
 if __name__ == "__main__":
     sys.path.insert(0, HERE)
+    if len(sys.argv) == 3 and sys.argv[1] == "--one": one(sys.argv[2])
     from scenarios import SCENARIOS
+    from concurrent.futures import ThreadPoolExecutor
     want = sys.argv[1:]
-    L = lib()
-    data = os.path.join(HERE, "build", "shoot_data")
-    shutil.rmtree(data, ignore_errors=True)
-    L.emu_start(data.encode(), 0)
-    L.emu_run(2600)                       # заставка
-    for name, steps in SCENARIOS:
-        if want and name not in want:
-            continue
-        out = os.path.join(HERE, "shots", name)
-        os.makedirs(out, exist_ok=True)
-        shots = run(L, name, steps, out)
-        sheet(shots, os.path.join(out, "contact.png"))
-        print(name, len(shots), "кадрів →", os.path.relpath(out))
+    build()
+    names = [n for n, _ in SCENARIOS if not want or n in want]
+    def job(n):
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--one", n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        return n, r.returncode, r.stdout
+    bad = 0
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", 6))) as ex:
+        for n, code, text in ex.map(job, names):
+            print(text.rstrip() if not code else f"{n}: ЗБІЙ (код {code})\n{text[-3000:]}", flush=True); bad += code != 0
+    sys.exit(bad)

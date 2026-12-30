@@ -49,6 +49,9 @@ bool netApOn();
 String netApIp();
 int  netApClients();
 
+// Гра удвох (ESP-NOW) позичає радіо: доки hold, автопідключення не перемикає канал
+void netHold(bool on);
+
 // Загальне
 bool netWebReady();                 // веб-сервер слухає
 String netWebUrl();                 // найзручніша адреса для показу

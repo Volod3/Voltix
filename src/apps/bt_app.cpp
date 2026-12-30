@@ -1,7 +1,7 @@
 // GameOS — Bluetooth (BLE HID): миша, медіапульт, клавіатура, сканер
 // ──────────────────────────────────────────────────────────────────────────────
-// Приставка стає Bluetooth-пристроєм «ESP-MOUSE» (миша + клавіатура + медіаклавіші).
-// Підключення: на ПК / телефоні — Bluetooth → Додати пристрій → ESP-MOUSE.
+// Приставка стає Bluetooth-пристроєм «GameOS» (миша + клавіатура + медіаклавіші).
+// Підключення: на ПК / телефоні — Bluetooth → Додати пристрій → GameOS.
 // Air Mouse: стрілки — курсор (з прискоренням), A — лівий клік (утримати — тягнути),
 //            B — правий клік, A+B — вихід. Є MPU6050 на I2C — курсор за нахилом.
 // Примітка: ESP32 вміє і класичний Bluetooth (навушники), ESP32-S3 — лише BLE.
@@ -14,7 +14,7 @@
 #include <NimBLEHIDDevice.h>
 #include <Wire.h>
 
-#define BT_NAME "ESP-MOUSE"
+#define BT_NAME VOLTIX_NAME
 
 // ── HID: звіт 1 — клавіатура, 2 — медіа, 3 — миша ───────────────────────────
 static const uint8_t REPORT_MAP[] = {
@@ -35,28 +35,27 @@ static const uint8_t REPORT_MAP[] = {
 };
 enum : uint8_t { MEDIA_NEXT = 1, MEDIA_PREV = 2, MEDIA_PLAY = 4, MEDIA_MUTE = 8, MEDIA_VOLUP = 16, MEDIA_VOLDN = 32, MEDIA_STOP = 64, MEDIA_POWER = 128 };
 
-static bool started = false;
+// Увімкнення триває пів секунди (запуск радіо), тому йде у фоновій задачі; BT_STARTING — показуємо анімацію
+enum BtPower : uint8_t { BT_OFF, BT_STARTING, BT_ON };
+static volatile BtPower power = BT_OFF;
+#define started (power == BT_ON)
 static volatile bool connected = false;
 static char peer[20] = "";
 static NimBLEServer* srv = nullptr;
 static NimBLEHIDDevice* hid = nullptr;
 static NimBLECharacteristic *inKb = nullptr, *inMedia = nullptr, *inMouse = nullptr;
 
+static bool btWanted();
 class SrvCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer*, ble_gap_conn_desc* d) override {
     connected = true;
     snprintf(peer, sizeof peer, "%s", NimBLEAddress(d->peer_id_addr).toString().c_str());
   }
-  void onDisconnect(NimBLEServer*) override { connected = false; NimBLEDevice::startAdvertising(); }
+  void onDisconnect(NimBLEServer*) override { connected = false; if (btWanted()) NimBLEDevice::startAdvertising(); }
 };
 
 static SrvCb srvCb;                      // один на весь час (раніше new на кожне вмикання — витік пам'яті)
-static void hidStart() {
-  if (started) return;
-  if (ESP.getMaxAllocHeap() < 28000 && !NimBLEDevice::getInitialized()) { uiToast("Low memory", ICON_BT); return; }   // не запускаємо стек, якщо він не влізе
-  NimBLEDevice::init(BT_NAME);
-  NimBLEDevice::setSecurityAuth(true, false, true);          // з'єднання запам'ятовується
-  NimBLEDevice::setPower(ESP_PWR_LVL_P3);   // P9 на батареї давав просідання напруги і перезавантаження (brownout)
+static void hidBuild() {                                    // служби створюються один раз на запуск стека
   srv = NimBLEDevice::createServer();
   srv->setCallbacks(&srvCb);
   hid = new NimBLEHIDDevice(srv);
@@ -66,29 +65,79 @@ static void hidStart() {
   hid->hidInfo(0x00, 0x01);
   hid->reportMap((uint8_t*)REPORT_MAP, sizeof REPORT_MAP);
   hid->startServices();
-  hid->setBatteryLevel(getBatteryPercent());
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->setAppearance(0x03C0);                                // HID generic
   adv->addServiceUUID(hid->hidService()->getUUID());
   adv->setScanResponse(true);
-  adv->start();
-  started = true;
-  bleCoexSync();
 }
-
-static void hidStop() {
-  if (!started) return;
-  bhDisconnect();                         // клавіатуру-хост відключаємо ДО deinit, інакше її клієнт зависне у повітрі
-  bhOnBleDeinit();
-  delete hid;                             // обгортка (сервіси належать серверу й звільняються в deinit)
-  NimBLEDevice::deinit(true);
-  started = false; connected = false; hid = nullptr; srv = nullptr; inKb = inMedia = inMouse = nullptr;
-  bleCoexSync();
+static void powerUp() {
+  bleInit();
+  if (!srv) hidBuild();
+  hid->setBatteryLevel(getBatteryPercent());
+  NimBLEDevice::getAdvertising()->start();
+  power = BT_ON;
 }
+static void powerDown() {
+  connected = false;                       // спершу екран перестає слати звіти, потім прибираємо з'єднання
+#if HAS_PSRAM
+  bleShutdown();
+  if (srv) for (uint16_t id : srv->getPeerDevices()) srv->disconnect(id);
+#else
+  inKb = inMedia = inMouse = nullptr;
+  bhScanStop();
+  delete hid; hid = nullptr;               // обгортка (служби належать серверу й звільняються разом зі стеком)
+  bleShutdown();
+  srv = nullptr;
+#endif
+  power = BT_OFF;
+}
+// Увімкнення й вимкнення йдуть по черзі в одній фоновій задачі: екран не завмирає, а швидкі
+// перемикання не накладаються. wantOn — чого хоче користувач, power — що є насправді.
+static volatile bool wantOn = false;
+#if defined(GAMEOS_EMU)
+static void applyPower() { if (wantOn && power == BT_OFF) powerUp(); else if (!wantOn && power == BT_ON) powerDown(); }
+#else
+static volatile bool workerOn = false;
+static portMUX_TYPE workerMux = portMUX_INITIALIZER_UNLOCKED;
+uint32_t btWorkerStackLeft = 0;            // видно в «usb.py mem»
+static void powerWorker(void*) {
+  for (;;) {
+    portENTER_CRITICAL(&workerMux);
+    bool done = wantOn == (power == BT_ON); if (done) workerOn = false;
+    portEXIT_CRITICAL(&workerMux);
+    if (done) break;
+    if (wantOn) { power = BT_STARTING; powerUp(); } else powerDown();
+    btWorkerStackLeft = uxTaskGetStackHighWaterMark(nullptr);
+  }
+  vTaskDelete(nullptr);
+}
+static void applyPower() {
+  portENTER_CRITICAL(&workerMux);
+  bool start = !workerOn && wantOn != (power == BT_ON); if (start) workerOn = true;
+  portEXIT_CRITICAL(&workerMux);
+  if (!start) return;
+  if (wantOn) power = BT_STARTING;
+  if (xTaskCreatePinnedToCore(powerWorker, "btpower", 8192, nullptr, 2, nullptr, 0) != pdPASS) {
+    workerOn = false; wantOn = power == BT_ON; if (power == BT_STARTING) { power = BT_OFF; wantOn = false; }
+    uiToast("Low memory", ICON_BT);
+  }
+}
+#endif
+static void hidStart() {
+  if (wantOn) return;
+#if !defined(GAMEOS_EMU)
+  if (ESP.getMaxAllocHeap() < 45000 && !bleStackUp()) { uiToast("Low memory", ICON_BT); return; }   // не запускаємо стек, якщо він не влізе
+#endif
+  wantOn = true; applyPower();
+}
+static void hidStop() { if (wantOn) { wantOn = false; applyPower(); } }
 
-bool btEnabled() { return started; }
+bool btEnabled() { return wantOn; }
+static bool btWanted() { return wantOn; }
 bool btConnected() { return started && connected; }
+static void rememberPower(bool on) { if (vs.btOnBoot != on) { vs.btOnBoot = on; settingsSave(); } }   // після перезапуску — як було
 void btSetEnabled(bool on) { if (on) hidStart(); else hidStop(); }
+void btUserSet(bool on) { btSetEnabled(on); rememberPower(on); }
 
 static void sendMouse(uint8_t btns, int dx, int dy, int wheel = 0) {
   if (!connected || !inMouse) return;
@@ -369,9 +418,23 @@ static void hostItem(int i, int y, bool, void*) {
   u8g2.setFont(UI_FONT); uiTextFit(26, y + 11, d->name, 70);
   uiSignal(108, y + 4, d->rssi);
 }
+static void connectingScreen() {                          // приставка ◦◦◦ клавіатура: крапки біжать назустріч
+  uint32_t t = millis();
+  uiHeader("Connecting");
+  u8g2.drawXBM(20, 20, 16, 16, ICON_EMU);
+  u8g2.drawXBM(92, 20, 16, 16, bhConnectedKind() == 2 ? ICON_REMOTE : ICON_KEYBOARD);
+  for (int k = 0; k < 6; k++) { int x = 44 + k * 8; float w = sinf(t / 160.0f - k * 0.8f); if (w > 0.2f) u8g2.drawDisc(x, 28, w > 0.8f ? 2 : 1); else u8g2.drawPixel(x, 28); }
+  u8g2.setFont(UI_FONT); uiCenterStr(49, "Pairing...");
+  u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(61, "B: cancel");
+}
+static BhState hostPrev = BH_IDLE;
 static void runHost() {
   BhState s = bhState();
-  if (keyPressed(BTN_B) && s != BH_CONNECTED) { scr = BS_MENU; audioEvent(SND_BACK); keyConsumeAll(); return; }
+  if (s != hostPrev) {
+    if (s == BH_CONNECTED) { audioEvent(SND_SUCCESS); uiToast(bhConnectedKind() == 2 ? "Mouse connected" : "Keyboard connected", ICON_KEYBOARD); keyConsumeAll(); }
+    else if (s == BH_FAILED) { audioEvent(SND_ERROR); uiToast("Could not connect", ICON_BT); }
+    hostPrev = s;
+  }
   if (s == BH_CONNECTED) {
     // з'єднано: усі кнопки йдуть від клавіатури; «відключити» — утримати B на приставці
     bool f; float h = uiHold(BTN_B, 900, f);
@@ -389,22 +452,26 @@ static void runHost() {
     u8g2.sendBuffer();
     return;
   }
+  if (s == BH_CONNECTING) {
+    if (keyPressed(BTN_B)) { bhDisconnect(); audioEvent(SND_BACK); keyConsumeAll(); }
+    u8g2.clearBuffer(); connectingScreen(); u8g2.sendBuffer();
+    return;
+  }
+  if (keyPressed(BTN_B)) { bhScanStop(); scr = BS_MENU; audioEvent(SND_BACK); keyConsumeAll(); return; }
   hostL.count = bhCount(); hostL.top = 12; hostL.rowH = 17; hostL.visible = 3; hostL.wrap = false;
   uiListInput(hostL);
-  if (keyPressed(BTN_A) && hostL.count) {
-    u8g2.clearBuffer(); uiHeader("Bluetooth"); u8g2.setFont(UI_FONT); uiCenterStr(36, "Connecting..."); u8g2.sendBuffer();
-    if (bhConnect(hostL.idx)) { audioEvent(SND_SUCCESS); uiToast("Keyboard connected", ICON_KEYBOARD); }
-    else { audioEvent(SND_ERROR); uiToast("Could not connect", ICON_BT); }
+  if (keyPressed(BTN_A)) {
+    audioEvent(SND_SELECT);
+    if (hostL.count) bhConnect(hostL.idx); else if (s != BH_SCANNING) bhScanStart();
     keyConsumeAll(); return;
   }
-  if (keyPressed(BTN_UP) && !hostL.count && s != BH_SCANNING) bhScanStart();
+  if (keyPressed(BTN_RIGHT) && s != BH_SCANNING) { audioEvent(SND_SELECT); bhScanStart(); }
   u8g2.clearBuffer();
   uiHeader(s == BH_SCANNING ? "Searching..." : "Keyboard & mouse");
   if (!hostL.count) {
-    if (s == BH_SCANNING) uiSpinner(64, 32, 8);
-    u8g2.setFont(u8g2_font_4x6_tf);
-    uiCenterStr(52, s == BH_SCANNING ? "put your keyboard in pairing mode" : "nothing found  -  UP: search again");
-    uiCenterStr(60, "B: back");
+    if (s == BH_SCANNING) uiSpinner(64, 30, 8); else u8g2.drawXBM(56, 18, 16, 16, ICON_KEYBOARD);
+    u8g2.setFont(UI_FONT); uiCenterStr(51, s == BH_SCANNING ? "Turn on pairing mode" : "Nothing found");
+    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(61, s == BH_SCANNING ? "on the keyboard or mouse" : "A: search again   B: back");
   } else uiListDraw(hostL, hostItem);
   u8g2.sendBuffer();
 }
@@ -417,8 +484,10 @@ static void menuItem(int i, int y, bool, void*) {
   if (i == 0) {
     u8g2.setFont(UI_FONT); uiDrawUTF8(6, y + 8, "Bluetooth");
     u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(6, y + 15, !started ? "off" : connected ? "connected" : "visible as " BT_NAME);
-    uiToggle(103, y + 4, started, btKnob);
+    char nm[24]; const char* t = !btEnabled() ? "off" : power == BT_STARTING ? "starting..." : connected ? "connected" : "visible as " BT_NAME;
+    if (bhState() == BH_CONNECTED) { snprintf(nm, sizeof nm, "%.20s", bhConnectedName()); t = nm; }
+    u8g2.drawStr(6, y + 15, t);
+    uiToggle(103, y + 4, btEnabled(), btKnob);
     return;
   }
   u8g2.drawXBM(4, y, 16, 16, IC[i]);
@@ -428,7 +497,24 @@ static void menuItem(int i, int y, bool, void*) {
 
 void appBluetoothRun() {
   if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }
-  if (scr != BS_MENU && scr != BS_HOST) { hidStart(); if (!started) { scr = BS_MENU; return; } }   // не запустилось (мало пам'яті) — назад у меню
+  static BtScreen inited = BS_MENU;                       // що запустити, коли радіо буде готове
+  if (scr != BS_MENU && !started) {
+    if (!wantOn) hidStart();
+    if (!wantOn) { scr = BS_MENU; return; }        // не запустилось (мало пам'яті) — назад у меню
+    if (!started) {
+      if (keyPressed(BTN_B)) { scr = BS_MENU; audioEvent(SND_BACK); return; }
+      u8g2.clearBuffer(); uiHeader("Bluetooth");
+      int r = (millis() / 60) % 24;
+      u8g2.drawXBM(56, 24, 16, 16, ICON_BT); if (r > 10) u8g2.drawCircle(64, 32, r); if (r > 16) u8g2.drawCircle(64, 32, r - 6);
+      u8g2.setFont(UI_FONT); uiCenterStr(63, "Starting...");
+      u8g2.sendBuffer(); inited = BS_MENU; return;
+    }
+  }
+  if (inited != scr) {
+    inited = scr;
+    if (scr == BS_SCAN) startNearbyScan();
+    if (scr == BS_HOST) { hostL = UiList(); hostPrev = bhState(); if (bhState() != BH_CONNECTED) bhScanStart(); }
+  }
   switch (scr) {
     case BS_MOUSE: runMouse(); return;
     case BS_MEDIA: runMedia(); return;
@@ -441,9 +527,8 @@ void appBluetoothRun() {
   menuL.count = 6; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
   uiListInput(menuL);
   bool a = keyPressed(BTN_A);
-  if (menuL.idx == 0 && (a || keyPressed(BTN_RIGHT) || (keyPressed(BTN_LEFT) && started))) {
-    if (started) { hidStop(); audioEvent(SND_TOGGLE_OFF); uiToast("Bluetooth off", ICON_BT); }
-    else { hidStart(); audioEvent(SND_TOGGLE_ON); uiToast("Visible as " BT_NAME, ICON_BT); }
+  if (menuL.idx == 0 && (a || keyPressed(BTN_RIGHT) || (keyPressed(BTN_LEFT) && btEnabled()))) {
+    btUserSet(!btEnabled()); audioEvent(btEnabled() ? SND_TOGGLE_ON : SND_TOGGLE_OFF);
     keyConsumeAll();
     return;
   }
@@ -453,8 +538,8 @@ void appBluetoothRun() {
       case 1: scr = BS_MOUSE; break;
       case 2: scr = BS_MEDIA; break;
       case 3: scr = BS_KEYS; break;
-      case 5: scr = BS_HOST; hostL = UiList(); if (bhState() != BH_CONNECTED) bhScanStart(); break;
-      case 4: hidStart(); if (started) { scr = BS_SCAN; startNearbyScan(); } break;
+      case 4: scr = BS_SCAN; { std::lock_guard<std::mutex> l(devMu); nDevs = 0; } break;
+      case 5: scr = BS_HOST; break;
     }
     keyConsumeAll();
     return;
@@ -465,4 +550,6 @@ void appBluetoothRun() {
   uiListDraw(menuL, menuItem);
   u8g2.sendBuffer();
 }
+// Після перезапуску — як було; якщо попередній запуск упав, Bluetooth сам не вмикається
+void btBoot() { extern bool crashedLastTime(); if (vs.btOnBoot && !crashedLastTime()) hidStart(); }
 void btReset() { menuL = UiList(); scr = BS_MENU; }

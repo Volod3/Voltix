@@ -26,9 +26,12 @@ static double parseNum() {
   while (*p == ' ') p++;
   if (*p == '-') { p++; return -parseNum(); }
   if (*p == '(') { p++; double v = parseExpr(); if (*p == ')') p++; return v; }
-  char* e; double v = strtod(p, &e);
-  if (e == p) { perr = true; return 0; }
-  p = e;
+  // своє читання числа: strtod бачить «0x5» як шістнадцяткове, і 0 x 5 давало 5
+  char n[32]; int k = 0; bool digit = false; const char* q = p;
+  while (k < 31 && (isdigit((unsigned char)*q) || *q == '.' || ((*q == 'e' || *q == 'E') && digit) || ((*q == '+' || *q == '-') && k && (n[k - 1] == 'e' || n[k - 1] == 'E')))) { digit |= isdigit((unsigned char)*q) != 0; n[k++] = *q++; }
+  n[k] = 0;
+  if (!digit) { perr = true; return 0; }
+  double v = strtod(n, nullptr); p = q;
   if (*p == '%') { p++; v /= 100.0; }
   return v;
 }
@@ -95,7 +98,8 @@ static void press(const char* k) {
     justEval = false;
   }
   else {
-    if (justEval) { expr[0] = 0; l = 0; justEval = false; }
+    if (k[0] == '%' && (!l || !isdigit((unsigned char)expr[l - 1]))) { sndCalcError(); return; }   // відсоток — лише після числа
+    if (justEval) { if (k[0] == '%' && !err) strlcpy(expr, result, sizeof expr); else expr[0] = 0; l = strlen(expr); justEval = false; }
     if (k[0] == '.') {                       // одна крапка на число
       int i = (int)l - 1; while (i >= 0 && isdigit((unsigned char)expr[i])) i--;
       if (i >= 0 && expr[i] == '.') return;
@@ -140,7 +144,6 @@ void appCalculatorRun() {
   // клавіші
   const int KW = 25, KH = 10, X0 = 1, Y0 = 23;
   int sx = X0 + (int)roundf(cx * KW), sy = Y0 + (int)roundf(cy * KH);
-  u8g2.drawRBox(sx, sy, KW - 1, KH, 2);
   u8g2.setFont(u8g2_font_6x10_tf);
   for (int rr = 0; rr < 4; rr++)
     for (int c = 0; c < 5; c++) {
@@ -150,13 +153,12 @@ void appCalculatorRun() {
       // натиснута клавіша на мить «проминається»
       bool pressed = (rr == pressR && c == pressC && millis() - pressT < 120);
       if (!sel && op) u8g2.drawRFrame(x, y, KW - 1, KH, 2);
-      u8g2.setDrawColor(sel ? 0 : 1);
       const char* k = KEYS[rr][c];
       const char* lbl = !strcmp(k, "<") ? "DEL" : !strcmp(k, "x") ? "*" : k;
       if (!strcmp(k, "<") || !strcmp(k, "+/-")) u8g2.setFont(u8g2_font_4x6_tf); else u8g2.setFont(u8g2_font_6x10_tf);
       int w = u8g2.getStrWidth(lbl);
       u8g2.drawStr(x + (KW - 1 - w) / 2, y + 8 + (pressed ? 1 : 0), lbl);
-      u8g2.setDrawColor(1);
     }
+  uiXorBox(sx, sy, KW - 1, KH, 2);          // інверсія поверх написів: під час руху рамки нічого не зникає
   u8g2.sendBuffer();
 }

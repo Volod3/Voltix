@@ -1,9 +1,10 @@
 // GameOS — налаштування
 // Розділи → пункти. ↑/↓ — вибір, ←/→ — змінити значення, A — перемкнути / відкрити,
 // B — назад. Усе зберігається одразу. Найчастіше потрібне — у розділі «Quick» нагорі.
+#include "../system/sleep.h"
 #include "../voltix.h"
 #include "../system/net.h"
-#include <Preferences.h>
+#include "../system/board.h"
 
 extern bool invertColors, builtinLedEnabled;
 extern uint8_t ssTimeoutSec, buzPin;
@@ -108,8 +109,8 @@ static int gClick() { return vs.keyClick; }
 static void sClick(int v) { vs.keyClick = v; saveAll(); }
 static void aTest() { audioPlayRtttl("test:d=8,o=6,b=180:c,e,g,c7,4p,g,4c7"); }
 #if defined(BOARD_ULTRA)
-static const uint8_t BUZ_PINS[6] = {5, 2, 43, 44, 5, 5};      // звук: штатний пін або U1/U2/U3
-static const uint8_t AUX_PINS[5] = {5, 2, 43, 44, 5};
+static const uint8_t BUZ_PINS[6] = {PIN_EXP2, PIN_EXP1, PIN_EXP3, PIN_EXP4, PIN_EXP5, PIN_EXP2};   // вільні піни роз'єму EXP
+static const uint8_t AUX_PINS[5] = {PIN_EXP2, PIN_EXP1, PIN_EXP3, PIN_EXP4, PIN_EXP5};
 #else
 static const uint8_t BUZ_PINS[6] = {5, 4, 15, 18, 19, 0};
 static const uint8_t AUX_PINS[5] = {15, 12, 2, 5, 0};
@@ -128,7 +129,7 @@ static const Item SOUND_ITEMS[] = {
   {"Boot sound", T_TOGGLE, gBootSnd, sBootSnd, 0, 1, 1, nullptr, nullptr},
   {"Key clicks", T_TOGGLE, gClick, sClick, 0, 1, 1, nullptr, nullptr},
   {"Play test melody", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aTest},
-  {"Buzzer pin", T_CHOICE, gBuzPin, sBuzPin, 0, 5, 1, lPinBuz, nullptr},
+  {"Buzzer pin", T_CHOICE, gBuzPin, sBuzPin, 0, HAS_PROMICRO ? 4 : 5, 1, lPinBuz, nullptr},
   {"AUX pin", T_CHOICE, gAuxPin, sAuxPin, 0, 4, 1, lPinAux, nullptr},
 };
 
@@ -149,11 +150,19 @@ static void aResetScores() {
   uiToast("Records cleared", ICON_STAR);
 }
 
+#if HAS_PROMICRO
+static int gPad() { return vs.padMode; }
+static void sPad(int v) { vs.padMode = v; saveAll(); }
+static const char* lPad(int v) { return v ? "emulator" : "real chip"; }
+#endif
 static const Item GAME_ITEMS[] = {
   {"Game speed", T_CHOICE, gGSpeed, sGSpeed, 0, 2, 1, lGSpeed, nullptr},
   {"Game sounds", T_TOGGLE, gGSnd, sGSnd, 0, 1, 1, nullptr, nullptr},
   {"LED effects", T_TOGGLE, gGLed, sGLed, 0, 1, 1, nullptr, nullptr},
   {"Haptic clicks", T_TOGGLE, gVib, sVib, 0, 1, 1, nullptr, nullptr},
+#if HAS_PROMICRO
+  {"Arduboy games", T_CHOICE, gPad, sPad, 0, 1, 1, lPad, nullptr},
+#endif
   {"Reset records", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aResetScores},
 };
 
@@ -172,7 +181,9 @@ static const Item LED_ITEMS[] = {
   {"RGB LED", T_TOGGLE, gLed, sLed, 0, 1, 1, nullptr, nullptr},
   {"Brightness", T_SLIDER, gLedBr, sLedBr, 1, 20, 1, lPct20, nullptr},
   {"Menu effect", T_CHOICE, gLedFx, sLedFx, 0, 21, 1, lLedFx, nullptr},
+#if !defined(BOARD_ULTRA)
   {"Board LED", T_TOGGLE, gD2, sD2, 0, 1, 1, nullptr, nullptr},
+#endif
 };
 
 // ═══════════ Network ═════════════════════════════════════════════════════════
@@ -182,7 +193,8 @@ static void editText(const char* title, char* target, size_t cap, bool pass);
 static int gWifi() { return netRadioOn(); }
 static void sWifi(int v) { netSetRadio(v); uiToast(v ? "Wi-Fi on" : "Wi-Fi off", ICON_WIFI); }
 static int gBt() { return btEnabled(); }
-static void sBt(int v) { btSetEnabled(v); uiToast(v ? "Bluetooth on" : "Bluetooth off", ICON_BT); }
+void btUserSet(bool on);
+static void sBt(int v) { btUserSet(v); uiToast(v ? "Bluetooth on" : "Bluetooth off", ICON_BT); }
 static int gAuto() { return vs.autoConnect; }
 static void sAuto(int v) { vs.autoConnect = v; saveAll(); }
 static int gApBoot() { return vs.apOnBoot; }
@@ -231,9 +243,13 @@ static int gUsb() { return vs.usbHost; }
 static void sUsb(int v) { vs.usbHost = v; saveAll(); uiMessage("USB keyboard", v ? "USB-C becomes host" : "USB-C is serial again", "after restart", 1800); }
 static void aBtnTest() { extern void bootButtonTest(); bootButtonTest(); }
 
+static int gHints() { return vs.kbdHints; }
+static void sHints(int v) { vs.kbdHints = v; saveAll(); }
+
 static const Item CTRL_ITEMS[] = {
   {"Key repeat", T_CHOICE, gRep, sRep, 0, 2, 1, lRep, nullptr},
   {"Haptic clicks", T_TOGGLE, gVib, sVib, 0, 1, 1, nullptr, nullptr},
+  {"Word hints", T_TOGGLE, gHints, sHints, 0, 1, 1, nullptr, nullptr},
   {"IR noise filter", T_TOGGLE, gIrF, sIrF, 0, 1, 1, nullptr, nullptr},
   {"Button test", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aBtnTest},
 #if defined(BOARD_ULTRA)
@@ -252,7 +268,18 @@ static void aCalibReset() { batteryCalibration = 1.0f; batteryInvalidate(); save
 static int gLowWarn() { return vs.lowBatWarn; }
 static void sLowWarn(int v) { vs.lowBatWarn = v; saveAll(); }
 
+static int gSave() { return vs.powerSave; }
+static void sSave(int v) { vs.powerSave = v; saveAll(); }
+static const char* lSave(int v) { static const char* n[] = {"Off", "At 20%", "Always"}; return n[v]; }
+static int gAOff() { return vs.autoOff; }
+static void sAOff(int v) { vs.autoOff = v; saveAll(); }
+static const char* lAOff(int v) { static const char* n[] = {"Never", "5 min", "10 min", "30 min", "1 hour"}; return n[v]; }
+static void aPowerOff() { if (uiConfirm("Power off", "Turn on again:", "hold A")) powerOff(); }
+
 static const Item BAT_ITEMS[] = {
+  {"Power saving", T_CHOICE, gSave, sSave, 0, 2, 1, lSave, nullptr},
+  {"Auto power off", T_CHOICE, gAOff, sAOff, 0, 4, 1, lAOff, nullptr},
+  {"Power off", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aPowerOff},
   {"Now", T_INFO, nullptr, nullptr, 0, 0, 0, lBatNow, nullptr},
   {"Calibrate", T_ACTION, nullptr, nullptr, 0, 0, 0, lCalib, aCalib},
   {"Reset calibration", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aCalibReset},
@@ -276,12 +303,7 @@ static void aRestart() { if (uiConfirm("Restart", "Restart GameOS now?")) { save
 static void aReset() {
   if (!uiConfirm("Factory reset", "All settings will be", "reset to defaults")) return;
   bool files = uiConfirm("Files too?", "Also delete all files", "(games, IR, images)?");
-  for (int i = 0; i < 512; i++) EEPROM.write(i, 0xFF);
-  EEPROM.commit();
-  Preferences p;
-  p.begin("voltix", false); p.clear(); p.end();
-  p.begin("vnet", false); p.clear(); p.end();
-  if (files) LittleFS.format();
+  settingsWipe(true); if (files) boardDiskFormat();
   uiMessage("Done", "Restarting...", nullptr, 1200);
   ESP.restart();
 }
@@ -292,6 +314,7 @@ static const Item SYS_ITEMS[] = {
   {"Notifications", T_CHOICE, gToast, sToast, 0, 2, 1, lToast, nullptr},
   {"Storage", T_INFO, nullptr, nullptr, 0, 0, 0, lStorage, nullptr},
   {"Memory", T_INFO, nullptr, nullptr, 0, 0, 0, lRam, nullptr},
+  {"Power off", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aPowerOff},
   {"Restart", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aRestart},
   {"Factory reset", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aReset},
 };
@@ -318,7 +341,7 @@ static const Category CATS[] = {
   {"Connections", ICON_WIFI, NET_ITEMS, N(NET_ITEMS), "Wi-Fi, Bluetooth, time"},
   {"LED", ICON_LED, LED_ITEMS, N(LED_ITEMS), "RGB, effects"},
   {"Controls", ICON_KEYBOARD, CTRL_ITEMS, N(CTRL_ITEMS), "buttons, IR"},
-  {"Battery", ICON_BATTERY, BAT_ITEMS, N(BAT_ITEMS), "calibration, alerts"},
+  {"Battery", ICON_BATTERY, BAT_ITEMS, N(BAT_ITEMS), "saving, power off"},
   {"System", ICON_CHIP, SYS_ITEMS, N(SYS_ITEMS), "storage, about, reset"},
 };
 

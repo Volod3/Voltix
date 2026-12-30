@@ -3,13 +3,25 @@
 // sendBuffer() порівнює кадр з попереднім і шле на екран лише змінені плитки 8×8.
 // Нерухомий екран не займає шину зовсім, тому навіть на I2C виходить 60+ к/с.
 // Частоту шини задає налаштування «Швидкість екрана» (400 кГц / 800 кГц / 1 МГц).
+//
+// Ultra: кадр на екран відправляє окрема задача. Екран програми лише здає готовий кадр і одразу
+// рахує наступний — раніше він чекав по 10–25 мс, поки I2C дошле попередній.
 #pragma once
 #include <U8g2lib.h>
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+#define DISPLAY_ASYNC 1
+#else
+#define DISPLAY_ASYNC 0
+#endif
 
 class VoltixDisplay : public U8G2_SH1106_128X64_NONAME_F_HW_I2C {
 public:
   using U8G2_SH1106_128X64_NONAME_F_HW_I2C::U8G2_SH1106_128X64_NONAME_F_HW_I2C;
 
+  bool begin();             // шина, екран і (Ultra) задача відправки
+  void setContrast(uint8_t v);      // шле команду лише коли значення змінилось
+  void setPowerSave(uint8_t off);
+  uint32_t busErrors() const { return errs; }
   void sendBuffer();        // часткове оновлення (замість U8G2::sendBuffer)
   void sendBufferFull();    // повне оновлення — після сну, інверсії, зміни шини
   void invalidate() { shadowValid = false; }
@@ -17,6 +29,11 @@ public:
   // Викликати лише з одного потоку, поки інші не чіпають екран.
   void sendFrameFast(const uint8_t* frame);
 
+#if defined(GAMEOS_EMU)
+  // Емулятор: детектор накладань тексту (tools/emulator/textcheck.cpp) бачить кожен напис
+  u8g2_uint_t drawStr(int x, int y, const char* s);
+  u8g2_uint_t drawUTF8(int x, int y, const char* s);
+#endif
   uint8_t fps() const { return fpsValue; }
   uint32_t framesSent() const { return frames; }
   const uint8_t* lastFrame() const { return shadow; } // для трансляції у веб-меню
@@ -28,6 +45,9 @@ public:
   bool inTransition() const { return transDur != 0; }
 
 private:
+  void push(const uint8_t* frame, bool force);
+  int16_t contrastNow = -1;
+  uint32_t errs = 0;
   uint8_t shadow[1024];
   bool shadowValid = false;
   uint8_t fpsValue = 0;

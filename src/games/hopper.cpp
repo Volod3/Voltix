@@ -702,7 +702,7 @@ static bool hopUpdateTitle(void) {
             hopTState = HOP_TMENU;
             hopSoundClick2();
             hopTDraw = true;
-            while(keyRawDown(BTN_B)) delay(10);
+            keyConsumeAll();
         }
         lastA = aBtn;
         lastB = bBtn;
@@ -882,7 +882,7 @@ static bool hopUpdateGame(void) {
             hopState = HOP_STATE_GAME;
             hopModule = HOP_MOD_TITLE;
             hopInitTitle();
-            while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
+            keyConsumeAll();
             exitLockUntil = millis() + 400;
             pauseLastA = true;
             hopToDraw = true;
@@ -1096,7 +1096,7 @@ void run(void) {
         hopInitialized = false;
         currentMode = MODE_GAMES;
         // wait for buttons release
-        while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
+        keyConsumeAll();
         exitLockUntil = millis() + 400;
         return;
     }
@@ -1109,7 +1109,7 @@ void run(void) {
                 bHoldStart = 0;
                 hopInitialized = false;
                 currentMode = MODE_GAMES;
-                while(keyRawDown(BTN_B)) delay(10);
+                keyConsumeAll();
                 exitLockUntil = millis() + 300;
                 return;
             }
@@ -1122,7 +1122,7 @@ void run(void) {
     if (hopModule == HOP_MOD_GAME && hopState != HOP_STATE_PAUSE && aBtn && bBtn) {
         hopInitialized = false;
         currentMode = MODE_GAMES;
-        while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
+        keyConsumeAll();
         exitLockUntil = millis() + 400;
         return;
     }

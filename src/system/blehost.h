@@ -12,15 +12,18 @@ enum BhState : uint8_t { BH_IDLE, BH_SCANNING, BH_CONNECTING, BH_CONNECTED, BH_F
 void bhScanStart();
 int  bhCount();
 const BhDevice* bhDevice(int i);
-bool bhConnect(int i);           // блокує до ~10 с (з'єднання + шифрування)
-bool bhReconnectLast();          // до останнього пристрою (адреса збережена)
-void bhDisconnect();
+bool bhConnect(int i);           // почати у фоні; далі — bhState(): CONNECTING → CONNECTED / FAILED
+bool bhReconnectLast();          // те саме до останнього пристрою (адреса збережена)
+bool bhHasLast(char* name, size_t cap);   // чи є збережений пристрій
+void bhDisconnect();             // також скасовує з'єднання, що триває
+void bhScanStop();
 BhState bhState();
 const char* bhConnectedName();
 uint8_t bhConnectedKind();
-bool bleStackUp();               // NimBLE запущено (Wi-Fi тоді не можна без енергозбереження)
+bool bleStackUp();               // NimBLE запущено або саме запускається (Wi-Fi тоді не можна без енергозбереження)
+void bleInit();                  // запустити стек (≈0,5 с, з фонової задачі)
+void bleShutdown();              // вимкнути: Ultra — усе зупинити, стек лишити; WROOM — звільнити пам'ять
 void bleCoexSync();              // підігнати режим живлення Wi-Fi під стан Bluetooth
-void bhOnBleDeinit();            // викликати перед NimBLEDevice::deinit: забути клієнта
 void bhLoop();                   // у loop(): переводить натискання в кнопки приставки
 void bhDrawCursor();             // курсор миші поверх екрана (з uiOverlay)
 void hidInjectReport(const uint8_t* d, size_t len, uint8_t kind);   // для USB-хоста (Ultra)

@@ -18,7 +18,7 @@
 - [13. Своя гра або програма](#13-своя-гра-або-програма)
 - [14. Якщо щось не так](#14-якщо-щось-не-так)
 
-Розпіновка: [PINOUT.md](PINOUT.md) (WROOM) і [ULTRA.md](ULTRA.md) (Voltix NEO Ultra, ESP32-S3).
+Розпіновка: [PINOUT.md](PINOUT.md) (WROOM) і [ULTRA.md](ULTRA.md) (Voltix NEO Ultra, ESP32-S3 + Pro Micro).
 Формати файлів: [FORMATS.md](FORMATS.md).
 
 ---
@@ -46,7 +46,7 @@ cd ~/Документи/PlatformIO/Projects/Voltix
 | Плата | Команда |
 |---|---|
 | ESP32 WROOM 4 МБ (звичайна Voltix) | `pio run -e esp32dev -t upload` |
-| ESP32-S3 SuperMini 16 МБ (Voltix NEO Ultra) | `pio run -e ultra -t upload` |
+| ESP32-S3 Super Mini + Pro Micro (Voltix NEO Ultra) | `pio run -t upload` |
 | Журнал (Serial) | `pio device monitor -e esp32dev` (або `-e ultra`) |
 
 Якщо плата не прошивається — утримати **BOOT**, натиснути **RST**, відпустити BOOT і повторити.
@@ -104,6 +104,7 @@ python3 tools/emulator/emulator.py
 | `python3 tools/emulator/biosshots.py` | екрани BIOS |
 | `python3 tools/emulator/arduboyshots.py гра.hex` | запустити гру Arduboy і зняти кадри |
 | `SAN=1 LD_PRELOAD="$(gcc -print-file-name=libasan.so)" python3 tools/emulator/shoot.py` | пошук помилок пам'яті (AddressSanitizer) |
+| `python3 tools/emulator/monkey.py 40 6` | випадкові кнопки в усіх програмах, 40 с у 6 процесах: шукає падіння й зависання |
 
 ## 6. Картинки й відео: конвертер
 
@@ -158,33 +159,37 @@ GameOS запускає ігри для Arduboy (ATmega32u4) — сотні бе
 | Дія | Як |
 |---|---|
 | Перейменувати гру | утримати A на грі в списку |
-| Пауза / вийти | утримати **A + B** 1.5 с → Resume / Restart / Exit |
+| Вийти з гри | утримати **A + B**: на справжньому чипі гра закривається одразу, в емуляторі відкривається Resume / Restart / Exit |
 | Збереження гри | автоматично (файл `.eep` поруч із грою) |
 
-Швидкість — як на справжньому Arduboy: процесор гри емулюється на окремому ядрі ESP32 рівно на 16 МГц,
+**Voltix NEO Ultra** запускає гру на справжньому чипі Arduboy (Pro Micro); емулятор можна вибрати в
+Settings → Games → Arduboy games.
+
+В емуляторі швидкість — як на справжньому Arduboy: процесор гри емулюється на окремому ядрі ESP32 рівно на 16 МГц,
 а друге ядро лише виводить кадри на екран. Звук іде на буззер/AUX.
 
 ## 9. Чат зі ШІ
 
-**Other → AI chat.** Потрібне підключення до Wi-Fi.
+**Other → AI chat.** Потрібне підключення до Wi-Fi. **Assistant** відповідає одразу, без ключів.
 
-- **A** — написати (екранна клавіатура: кнопка **UA/EN** перемикає мову; або Bluetooth/USB-клавіатура)
+- **A** — написати; під час відповіді **A** зупиняє її
 - **↑ ↓** — гортати розмову
-- **→** — вибрати асистента (карусель з логотипами), там **↓** — ключі й налаштування
+- **→** — меню: новий чат, список чатів, бот, повторити запит, довжина відповідей, ключі, очистити
 
-| Асистент | Чий | Ключ |
+Клавіатура підказує слова. Кнопка з телефоном показує QR-код: відскануйте його і друкуйте з телефона.
+
+| Асистент | Чий | Безкоштовний ключ |
 |---|---|---|
-| **ChatGPT** | OpenAI (через Pollinations) | не потрібен |
-| **Mistral** | Mistral AI (через Pollinations) | не потрібен |
-| **DeepSeek** | DeepSeek (через Pollinations) | не потрібен |
-| **Gemini** | Google | безкоштовний: aistudio.google.com → Get API key |
-| **Llama** | Meta (через Groq) | безкоштовний: console.groq.com → API Keys |
-| **Qwen** | Alibaba (через OpenRouter) | безкоштовний: openrouter.ai → Keys |
-| **Custom** | будь-який сервіс зі списку + своя модель | залежить від сервісу |
+| **Assistant** | Pollinations | не потрібен |
+| **ChatGPT**, **Llama**, **Qwen** | через Groq | console.groq.com/keys |
+| **Gemini** | Google | aistudio.google.com |
+| **Mistral** | Mistral AI | console.mistral.ai |
+| **DeepSeek** | через Pollinations | enter.pollinations.ai |
+| **Custom** | сервіс зі списку + своя модель | залежить від сервісу |
 
-Ключ вводиться на екрані **Keys & settings** або файлом через веб-меню:
-`/ai/google.key`, `/ai/groq.key`, `/ai/openrouter.key`, `/ai/mistral.key` (у файлі — лише ключ).
-Безкоштовні сервіси іноді змінюють назви моделей — тоді виберіть **Custom** і впишіть нову.
+Ключ вводиться в меню чату → **Free keys** або у веб-меню на сторінці «ШІ». Він лежить у файлі, наприклад
+`/ai/groq.key` (також `google`, `mistral`, `pollinations`, `openrouter`).
+Сервіси іноді змінюють назви моделей — тоді виберіть **Custom** і впишіть нову.
 
 ## 10. Bluetooth і клавіатура
 
@@ -219,9 +224,9 @@ GameOS запускає ігри для Arduboy (ATmega32u4) — сотні бе
 ## 12. Диктофон
 
 Потрібен модуль мікрофона **MAX9814** (або MAX4466): `VCC → 3V3`, `GND → GND`,
-`OUT → GPIO 36` (WROOM) або `OUT → U1 / GPIO 2` (Ultra).
+`OUT → GPIO 36` (WROOM) або `OUT → EXP1 / GPIO 18` (Ultra).
 
-**Other → Dictaphone**: A — почати/зупинити, → — прослухати (через AUX), утримати A — видалити.
+**Other → Tools → Recorder**: A — почати/зупинити, → — прослухати (через AUX), утримати A — видалити.
 Записи — WAV у теці `/rec`, їх можна скачати у веб-меню.
 
 ### Інші програми (Other)
@@ -278,7 +283,7 @@ mpEnd();
 | Екран чорний після оновлення | BIOS (← + →) → Hardware → Display bus → 400 kHz |
 | Зависає на якомусь налаштуванні | B при увімкненні → Safe mode, потім скинути налаштування |
 | Не підключається до Wi-Fi | перевірити пароль; мережа 2.4 ГГц (5 ГГц ESP32 не бачить) |
-| ШІ: «Need a free API key» | для OpenRouter/Groq потрібен ключ або виберіть Pollinations |
+| ШІ: «Free key needed» | вставити безкоштовний ключ (розділ 9) або вибрати бота **Assistant** |
 | Bluetooth-клавіатура не з'єднується | забути приставку на клавіатурі і знову ввімкнути режим з'єднання |
 | Мультиплеєр не знаходить | обидві приставки в Pong → Online; одна Host, друга Join |
 | Звук тихий | Settings → Sound → Volume; для гучного — AUX-вихід і колонка |

@@ -1,4 +1,4 @@
-// GameOS — емулятор: справжня прошивка, зібрана для ПК (build.sh → build/libgameos.so)
+// GameOS — емулятор: справжня прошивка, зібрана для ПК (build.sh → build/libgameos_<плата>.so)
 // ──────────────────────────────────────────────────────────────────────────────
 // Керує нею Python (emulator.py — вікно в браузері, shoot.py — знімки за сценарієм)
 // через C-функції emu_* нижче. Два режими часу:
@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <condition_variable>
 #include <vector>
 #include <fstream>
 #include <sstream>
@@ -52,6 +53,18 @@ static std::atomic<bool> irCarrier{false};
 static char irLast[16] = "";
 static std::atomic<uint32_t> irSentAt{0};
 struct EmuRestart {};
+struct EmuHome {};                             // «home» посеред вікна з власним циклом (uiConfirm, тест кнопок…)
+
+// Віртуальний режим: прошивка у своєму потоці, але хід завжди лише в когось одного — у неї або в тесту.
+// Так вікна з власним циклом теж отримують кнопки. Об'єкти навмисно не знищуються: потік чекає до кінця процесу.
+static std::mutex& turnMu = *new std::mutex;
+static std::condition_variable& turnCv = *new std::condition_variable;
+static bool fwTurn = false, homeReq = false, inLoop = false;
+static std::atomic<uint64_t> untilUs{0};
+static void giveTurn() {                       // з потоку прошивки: віддати хід і чекати наступного emu_run
+  std::unique_lock<std::mutex> l(turnMu);
+  fwTurn = false; turnCv.notify_all(); turnCv.wait(l, [] { return fwTurn; });
+}
 
 // ── час ──────────────────────────────────────────────────────────────────────
 static uint64_t nowUs() {
@@ -72,7 +85,11 @@ void simDelay(uint32_t ms) {
   if (!running) throw EmuRestart();             // зупинка емулятора посеред довгої дії
   if (!realtime) recFrame();
   if (realtime) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-  else vus += (uint64_t)ms * 1000;
+  else {
+    vus += (uint64_t)ms * 1000;
+    // звичайний loop() дороблює кадр сам; сюди потрапляють лише ті, хто з loop() довго не виходить
+    if (inLoop && vus > untilUs + 60000) { giveTurn(); if (homeReq) { homeReq = false; throw EmuHome(); } }
+  }
 }
 
 // ── піни ─────────────────────────────────────────────────────────────────────
@@ -91,14 +108,19 @@ int simDigitalRead(int pin) {
   return HIGH;
 }
 void simDigitalWrite(int pin, int v) { if (pin == builtinPin) d2 = v; }
+static float emuCellVolts() {                    // напруга акумулятора за рівнем заряду з панелі
+  float pct = battery / 100.0f;
+  return pct >= 0.8f ? 4.0f + (pct - 0.8f) : pct >= 0.6f ? 3.8f + (pct - 0.6f) : pct >= 0.3f ? 3.6f + (pct - 0.3f) * 0.667f : 3.4f + pct * 0.667f;
+}
 int simAnalogRead(int pin) {
-  if (pin == BAT_ADC) {                         // напруга акумулятора за рівнем заряду з панелі
-    float pct = battery / 100.0f;
-    float v = pct >= 0.8f ? 4.0f + (pct - 0.8f) : pct >= 0.6f ? 3.8f + (pct - 0.6f) : pct >= 0.3f ? 3.6f + (pct - 0.3f) * 0.667f : 3.4f + pct * 0.667f;
-    return (int)(v / (3.3f * 2 * 1.067f) * 4095);
-  }
+#if defined(BAT_ADC)
+  if (pin == BAT_ADC) return (int)(emuCellVolts() / (3.3f * 2 * 1.067f) * 4095);
+#endif
   return 1800 + rand() % 20;
 }
+static int charge = 0;
+float emuBatVolts() { return emuCellVolts(); }
+int emuCharge() { return charge; }
 void simRestart() { throw EmuRestart(); }
 float temperatureRead() { return 46.5f + (rand() % 20) / 10.0f; }
 
@@ -178,13 +200,26 @@ int emu_start(const char* dir, int rt) {
 void emu_stop() { running = false; if (fw.joinable()) fw.join(); savePrefs(); }
 
 // Віртуальний режим: прокрутити прошивку на ms мілісекунд
-static bool vStarted = false;
+static void virtualFw() {
+  bool started = false;
+  { std::unique_lock<std::mutex> l(turnMu); turnCv.wait(l, [] { return fwTurn; }); }
+  for (;;) {
+    try {
+      inLoop = true;
+      if (!started) { started = true; setup(); }
+      while (vus < untilUs) { loop(); if (NimBLEDevice::srv()) NimBLEDevice::srv()->poll(); }
+    } catch (EmuRestart&) { started = false; }
+    catch (EmuHome&) { u8g2.setMaxClipWindow(); u8g2.setDrawColor(1); u8g2.setFontMode(0); continue; }
+    inLoop = false; homeReq = false;
+    giveTurn();
+  }
+}
 void emu_run(int ms) {
-  uint64_t until = vus + (uint64_t)ms * 1000;
-  try {
-    if (!vStarted) { vStarted = true; setup(); }
-    while (vus < until) { loop(); if (NimBLEDevice::srv()) NimBLEDevice::srv()->poll(); }
-  } catch (EmuRestart&) { vStarted = false; }
+  static bool made = false;
+  if (!made) { made = true; std::thread(virtualFw).detach(); }
+  std::unique_lock<std::mutex> l(turnMu);
+  untilUs = vus + (uint64_t)ms * 1000;
+  fwTurn = true; turnCv.notify_all(); turnCv.wait(l, [] { return !fwTurn; });
 }
 // Натиснути/відпустити кнопку: idx 0..5 = ↑ ↓ ← → A B; delayMs — через скільки (віртуальний режим)
 void emu_key(int idx, int down, int delayMs) {
@@ -196,10 +231,12 @@ void emu_key(int idx, int down, int delayMs) {
 uint32_t emu_frame(uint8_t* out) { memcpy(out, u8g2.lastFrame(), 1024); return u8g2.frameSeq(); }
 void emu_set(const char* what, int v) {
   if (!strcmp(what, "battery")) battery = v;
+  else if (!strcmp(what, "charge")) charge = v;
   else if (!strcmp(what, "ble")) emuBleConnected = v;
   else if (!strcmp(what, "ir")) irPending = v;
   else if (!strcmp(what, "home")) {
-    currentMode = MODE_MENU; toolMode = TOOL_MENU; keys = 0;
+    currentMode = MODE_MENU; keys = 0; homeReq = inLoop;
+    { std::lock_guard<std::mutex> l(schedMu); sched.clear(); }
     launcherReset(); toolsReset(); btReset(); settingsReset();
   }
 }

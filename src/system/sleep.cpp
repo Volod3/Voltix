@@ -1,0 +1,104 @@
+// GameOS — вимикання приставки та економія енергії
+// ──────────────────────────────────────────────────────────────────────────────
+// «Вимкнена» приставка — це глибокий сон: працює лише годинник і вхід кнопки A. Pro Micro теж спить:
+// лінію паузи (або RESET, якщо в чипі гра без ядра) утримує сама ESP32. Випадкове натискання не вмикає:
+// A треба потримати пів секунди.
+#include "../voltix.h"
+#include "sleep.h"
+#include "board.h"
+#include "promicro.h"
+#include "settings.h"
+#include "net.h"
+#if !defined(GAMEOS_EMU)
+#include <esp_sleep.h>
+#include <driver/rtc_io.h>
+#include <driver/gpio.h>
+#include <Wire.h>
+#endif
+
+void setLed(uint8_t r, uint8_t g, uint8_t b);
+void saveSettings();
+bool timerRunning(); bool modeIsGame(); bool arduboyRunning();
+void sysScreenOffAnim();
+
+#if defined(GAMEOS_EMU)
+void sleepBoot() {}
+static void goSleep(uint32_t) { sysScreenOffAnim(); uiMessage("Powered off", "(emulator)", nullptr, 900); }
+static void cpuSpeed(uint32_t) {}
+#else
+static const gpio_num_t WAKE = (gpio_num_t)BTN_A;
+#if HAS_PROMICRO
+static const gpio_num_t HELD[] = {(gpio_num_t)PIN_PM_PAUSE, (gpio_num_t)PIN_PM_RST, (gpio_num_t)IR_PIN};   // рівні цих ліній мають пережити сон
+#endif
+
+static void sleepNow(uint32_t sec) {
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  rtc_gpio_init(WAKE); rtc_gpio_set_direction(WAKE, RTC_GPIO_MODE_INPUT_ONLY); rtc_gpio_pulldown_dis(WAKE); rtc_gpio_pullup_en(WAKE);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);      // інакше підтяжка кнопки зникне
+  esp_sleep_enable_ext0_wakeup(WAKE, 0);
+  if (sec) esp_sleep_enable_timer_wakeup((uint64_t)sec * 1000000ULL);
+  esp_deep_sleep_start();
+}
+
+void sleepBoot() {
+  rtc_gpio_deinit(WAKE); pinMode(BTN_A, INPUT_PULLUP);
+  if (esp_reset_reason() == ESP_RST_DEEPSLEEP && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
+    uint32_t t0 = millis(); delay(5);
+    while (millis() - t0 < 450) { if (digitalRead(BTN_A)) sleepNow(0); delay(5); }       // зачепили в кишені — спимо далі
+  }
+#if HAS_PROMICRO
+  gpio_deep_sleep_hold_dis();
+  for (gpio_num_t p : HELD) gpio_hold_dis(p);
+#endif
+}
+
+static void goSleep(uint32_t sec) {
+  sysScreenOffAnim();
+  u8g2.setPowerSave(1);
+  while (digitalRead(BTN_A) == LOW) delay(10);                          // інакше сон скінчиться тієї ж миті
+  delay(30);
+#if HAS_INA226
+  Wire1.beginTransmission(0x40); Wire1.write(0); Wire1.write(0x45); Wire1.write(0x20); Wire1.endTransmission();   // вимірювач теж спить
+#endif
+#if HAS_PROMICRO
+  digitalWrite(IR_PIN, LOW); pinMode(IR_PIN, OUTPUT); digitalWrite(IR_PIN, LOW);
+  for (gpio_num_t p : HELD) gpio_hold_en(p);
+  gpio_deep_sleep_hold_en();
+#endif
+  Serial.println("[GameOS] power off"); Serial.flush();
+  sleepNow(sec);
+}
+static void cpuSpeed(uint32_t mhz) { if (getCpuFrequencyMhz() != mhz) setCpuFrequencyMhz(mhz); }
+#endif
+
+void powerOff(uint32_t sec) {
+  audioWavStop(); audioStop(); audioEvent(SND_BACK);
+#if HAS_PROMICRO
+  if (pmState() == PM_BUSY) { pmStop(); for (int i = 0; i < 300 && pmState() == PM_BUSY; i++) delay(20); }   // запис гри не обривати посередині
+  if (pmState() != PM_OFF) pmStop();                                    // прогрес гри — у файл
+#endif
+  saveSettings(); settingsFlush();
+  setLed(0, 0, 0);
+  goSleep(sec);
+}
+
+static bool saving = false;
+bool powerSaving() { return saving; }
+uint8_t powerContrast(uint8_t v) { return saving ? (uint8_t)max(4, v * 45 / 100) : v; }
+
+void powerSaveLoop(uint32_t idleMs) {
+  static uint32_t t = 0; uint32_t now = millis();
+  const PowerInfo& pi = powerInfo(); bool bat = pi.state == PWR_BATTERY;
+  if (now - t > 1000) {
+    t = now;
+    bool want = bat && (vs.powerSave == 2 || (vs.powerSave == 1 && pi.percent >= 0 && pi.percent <= (saving ? 23 : 20)));
+    if (want != saving) { saving = want; uiToast(want ? "Power saving on" : "Power saving off", ICON_BATTERY); }
+    // автовимкнення: лише від акумулятора і лише коли справді нічого не відбувається
+    static const uint8_t MIN[5] = {0, 5, 10, 30, 60};
+    uint32_t lim = MIN[vs.autoOff > 4 ? 0 : vs.autoOff] * 60000UL;
+    if (lim && bat && idleMs > lim && !audioBusy() && !audioWavPlaying() && !timerRunning() && !arduboyRunning() && netApClients() == 0) powerOff();
+  }
+  // меню і програми однаково плавні й на 80 МГц; повна швидкість — іграм, відео, мережі
+  bool heavy = modeIsGame() || arduboyRunning() || audioWavPlaying() || netRadioOn();
+  cpuSpeed(saving && !heavy ? 80 : 240);
+}

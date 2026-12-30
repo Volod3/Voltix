@@ -1,590 +1,224 @@
-// Voltix — гра ARKANOID
-// Винесено з основного файлу; спільні функції системи — у voltix.h
-#include "../voltix.h"
+// GameOS — гра ARKANOID (на спільному рушії games/engine)
+// Рівні — малюнки 9×6 у текстовому вигляді: додати свій можна, просто намалювавши його символами.
+//   1 — цегла, 2 — міцна (два удари), # — сталь, * — бомба (підриває сусідів), ? — з неї завжди падає бонус
+#include "engine.h"
 
 namespace Arkanoid {
-
-#define ARK_PADDLE_W_DEFAULT 24
-#define ARK_PADDLE_H         4
-#define ARK_BALL_R           2
-#define ARK_BRICK_ROWS       4
-#define ARK_BRICK_COLS       6
-#define ARK_BRICK_W          18
-#define ARK_BRICK_H          5
-#define ARK_BRICK_GAP        2
-#define ARK_BRICK_TOP        10
-#define ARK_MAX_LEVELS       15
-#define ARK_MAX_POWERUPS     4
-#define ARK_MAX_BALLS        4
-#define ARK_BALL_SPD         2.0f   // єдина фіксована швидкість для всіх рівнів
-#define ARK_SLOW_SPD         1.1f   // швидкість під slow
-#define ARK_SLOW_DUR         3000   // ms тривалість slow
-#define ARK_SLOW_RECOVER     4000   // ms повернення до норми
-#define ARK_HS_ADDR          74
-#define ARK_HS_MAGIC         0xA6
-
-// ── EEPROM highscore ────────────────────────────────────────────────────────
-static uint32_t arkHighScore = 0;
-static bool     arkHsLoaded  = false;
-
-static void arkSaveHs() {
- EEPROM.write(ARK_HS_ADDR, ARK_HS_MAGIC);
- EEPROM.write(ARK_HS_ADDR+1,  arkHighScore        & 0xFF);
- EEPROM.write(ARK_HS_ADDR+2, (arkHighScore >>  8) & 0xFF);
- EEPROM.write(ARK_HS_ADDR+3, (arkHighScore >> 16) & 0xFF);
- EEPROM.write(ARK_HS_ADDR+4, (arkHighScore >> 24) & 0xFF);
- EEPROM.commit();
-}
-static void arkLoadHs() {
- if (EEPROM.read(ARK_HS_ADDR) != ARK_HS_MAGIC) { arkHighScore = 0; }
- else {
-  arkHighScore = (uint32_t)EEPROM.read(ARK_HS_ADDR+1)
-               | ((uint32_t)EEPROM.read(ARK_HS_ADDR+2) <<  8)
-               | ((uint32_t)EEPROM.read(ARK_HS_ADDR+3) << 16)
-               | ((uint32_t)EEPROM.read(ARK_HS_ADDR+4) << 24);
- }
- arkHsLoaded = true;
-}
-
-// ── Типи ───────────────────────────────────────────────────────────────────
-enum PUType { PU_NONE=0, PU_PADDLE_PLUS, PU_SLOW, PU_LIFE, PU_MULTIBALL };
-struct PowerUp { int16_t x, y; PUType type; bool active; };
-struct Ball     { float x, y, vx, vy; bool active; };
-
-PowerUp powerups[ARK_MAX_POWERUPS];
-Ball    balls[ARK_MAX_BALLS];
-uint8_t bricks[ARK_BRICK_ROWS][ARK_BRICK_COLS];
-
-int  paddleX, paddleW;
-int  lives, score, arkLevel;
-bool gameRunning, showMenu, levelTransition;
-bool arkPaused = false; // пауза гри (доступна ззовні через Arkanoid::arkPaused)
-unsigned long lastBallUpdate, transitionT;
-
-// Плавне повернення швидкості: > 0 = slow активний, < 0 = повертається
-float slowPhase;  // ARK_SLOW_DUR → 0 → -ARK_SLOW_RECOVER → (скидається)
-
-// Анімації
-static uint8_t  brickFlashR[ARK_BRICK_ROWS][ARK_BRICK_COLS]; // кадри спалаху цеглини
-static int16_t  paddleBounceAnim = 0; // скільки кадрів анімація удару платформи
-static bool     newRecordAnim    = false;
-
-// ── 15 рівнів ──────────────────────────────────────────────────────────────
-static const uint8_t LEVELS[ARK_MAX_LEVELS][ARK_BRICK_ROWS][ARK_BRICK_COLS] PROGMEM = {
- {{1,1,1,1,1,1},{1,1,1,1,1,1},{0,0,0,0,0,0},{0,0,0,0,0,0}}, // 1
- {{1,1,1,1,1,1},{0,1,1,1,1,0},{0,0,1,1,0,0},{0,0,0,0,0,0}}, // 2
- {{1,2,1,1,2,1},{1,1,1,1,1,1},{0,1,1,1,1,0},{0,0,0,0,0,0}}, // 3
- {{2,1,1,1,1,2},{1,2,1,1,2,1},{1,1,1,1,1,1},{0,0,0,0,0,0}}, // 4
- {{3,1,1,1,1,3},{1,2,1,1,2,1},{1,1,2,2,1,1},{0,1,1,1,1,0}}, // 5
- {{1,1,2,2,1,1},{1,2,1,1,2,1},{2,1,1,1,1,2},{1,1,1,1,1,1}}, // 6
- {{3,1,2,2,1,3},{1,2,1,1,2,1},{2,1,2,2,1,2},{1,1,1,1,1,1}}, // 7
- // 8: замість суцільної рамки — кути 3, щоб м'яч міг проходити між блоками
- {{3,2,1,1,2,3},{2,1,2,2,1,2},{2,1,3,3,1,2},{3,2,1,1,2,3}}, // 8
- {{1,2,1,1,2,1},{2,1,2,2,1,2},{1,2,1,1,2,1},{2,1,2,2,1,2}}, // 9
- {{3,2,1,1,2,3},{2,3,2,2,3,2},{1,2,2,2,2,1},{2,1,1,1,1,2}}, // 10
- // 11: замість суцільних країв — внутрішні 3 з проходами
- {{2,3,1,1,3,2},{3,2,1,1,2,3},{2,1,2,2,1,2},{3,2,1,1,2,3}}, // 11
- {{3,1,2,2,1,3},{1,3,1,1,3,1},{2,1,3,3,1,2},{1,2,1,1,2,1}}, // 12
- // 13: пом'якшено — менше 3-ів, є 2 і 1
- {{2,3,1,1,3,2},{3,2,1,1,2,3},{2,1,3,3,1,2},{3,2,1,1,2,3}}, // 13
- // 14: пом'якшено — деякі 3 замінено на 2
- {{2,2,3,2,2,3},{2,3,2,2,3,2},{3,2,2,2,2,3},{2,2,3,2,2,2}}, // 14
- // 15: фінальний — не повний ряд 3, є отвори
- {{3,2,1,1,2,3},{2,3,2,2,3,2},{3,1,2,2,1,3},{2,3,1,1,3,2}}, // 15
+static const int COLS = 9, ROWS = 6, BW = 13, BH = 4, TOP = 11, PY = 58, NB = 6, NC = 4, NL = 4;
+static const int HS_ADDR = 74; static const uint8_t HS_MAGIC = 0xA6;
+struct Level { const char* name; const char* r[ROWS]; };
+static const Level LV[] = {
+  {"WARM UP",   {".........", ".1111111.", ".1111111.", ".11?1?11.", ".........", "........."}},
+  {"PYRAMID",   {"....1....", "...1?1...", "..11111..", ".1111111.", "1111?1111", "........."}},
+  {"HEART",     {".11...11.", "1121.1211", "1111?1111", ".1111111.", "..11111..", "....1...."}},
+  {"INVADER",   {"..1...1..", "...111...", "..1?1?1..", ".1111111.", ".1.111.1.", "...1.1..."}},
+  {"SMILE",     {"..11111..", ".1.....1.", "1..2.2..1", "1.?...?.1", "1..222..1", ".1111111."}},
+  {"STRIPES",   {"111111111", ".........", "222?2?222", ".........", "111111111", "........."}},
+  {"CHESS",     {"1.2.1.2.1", ".1.?.1.1.", "2.1.*.1.2", ".1.1.?.1.", "1.2.1.2.1", "........."}},
+  {"GHOST",     {"..11111..", ".1111111.", ".1#1.1#1.", ".111?111.", ".1111111.", ".1.1.1.1."}},
+  {"TARGET",    {"..22222..", ".2.....2.", ".2.1*1.2.", ".2.111.2.", ".2..?..2.", "..2...2.."}},
+  {"ZIGZAG",    {"11.....11", ".11...11.", "..11?11..", "2..111..2", "22..1..22", ".22...22."}},
+  {"CASTLE",    {"1.1.1.1.1", "111111111", "11#1?1#11", "111***111", "1.1...1.1", "........."}},
+  {"CAT",       {"1.......1", "11.....11", "111111111", "1#1111#1.", "111?*?111", ".1112111."}},
+  {"ROCKET",    {"....2....", "...222...", "...2?2...", "..12*21..", ".1122211.", "1..*.*..1"}},
+  {"COLUMNS",   {"2.2.2.2.2", "1.1.1.1.1", "1.?.1.?.1", "1.1.*.1.1", "1.1.1.1.1", "#.2.#.2.#"}},
+  {"DIAMOND",   {"....2....", "...212...", "..21?12..", ".21?*?12.", "..21112..", "...222..."}},
+  {"MINES",     {"1*1.1.1*1", "111*?*111", "22.....22", "111*1*111", "1*1.?.1*1", "........."}},
+  {"SKULL",     {".2222222.", "22#222#22", "222222222", ".222*222.", "..2.2.2..", "..?...?.."}},
+  {"SNAKE",     {"2222222..", "......2..", "..22222..", "..2......", "..22222?.", "......1*1"}},
+  {"FORTRESS",  {"#2222222#", "2..???..2", "2.22222.2", "2.2*.*2.2", "2.22.22.2", "#...#...#"}},
+  {"THE KING",  {"2..2.2..2", "22.222.22", "222222222", "2#2*?*2#2", "222222222", ".#..?..#."}},
 };
+static const int NLV = sizeof LV / sizeof LV[0];
 
-// ── Допоміжні ──────────────────────────────────────────────────────────────
-void brickRect(int r, int c, int &bx, int &by) {
- bx = c * (ARK_BRICK_W + ARK_BRICK_GAP) + 2;
- by = ARK_BRICK_TOP + r * (ARK_BRICK_H + ARK_BRICK_GAP);
+enum Bonus : uint8_t { B_WIDE, B_SLOW, B_LIFE, B_MULTI, B_LASER, B_SHIELD, B_N };
+struct Ball { float x, y, vx, vy; bool on, stuck; float tx[4], ty[4]; };
+struct Cap { float x, y; Bonus b; bool on; };
+struct Shot { float x, y; bool on; };
+static Ball ball[NB]; static Cap cap[NC]; static Shot shot[NL];
+static char br[ROWS][COLS]; static float hitT[ROWS][COLS], dropT;      // спалах після удару; dropT — цегла на старті рівня падає згори
+static float px, pw, pwTo, pv, slowT, laserT, shieldT, stuckT, idleT, bounce, nextT, reload, trailT; static int lives = 3, level, combo; static uint32_t score, best; static bool bestOk = false, record;
+enum St : uint8_t { TITLE, PLAY, NEXT, OVER, WON } static st = TITLE;
+
+static float speed() { float s = 64 + min(level, 20) * 1.6f; return slowT > 0 ? s * (slowT > 1 ? 0.55f : 1 - 0.45f * slowT) : s; }
+static void rectOf(int r, int c, int& x, int& y) { x = 1 + c * (BW + 1); y = TOP + r * (BH + 1); }
+static void aim(Ball& b, float dx, float dy) {                         // довжина = поточна швидкість; надто пологий кут виправляємо
+  float s = speed(), n = sqrtf(dx * dx + dy * dy); if (n < 0.001f) { dx = 0.4f; dy = -1; n = 1.08f; }
+  dx /= n; dy /= n; if (fabsf(dy) < 0.32f) { dy = dy < 0 ? -0.32f : 0.32f; dx = dx < 0 ? -0.947f : 0.947f; }
+  if (fabsf(dx) < 0.06f) dx = dx < 0 ? -0.06f : 0.06f;
+  b.vx = dx * s; b.vy = dy * s;
 }
-
-bool allClear() {
- for (int r = 0; r < ARK_BRICK_ROWS; r++)
-  for (int c = 0; c < ARK_BRICK_COLS; c++)
-   if (bricks[r][c] == 1 || bricks[r][c] == 2) return false;
- return true; // пройдено якщо не залишилось руйнівних блоків (3 — нерозбивні, не рахуємо)
+static void serve() {
+  for (Ball& b : ball) b.on = false;
+  ball[0] = Ball(); ball[0].on = ball[0].stuck = true; ball[0].x = px + pw / 2 + 3; ball[0].y = PY - 3; stuckT = 0;
+  for (int i = 0; i < 4; i++) { ball[0].tx[i] = ball[0].x; ball[0].ty[i] = ball[0].y; }
 }
+static void startLevel() {
+  for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++) { br[r][c] = LV[level % NLV].r[r][c]; hitT[r][c] = 0; }
+  for (Cap& c : cap) c.on = false; for (Shot& s : shot) s.on = false;
+  pwTo = pw = 24; px = 52; pv = 0; slowT = laserT = shieldT = idleT = bounce = 0; dropT = 0; combo = 0; lives = max(lives, 3); st = PLAY; serve();
+}
+static void newGame() { score = 0; level = 0; lives = 3; record = false; gFxClear(); startLevel(); sndArkStart(); vibroGame(40); }
+static void saveBest() { if (score > best) { best = score; record = true; gBestSave(HS_ADDR, HS_MAGIC, best); } }
 
-void loadLevel() {
- int li = (arkLevel - 1) % ARK_MAX_LEVELS;
- for (int r = 0; r < ARK_BRICK_ROWS; r++)
-  for (int c = 0; c < ARK_BRICK_COLS; c++) {
-   bricks[r][c] = pgm_read_byte(&LEVELS[li][r][c]);
-   brickFlashR[r][c] = 0;
+static void giveBonus(int x, int y, bool sure) {
+  if (!sure && random(100) >= 14) return;
+  static const uint8_t W[B_N] = {26, 16, 10, 20, 16, 12}; int v = random(100), k = 0; while (k < B_N - 1 && v >= W[k]) v -= W[k++];
+  for (Cap& c : cap) if (!c.on) { c = {(float)x, (float)y, (Bonus)k, true}; return; }
+}
+static void breakBrick(int r, int c);
+static void hitBrick(int r, int c) {
+  char& b = br[r][c]; hitT[r][c] = 0.16f;
+  if (b == '#') { sndArkWall(); return; }
+  idleT = 0;
+  if (b == '2') { b = '1'; score += 5; sndArkBrick(); int x, y; rectOf(r, c, x, y); gBurst(x + BW / 2, y + 2, 3, 25, 0.25f); return; }
+  breakBrick(r, c);
+}
+static void breakBrick(int r, int c) {
+  char was = br[r][c]; if (was == '.' || was == '#') return; br[r][c] = '.';
+  int x, y; rectOf(r, c, x, y); combo++; int pts = 10 + min(combo, 10) * 2; score += pts;
+  gBurst(x + BW / 2, y + 2, 8, 45); if (combo > 2) { char t[8]; snprintf(t, sizeof t, "+%d", pts); gPop(x + BW / 2, y, t); }
+  giveBonus(x + 2, y, was == '?'); vibroGame(12); sndArkBreak();
+  if (was == '*') {                                                    // вибух забирає сусідів, і бомби підривають одна одну
+    gShake(3); gBurst(x + BW / 2, y + 2, 16, 80, 0.5f); ledFlash(220, 90, 0, 180);
+    for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) if ((i || j) && r + i >= 0 && r + i < ROWS && c + j >= 0 && c + j < COLS) breakBrick(r + i, c + j);
   }
- for (int i = 0; i < ARK_MAX_POWERUPS; i++) powerups[i].active = false;
 }
-
-void spawnBall(float x, float y, float vx, float vy) {
- for (int i = 0; i < ARK_MAX_BALLS; i++)
-  if (!balls[i].active) { balls[i] = {x, y, vx, vy, true}; return; }
-}
-
-int activeBallCount() {
- int n = 0;
- for (int i = 0; i < ARK_MAX_BALLS; i++) if (balls[i].active) n++;
- return n;
-}
-
-// Поточна цільова швидкість
-float curSpeed() {
- if (slowPhase > 0)  return ARK_SLOW_SPD;
- if (slowPhase < 0) {
-  // Лінійно відновлюємо: slowPhase від -ARK_SLOW_RECOVER до 0
-  float t = 1.0f + slowPhase / (float)ARK_SLOW_RECOVER; // 0→1
-  return ARK_SLOW_SPD + (ARK_BALL_SPD - ARK_SLOW_SPD) * t;
- }
- return ARK_BALL_SPD;
-}
-
-void spawnPowerup(int row, int col) {
- if (random(100) >= 20) return; // 20% шанс
- for (int i = 0; i < ARK_MAX_POWERUPS; i++) {
-  if (!powerups[i].active) {
-   int bx, by; brickRect(row, col, bx, by);
-   powerups[i].x = bx + ARK_BRICK_W/2 - 3;
-   powerups[i].y = by + ARK_BRICK_H;
-   // slow рідше: 50% paddle+, 15% slow, 25% life, 10% multiball
-   int rv = random(100);
-   if      (rv < 50) powerups[i].type = PU_PADDLE_PLUS;
-   else if (rv < 65) powerups[i].type = PU_SLOW;
-   else if (rv < 90) powerups[i].type = PU_LIFE;
-   else              powerups[i].type = PU_MULTIBALL;
-   powerups[i].active = true;
-   break;
+static bool touch(float x, float y, int& hr, int& hc) {                // чи торкається м'яч (радіус 2) якоїсь цегли
+  for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++) if (br[r][c] != '.') {
+    int bx, by; rectOf(r, c, bx, by); if (x + 1.8f > bx && x - 1.8f < bx + BW && y + 1.8f > by && y - 1.8f < by + BH) { hr = r; hc = c; return true; }
   }
- }
+  return false;
 }
-
-void initLevel() {
- loadLevel();
- lives = 3; // скидаємо HP до 3 при кожному новому рівні
- paddleW = ARK_PADDLE_W_DEFAULT;
- paddleX = (128 - paddleW) / 2;
- for (int i = 0; i < ARK_MAX_BALLS; i++) balls[i].active = false;
- slowPhase = 0;
- paddleBounceAnim = 0;
- float spd = ARK_BALL_SPD;
- spawnBall(64.0f, 44.0f, (random(2) ? spd : -spd) * 0.72f, -spd * 0.92f);
- gameRunning = true;
- lastBallUpdate = millis();
-}
-
-void init() {
- score = 0;
- arkLevel = 1;
- lives = 3;
- arkPaused = false;
- newRecordAnim = false;
- if (!arkHsLoaded) arkLoadHs();
- initLevel();
-}
-
-// ── Фізика м'ячика ─────────────────────────────────────────────────────────
-void updateBall(Ball &b) {
- if (!b.active) return;
- float tspd = curSpeed();
-
- b.x += b.vx;
- b.y += b.vy;
-
- // Стіни
- if (b.x <= ARK_BALL_R)       { b.x = ARK_BALL_R+1;       b.vx =  fabsf(b.vx); }
- if (b.x >= 128-ARK_BALL_R)   { b.x = 128-ARK_BALL_R-1;   b.vx = -fabsf(b.vx); }
- if (b.y <= ARK_BALL_R+8)     { b.y = ARK_BALL_R+9;        b.vy =  fabsf(b.vy); }
-
- // Платформа
- if (b.vy > 0 &&
-     b.y+ARK_BALL_R >= 57 && b.y-ARK_BALL_R <= 61 &&
-     b.x+ARK_BALL_R >= paddleX && b.x-ARK_BALL_R <= paddleX+paddleW) {
-  b.y = 57 - ARK_BALL_R - 0.5f;
-  b.vy = -fabsf(b.vy);
-  float rel = (b.x - (paddleX + paddleW*0.5f)) / (paddleW*0.5f);
-  float spd = sqrtf(b.vx*b.vx + b.vy*b.vy);
-  b.vx = rel * spd * 1.1f;
-  if (fabsf(b.vx) < 0.38f) b.vx = (b.vx >= 0 ? 0.38f : -0.38f);
-  // Нормалізуємо до поточної швидкості
-  float ns = sqrtf(b.vx*b.vx + b.vy*b.vy);
-  if (ns > 0.01f) { b.vx = b.vx/ns*tspd; b.vy = b.vy/ns*tspd; }
-  if (b.vy > -0.3f) b.vy = -0.3f; // vy завжди вгору після платформи
-  paddleBounceAnim = 4;
-  sndArkPaddle();
-  vibroGame(12);
- }
-
- // Нормалізуємо швидкість (щоб не дрейфувала)
- {
-  float ns = sqrtf(b.vx*b.vx + b.vy*b.vy);
-  if (ns > 0.01f && fabsf(ns - tspd) > 0.05f) {
-   b.vx = b.vx/ns*tspd;
-   b.vy = b.vy/ns*tspd;
-  }
- }
-
- // Цеглини
- bool hit = false;
- for (int r = 0; r < ARK_BRICK_ROWS && !hit; r++) {
-  for (int c = 0; c < ARK_BRICK_COLS && !hit; c++) {
-   if (bricks[r][c] == 0) continue;
-   int bx, by; brickRect(r, c, bx, by);
-   if (b.x+ARK_BALL_R > bx && b.x-ARK_BALL_R < bx+ARK_BRICK_W &&
-       b.y+ARK_BALL_R > by && b.y-ARK_BALL_R < by+ARK_BRICK_H) {
-    if (bricks[r][c] != 3) {
-     bricks[r][c]--;
-     score += (bricks[r][c] == 0) ? 10 + arkLevel*5 : 5;
-     if (bricks[r][c] == 0) {
-      spawnPowerup(r, c);
-      brickFlashR[r][c] = 6;
-      sndArkBreak();
-     } else {
-      brickFlashR[r][c] = 3;
-      sndArkBrick();
-     }
-     vibroGame(15);
-    } else {
-     brickFlashR[r][c] = 2;
-     sndArkWall();
+static void moveBall(Ball& b, float dt) {
+  int n = max(1, (int)ceilf(speed() * dt)); float h = dt / n; int r, c;                     // кроками до 1 пікселя: крізь цеглу не проскочить
+  while (n--) {
+    b.x += b.vx * h; if (touch(b.x, b.y, r, c)) { b.x -= b.vx * h; b.vx = -b.vx; hitBrick(r, c); }
+    b.y += b.vy * h; if (touch(b.x, b.y, r, c)) { b.y -= b.vy * h; b.vy = -b.vy; hitBrick(r, c); }
+    if (b.x < 2) { b.x = 2; b.vx = fabsf(b.vx); sndArkWall(); } else if (b.x > 125) { b.x = 125; b.vx = -fabsf(b.vx); sndArkWall(); }
+    if (b.y < 11) { b.y = 11; b.vy = fabsf(b.vy); sndArkWall(); }
+    if (b.vy > 0 && b.y + 2 >= PY && b.y < PY + 3 && b.x + 2 >= px && b.x - 2 <= px + pw) {
+      b.y = PY - 2; combo = 0; bounce = 1; sndArkPaddle(); vibroGame(10);
+      float rel = constrain((b.x - px - pw / 2) / (pw / 2), -1.0f, 1.0f); aim(b, rel * 1.15f + pv * 0.0025f, -1);          // кут — від місця удару й руху платформи
+      gSpark(b.x, PY - 1, -20, -20, 0.2f); gSpark(b.x, PY - 1, 20, -20, 0.2f);
     }
-    float oL = (b.x+ARK_BALL_R) - bx;
-    float oR = (bx+ARK_BRICK_W) - (b.x-ARK_BALL_R);
-    float oT = (b.y+ARK_BALL_R) - by;
-    float oB = (by+ARK_BRICK_H) - (b.y-ARK_BALL_R);
-    float minO = min(min(oL,oR), min(oT,oB));
-    if (minO == oT || minO == oB) b.vy = -b.vy;
-    else                           b.vx = -b.vx;
-    hit = true;
-   }
+    if (shieldT > 0 && b.vy > 0 && b.y >= 61) { b.vy = -fabsf(b.vy); shieldT = max(0.0f, shieldT - 3); sndArkWall(); gBurst(b.x, 61, 6, 30, 0.3f); }
+    if (b.y > 67) { b.on = false; return; }
   }
- }
-
- if (b.y > 68) b.active = false;
 }
-
-// ── Малювання ──────────────────────────────────────────────────────────────
-void drawScene() {
- u8g2.clearBuffer();
-
- // ── HUD зверху: все на одній лінії, нічого не налазить ────────────────────
- u8g2.setFont(u8g2_font_4x6_tf);
- char buf[32];
- // Ліворуч: L:5  Sc:1234
- sprintf(buf, "L:%d", lives);
- u8g2.drawStr(2, 7, buf);
- int lx = 2 + u8g2.getStrWidth(buf) + 4;
- sprintf(buf, "Sc:%d", score);
- u8g2.drawStr(lx, 7, buf);
- // Праворуч: Lv15  B:70%
- int batPct = getBatteryPercent();
- sprintf(buf, "B:%d%%", batPct);
- int rw = u8g2.getStrWidth(buf);
- u8g2.drawStr(126 - rw, 7, buf);
- sprintf(buf, "Lv%d", arkLevel);
- int lw2 = u8g2.getStrWidth(buf);
- u8g2.drawStr(126 - rw - 4 - lw2, 7, buf);
- u8g2.drawHLine(0, 8, 128);
-
- // ── Цеглини з анімацією ────────────────────────────────────────────────────
- for (int r = 0; r < ARK_BRICK_ROWS; r++) {
-  for (int c = 0; c < ARK_BRICK_COLS; c++) {
-   uint8_t h = bricks[r][c];
-   int bx, by; brickRect(r, c, bx, by);
-   uint8_t fl = brickFlashR[r][c];
-   if (fl > 0) brickFlashR[r][c]--;
-
-   if (h == 0) {
-    // Анімація зникнення — мигає кілька кадрів
-    if (fl > 0 && (fl & 1)) {
-     u8g2.drawFrame(bx, by, ARK_BRICK_W, ARK_BRICK_H);
-    }
-    continue;
-   }
-   if (h == 3) {
-    // Невразлива: рамка + діагональна лінія
-    u8g2.drawFrame(bx, by, ARK_BRICK_W, ARK_BRICK_H);
-    u8g2.drawHLine(bx+1, by+2, ARK_BRICK_W-2);
-    // При ударі — інвертуємо
-    if (fl > 0) {
-     u8g2.setDrawColor(0);
-     u8g2.drawBox(bx+1, by+1, ARK_BRICK_W-2, ARK_BRICK_H-2);
-     u8g2.setDrawColor(1);
-    }
-   } else if (h == 2) {
-    u8g2.drawBox(bx, by, ARK_BRICK_W, ARK_BRICK_H);
-    u8g2.setDrawColor(0);
-    if (fl > 0) {
-     // Спалах — повністю заповнена (без вирізу)
-    } else {
-     u8g2.drawHLine(bx+1, by+1, ARK_BRICK_W-2);
-    }
-    u8g2.setDrawColor(1);
-   } else { // h == 1
-    if (fl > 0) {
-     u8g2.drawFrame(bx, by, ARK_BRICK_W, ARK_BRICK_H); // спалах = рамка
-    } else {
-     u8g2.drawBox(bx, by, ARK_BRICK_W, ARK_BRICK_H);
-    }
-   }
-  }
- }
-
- // ── Powerups ──────────────────────────────────────────────────────────────
- u8g2.setFont(u8g2_font_4x6_tf);
- for (int i = 0; i < ARK_MAX_POWERUPS; i++) {
-  if (!powerups[i].active) continue;
-  u8g2.drawRFrame(powerups[i].x, powerups[i].y, 7, 7, 1);
-  const char* ch = "?";
-  if (powerups[i].type == PU_PADDLE_PLUS) ch = "+";
-  if (powerups[i].type == PU_SLOW)        ch = "S";
-  if (powerups[i].type == PU_LIFE)        ch = "*";
-  if (powerups[i].type == PU_MULTIBALL)   ch = "2";
-  u8g2.drawStr(powerups[i].x+2, powerups[i].y+6, ch);
- }
-
- // ── Платформа з анімацією bounce ─────────────────────────────────────────
- int py = 57;
- if (paddleBounceAnim > 0) { py += 1; paddleBounceAnim--; } // платформа трохи вниз при ударі
- u8g2.drawBox(paddleX, py, paddleW, ARK_PADDLE_H);
- u8g2.setDrawColor(0);
- u8g2.drawHLine(paddleX+1, py+1, paddleW-2);
- u8g2.setDrawColor(1);
-
- // ── М'ячики ───────────────────────────────────────────────────────────────
- for (int i = 0; i < ARK_MAX_BALLS; i++)
-  if (balls[i].active) u8g2.drawDisc((int)balls[i].x, (int)balls[i].y, ARK_BALL_R);
-
- // ── Slow індикатор: маленький прогрес-бар зліва ──────────────────────────
- if (slowPhase > 0) {
-  // Зелений бар, зникає по мірі відновлення
-  float t = slowPhase / (float)ARK_SLOW_DUR;
-  uint8_t bh = (uint8_t)(t * 30);
-  if (bh > 0) u8g2.drawVLine(0, 63 - bh, bh);
- }
-
- u8g2.sendBuffer();
-}
-
-// ── Головна функція ────────────────────────────────────────────────────────
-void run() {
- if (!arkHsLoaded) arkLoadHs();
- if (checkExit()) {
-  // Зберігаємо рекорд при виході
-  if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); }
-  else { arkSaveHs(); }
-  currentMode = MODE_MENU; showMenu = true; return;
- }
-
- // ── Меню ──────────────────────────────────────────────────────────────────
- if (showMenu) {
-  u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_ncenB12_tf);
-  int tw = u8g2.getStrWidth("ARKANOID");
-  u8g2.drawStr((128-tw)/2, 17, "ARKANOID");
-  u8g2.drawHLine(0, 21, 128);
-  u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(3, 30, "+pad  S slow  *life  2x balls");
-  u8g2.drawHLine(0, 33, 128);
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr((128 - u8g2.getStrWidth("A - Start"))/2, 46, "A - Start");
-  u8g2.drawStr((128 - u8g2.getStrWidth("B - Exit"))/2,  58, "B - Exit");
-  // HI score — лівий нижній куток
-  if (arkHighScore > 0) {
-   u8g2.setFont(u8g2_font_4x6_tf);
-   char hb[20]; sprintf(hb, "HI:%lu", arkHighScore);
-   u8g2.drawStr(0, 63, hb);
-  }
-  u8g2.sendBuffer();
-  if (keyPressed(BTN_A)) { showMenu = false; init(); sndArkStart(); vibroGame(40); }
-  if (keyPressed(BTN_B)) { currentMode = MODE_GAMES; gamesMenuIndex = 3; gamesMenuPos = 3; showMenu = true; menuBackBeep(); vibroGame(40); }
-  delay(10); return;
- }
-
- // ── Level transition ───────────────────────────────────────────────────────
- if (levelTransition) {
-  unsigned long now = millis();
-  if (now - transitionT < 1600) {
-   u8g2.clearBuffer();
-   u8g2.setFont(u8g2_font_ncenB10_tf);
-   char buf[20]; sprintf(buf, "LEVEL %d", arkLevel);
-   u8g2.drawStr((128-u8g2.getUTF8Width(buf))/2, 26, buf);
-   u8g2.setFont(u8g2_font_5x7_tf);
-   char buf2[20]; sprintf(buf2, "Score: %d", score);
-   u8g2.drawStr((128-u8g2.getStrWidth(buf2))/2, 40, buf2);
-   // (рядок стану в іграх не малюємо — він закривав HUD)
-   u8g2.sendBuffer();
-   return;
-  }
-  levelTransition = false;
-  initLevel();
-  return;
- }
-
- // ── Game over / Win ────────────────────────────────────────────────────────
- if (!gameRunning) {
-  bool won = (lives > 0);
-  u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_ncenB10_tf);
-  const char* gstr = won ? "YOU WIN!" : "GAME OVER";
-  u8g2.drawStr((128-u8g2.getStrWidth(gstr))/2, 17, gstr);
-  u8g2.setFont(u8g2_font_5x7_tf);
-  char buf[24]; sprintf(buf, "Score: %d", score);
-  u8g2.drawStr((128-u8g2.getStrWidth(buf))/2, 30, buf);
-  if (newRecordAnim && (millis()/400)%2) {
-   u8g2.drawStr((128-u8g2.getStrWidth("* NEW BEST! *"))/2, 42, "* NEW BEST! *");
-  } else if (arkHighScore > 0) {
-   char hb[24]; sprintf(hb, "Best: %lu", arkHighScore);
-   u8g2.drawStr((128-u8g2.getStrWidth(hb))/2, 42, hb);
-  }
-  u8g2.drawStr((128-u8g2.getStrWidth("A:Play  B:Menu"))/2, 56, "A:Play  B:Menu");
-  u8g2.sendBuffer();
-  static unsigned long goT = 0;
-  if (goT == 0) goT = millis();
-  if (millis() - goT > 300) {
-   if (keyPressed(BTN_A)) { goT = 0; newRecordAnim = false; init(); vibroGame(40); }
-   if (keyPressed(BTN_B)) { goT = 0; newRecordAnim = false; showMenu = true; currentMode = MODE_GAMES; vibroGame(40); return; }
-  }
-  delay(10); return;
- }
-
- // ── Гра ───────────────────────────────────────────────────────────────────
- unsigned long now = millis();
-
- // ── Пауза: B → пауза, A → продовжити ─────────────────────────────────────
- static bool arkPausePrevB = false;
- bool arkBNow = (keyDown(BTN_B));
- if (!arkPaused) {
-  // Вхід у паузу при натисканні B (edge detection)
-  if (arkBNow && !arkPausePrevB) { arkPaused = true; sndArkPause(); vibroGame(20); }
- }
- arkPausePrevB = arkBNow;
-
- if (arkPaused) {
-  static bool _arkDrw = false;
-  if (!_arkDrw) {
-   drawScene();
-   u8g2.setDrawColor(0); u8g2.drawBox(18, 18, 92, 30); u8g2.setDrawColor(1);
-   u8g2.drawRFrame(18, 18, 92, 30, 3);
-   u8g2.setFont(u8g2_font_7x13B_tr);
-   u8g2.drawStr((128-u8g2.getStrWidth("PAUSE"))/2, 31, "PAUSE");
-   u8g2.setFont(u8g2_font_4x6_tf);
-   u8g2.drawStr((128-u8g2.getStrWidth("A:resume  B:menu"))/2, 44, "A:resume  B:menu");
-   u8g2.sendBuffer();
-   _arkDrw = true;
-   if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); }
-  }
-  // A — далі, B — у меню ігор (одне натискання — одна дія)
-  if (keyPressed(BTN_B)) {
-   arkPaused = false; _arkDrw = false;
-   if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); }
-   showMenu = true; currentMode = MODE_GAMES;
-   return;
-  }
-  if (keyPressed(BTN_A)) { arkPaused = false; _arkDrw = false; lastBallUpdate = millis(); }
-  delay(8); return;
- }
-
- if (btn(BTN_LEFT)  && paddleX > 0)             paddleX -= 4;
- if (btn(BTN_RIGHT) && paddleX < 128-paddleW)   paddleX += 4;
-
- // Powerup падіння і збір
- static unsigned long puFallT = 0;
- bool puFallTick = (now - puFallT >= 40);
- if (puFallTick) puFallT = now;
- for (int i = 0; i < ARK_MAX_POWERUPS; i++) {
-  if (!powerups[i].active) continue;
-  if (puFallTick) powerups[i].y++;
-  if (powerups[i].y+7 >= 57 && powerups[i].y <= 62 &&
-      powerups[i].x+7 >= paddleX && powerups[i].x <= paddleX+paddleW) {
-   switch (powerups[i].type) {
-    case PU_PADDLE_PLUS:
-     paddleW = min(54, paddleW+10);
-     vibroGame(50); break;
-    case PU_SLOW:
-     slowPhase = ARK_SLOW_DUR;
-     for (int j = 0; j < ARK_MAX_BALLS; j++) {
-      if (!balls[j].active) continue;
-      float ns = sqrtf(balls[j].vx*balls[j].vx + balls[j].vy*balls[j].vy);
-      if (ns > 0.01f) { balls[j].vx = balls[j].vx/ns*ARK_SLOW_SPD; balls[j].vy = balls[j].vy/ns*ARK_SLOW_SPD; }
-     }
-     sndArkPowerup(); vibroGame(40); break;
-    case PU_LIFE:
-     lives = min(9, lives+1);
-     sndArkPowerup(); vibroGame(80); break;
-    case PU_MULTIBALL: {
-     int existing = activeBallCount();
-     for (int j = 0; j < ARK_MAX_BALLS && existing > 0; j++) {
-      if (!balls[j].active) continue;
-      existing--;
-      float spd = curSpeed();
-      float nx = -balls[j].vy*0.55f + balls[j].vx*0.83f;
-      float ny =  balls[j].vx*0.55f + balls[j].vy*0.83f;
-      float ns = sqrtf(nx*nx+ny*ny);
-      if (ns > 0.01f) { nx=nx/ns*spd; ny=ny/ns*spd; }
-      spawnBall(balls[j].x, balls[j].y+1, nx, ny);
-     }
-     vibroGame(60); break;
-    }
+static void takeBonus(Bonus b) {
+  static const char* const N[B_N] = {"WIDE", "SLOW", "+LIFE", "MULTI", "LASER", "SHIELD"};
+  gPop(px + pw / 2, PY - 6, N[b]); sndArkPowerup(); vibroGame(40); score += 15;
+  switch (b) {
+    case B_WIDE: pwTo = min(46.0f, pwTo + 9); break;
+    case B_SLOW: slowT = 7; break;
+    case B_LIFE: lives = min(9, lives + 1); break;
+    case B_LASER: laserT = 9; break;
+    case B_SHIELD: shieldT = 12; break;
+    case B_MULTI: { Ball s[NB]; memcpy(s, ball, sizeof s); for (Ball& o : s) if (o.on && !o.stuck) for (int k = -1; k <= 1; k += 2) for (Ball& f : ball) if (!f.on) { f = o; float a = atan2f(o.vy, o.vx) + k * 0.45f; aim(f, cosf(a), sinf(a)); break; } } break;
     default: break;
-   }
-   powerups[i].active = false;
   }
-  if (powerups[i].y > 65) powerups[i].active = false;
- }
-
- // Slow таймер: спочатку рахує вниз до 0, потім переходить в -ARK_SLOW_RECOVER
- if (slowPhase > 0) {
-  slowPhase -= 16.0f;
-  if (slowPhase <= 0) slowPhase = -(float)ARK_SLOW_RECOVER; // починаємо відновлення
- } else if (slowPhase < 0) {
-  slowPhase += 16.0f;
-  if (slowPhase >= 0) slowPhase = 0; // відновлення завершено
- }
-
- // Оновлення м'ячиків
- if (now - lastBallUpdate >= 16) {
-  lastBallUpdate = now;
-  for (int i = 0; i < ARK_MAX_BALLS; i++) updateBall(balls[i]);
-
-  if (activeBallCount() == 0) {
-   lives--;
-   sndArkLose();
-   vibroGame(100);
-   ledFlash(220,0,0,500);
-   if (lives <= 0) {
-    if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); newRecordAnim=true; }
-    gameRunning = false;
-   } else {
-    paddleX = (128-paddleW)/2;
-    float spd = curSpeed();
-    spawnBall(64.0f, 44.0f, (random(2)?spd:-spd)*0.72f, -spd*0.92f);
-   }
-  }
-
-  if (gameRunning && allClear()) {
-   if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); }
-   arkLevel++;
-   if (arkLevel > ARK_MAX_LEVELS) {
-    sndArkWin();
-    if ((uint32_t)score > arkHighScore) { arkHighScore=(uint32_t)score; arkSaveHs(); newRecordAnim=true; }
-    gameRunning = false;
-   } else {
-    levelTransition = true;
-    transitionT = millis();
-    sndArkWin();
-    vibroGame(100); ledFlash(0,220,0,700);
-   }
-  }
- }
-
- drawScene();
- // LED керується через applyMenuLed (MODE_ARKANOID case) — не пишемо тут
- ledFlashUpdate(); // тільки гасимо активний спалах якщо є
- delay(8);
 }
 
+static void icon(int x, int y, Bonus b) {                              // 7×7
+  static const uint8_t I[B_N][5] = {{0x00, 0x0A, 0x1F, 0x0A, 0x00}, {0x0E, 0x15, 0x17, 0x11, 0x0E}, {0x0A, 0x1F, 0x1F, 0x0E, 0x04}, {0x02, 0x02, 0x00, 0x14, 0x14}, {0x04, 0x04, 0x04, 0x0E, 0x1F}, {0x1F, 0x11, 0x11, 0x0A, 0x04}};
+  u8g2.setDrawColor(0); u8g2.drawBox(x - 1, y - 1, 11, 9); u8g2.setDrawColor(1); u8g2.drawRFrame(x, y, 9, 7, 2);
+  for (int r = 0; r < 5; r++) for (int c = 0; c < 5; c++) if (I[b][r] >> c & 1) u8g2.drawPixel(x + 2 + c, y + 1 + r);
+}
+static void drawBrick(int x, int y, char b, float fl) {
+  if (y < 9) return;
+  if (fl > 0) { u8g2.drawFrame(x - 1, y - 1, BW + 2, BH + 2); if (b != '#') return; }
+  switch (b) {
+    case '1': u8g2.drawBox(x, y, BW, BH); break;
+    case '2': u8g2.drawBox(x, y, BW, BH); u8g2.setDrawColor(0); for (int k = 2; k < BW - 1; k += 2) u8g2.drawPixel(x + k, y + 1 + (k / 2 & 1)); u8g2.setDrawColor(1); break;
+    case '#': u8g2.drawFrame(x, y, BW, BH); { int k = (int)(millis() / 60) % 46; if (k < BW - 2) u8g2.drawVLine(x + 1 + k, y, BH); } break;   // відблиск біжить по сталі
+    case '*': u8g2.drawFrame(x, y, BW, BH); if ((millis() / 220) & 1) u8g2.drawBox(x + 5, y + 1, 3, 2); else u8g2.drawBox(x + 4, y + 1, 5, 2); break;
+    case '?': u8g2.drawBox(x, y, BW, BH); u8g2.setDrawColor(0); u8g2.drawBox(x + 3 + (int)(millis() / 130) % 6, y + 1, 2, 2); u8g2.setDrawColor(1); break;
+  }
+}
+static void draw(float dt) {
+  u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); u8g2.setFont(u8g2_font_4x6_tf); char b[16];
+  for (int i = 0; i < lives; i++) { if (lives > 5 && i) break; int x = 1 + i * 7; u8g2.drawBox(x, 2, 2, 2); u8g2.drawBox(x + 3, 2, 2, 2); u8g2.drawHLine(x, 4, 5); u8g2.drawHLine(x + 1, 5, 3); u8g2.drawPixel(x + 2, 6); }
+  if (lives > 5) { snprintf(b, sizeof b, "x%d", lives); u8g2.drawStr(8, 7, b); }
+  static float shown = 0; if (shown > score) shown = score; animTo(shown, (float)score, 0.25f); if (score - shown < 1) shown = score;
+  snprintf(b, sizeof b, "%lu", (unsigned long)shown); uiCenterStr(7, b);
+  snprintf(b, sizeof b, "LV %d", level + 1); u8g2.drawStr(127 - u8g2.getStrWidth(b), 7, b); u8g2.drawHLine(0, 8, 128);
+  for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++) {
+    if (hitT[r][c] > 0) hitT[r][c] -= dt; if (br[r][c] == '.') continue;
+    int x, y; rectOf(r, c, x, y); float k = constrain(dropT * 2.4f - (ROWS - r) * 0.14f - c * 0.05f, 0.0f, 1.0f); drawBrick(x, y - (int)((1 - easeOutBack(k)) * 50), br[r][c], hitT[r][c]);
+  }
+  for (Cap& c : cap) if (c.on) icon((int)c.x, (int)c.y, c.b);
+  for (Shot& s : shot) if (s.on) u8g2.drawVLine((int)s.x, (int)s.y, 4);
+  bounce = max(0.0f, bounce - dt * 7); int x = (int)roundf(px), w = (int)roundf(pw), y = PY + (bounce > 0.4f ? 1 : 0);
+  if (st != NEXT || dropT > 0) {
+    u8g2.drawRBox(x, y, w, 4, 1); u8g2.setDrawColor(0); u8g2.drawHLine(x + 4, y + 1, w - 8); u8g2.setDrawColor(1);
+    if (laserT > 0) { u8g2.drawVLine(x + 1, y - 2, 3); u8g2.drawVLine(x + w - 2, y - 2, 3); }
+  }
+  if (shieldT > 0 && (shieldT > 3 || (millis() / 120) & 1)) for (int k = (int)(millis() / 60) % 4; k < 128; k += 4) u8g2.drawHLine(k, 63, 2);
+  for (Ball& o : ball) if (o.on) { u8g2.drawDisc((int)roundf(o.x), (int)roundf(o.y), 2); if (!o.stuck) for (int i = 1; i < 4; i++) u8g2.drawPixel((int)o.tx[i], (int)o.ty[i]); }
+  if (ball[0].on && ball[0].stuck && dropT > 1) for (int k = 2; k < 8; k++) if ((k + millis() / 90) % 3 == 0) u8g2.drawPixel((int)(ball[0].x + k * 1.6f), (int)(ball[0].y - k * 3));   // куди полетить
+  gFxDraw(dt);
+}
+
+static void step(float dt) {
+  dropT += dt;
+  bool L = keyDown(BTN_LEFT), R = keyDown(BTN_RIGHT); float want = ((int)R - (int)L) * 135.0f; pv += (want - pv) * min(1.0f, dt * (want ? 16 : 24));     // розгін і гальмування замість ривків
+  px = constrain(px + pv * dt, 0.0f, 128 - pw); if (px <= 0 || px >= 128 - pw) pv = 0;
+  float opw = pw; pw += (pwTo - pw) * min(1.0f, dt * 9); px = constrain(px - (pw - opw) / 2, 0.0f, 128 - pw);
+  float was = slowT; slowT = max(0.0f, slowT - dt); laserT = max(0.0f, laserT - dt); shieldT = max(0.0f, shieldT - dt); reload -= dt; idleT += dt;
+  if (dropT < 0.9f) { ball[0].x = px + pw / 2 + 3; return; }
+  if (was > 0 && was < 1.2f) for (Ball& b : ball) if (b.on && !b.stuck) aim(b, b.vx, b.vy);
+  trailT += dt; bool tr = trailT > 0.025f; if (tr) trailT = 0;
+  int alive = 0;
+  for (Ball& b : ball) if (b.on) {
+    if (b.stuck) { b.x = px + pw / 2 + 3; b.y = PY - 2.5f; stuckT += dt; if (keyPressed(BTN_A) || keyPressed(BTN_UP) || stuckT > 6) { b.stuck = false; aim(b, 0.45f + pv * 0.003f, -1); sndArkPaddle(); keyConsume(BTN_A); } }
+    else { if (tr) { for (int i = 3; i; i--) { b.tx[i] = b.tx[i - 1]; b.ty[i] = b.ty[i - 1]; } b.tx[0] = b.x; b.ty[0] = b.y; } moveBall(b, dt); }
+    alive += b.on;
+  }
+  if (idleT > 14) { idleT = 6; for (Ball& b : ball) if (b.on && !b.stuck) aim(b, b.vx + random(-40, 41), b.vy + random(-30, 31)); }       // м'яч зациклився — трохи збити
+  if (laserT > 0 && keyDown(BTN_A) && reload <= 0) {
+    reload = 0.28f; float gx[2] = {px + 1, px + pw - 2}; for (float g : gx) for (Shot& s : shot) if (!s.on) { s = {g, PY - 5.0f, true}; break; }
+    buzTone(1700, 6);
+  }
+  for (Shot& s : shot) if (s.on) { int n = max(1, (int)ceilf(150 * dt / 2)); float h = 150 * dt / n; while (n-- && s.on) { s.y -= h; int r, c; if (touch(s.x, s.y, r, c)) { s.on = false; hitBrick(r, c); } else if (s.y < 10) s.on = false; } }
+  for (Cap& c : cap) if (c.on) { c.y += 24 * dt; if (c.y + 7 >= PY && c.y < PY + 4 && c.x + 9 >= px && c.x <= px + pw) { c.on = false; takeBonus(c.b); } else if (c.y > 64) c.on = false; }
+  bool left = false; for (auto& r : br) for (char c : r) left |= c != '.' && c != '#';
+  if (!left) { saveBest(); st = level + 1 >= NLV ? WON : NEXT; nextT = 0; sndArkWin(); vibroGame(100); ledFlash(0, 220, 0, 700); score += lives * 50; for (int i = 0; i < 5; i++) gBurst(random(20, 108), random(14, 44), 9, 60, 0.8f); return; }
+  if (!alive) {
+    lives--; sndArkLose(); vibroGame(100); ledFlash(220, 0, 0, 500); gShake(4); gBurst(px + pw / 2, PY, 20, 60, 0.7f); pwTo = 24; laserT = 0;
+    if (lives <= 0) { saveBest(); st = OVER; } else serve();
+  }
+}
+
+static void titleBack(float t, float dt) {                             // за назвою м'яч сам розбиває стіну
+  static float x = 20, y = 50, vx = 47, vy = -39; x += vx * dt; y += vy * dt;
+  if (x < 3) vx = fabsf(vx); if (x > 124) vx = -fabsf(vx); if (y < 3) vy = fabsf(vy); if (y > 53) { vy = -fabsf(vy); gBurst(x, 54, 4, 25, 0.3f); }
+  u8g2.drawDisc((int)x, (int)y, 2); int p = constrain((int)x - 10, 0, 107); u8g2.drawRBox(p, 55, 20, 3, 1);
+  (void)t;
+}
+static void leave() { saveBest(); st = TITLE; currentMode = MODE_GAMES; }
+
+void run() {
+  if (!bestOk) { best = gBestLoad(HS_ADDR, HS_MAGIC); bestOk = true; }
+  float dt = gDt();
+  if (gPaused()) { GAct a = gPauseRun(); if (a == G_RESTART) newGame(); else if (a == G_EXIT) leave(); return; }
+  switch (st) {
+    case TITLE: { GAct a = gTitle("ARKANOID", "20 levels, 6 bonuses", best, titleBack); if (a == G_PLAY) newGame(); else if (a == G_EXIT) currentMode = MODE_GAMES; return; }
+    case PLAY: if (keyPressed(BTN_B)) { sndArkPause(); draw(0); saveBest(); gPauseOpen(); return; } step(dt); break;
+    case NEXT: {
+      nextT += dt; dropT = nextT < 1.0f ? 3 : 0; draw(dt);
+      float k = nextT < 0.35f ? easeOutBack(nextT / 0.35f) : nextT > 1.5f ? 1 - easeOutCubic(min(1.0f, (nextT - 1.5f) / 0.3f)) : 1; int h = (int)(k * 24);
+      if (h > 2) { u8g2.setDrawColor(0); u8g2.drawBox(0, 34 - h / 2, 128, h + 2); u8g2.setDrawColor(1); u8g2.drawHLine(0, 34 - h / 2, 128); u8g2.drawHLine(0, 35 + h / 2, 128); }
+      if (h > 20) { char b[24]; u8g2.setFont(u8g2_font_ncenB10_tf); uiCenterFit(64, 36, LV[level + 1].name, 124); snprintf(b, sizeof b, "level %d of %d", level + 2, NLV); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(44, b); }
+      gPresent(dt); if (nextT > 1.8f) { level++; gFxClear(); startLevel(); } ledFlashUpdate(); return;
+    }
+    case OVER: case WON: { static bool shownOnce = false; if (!shownOnce) { draw(dt); shownOnce = true; } GAct a = gOver(st == WON ? "YOU WIN!" : "GAME OVER", score, best, record); if (a != G_NONE) shownOnce = false; if (a == G_RESTART) newGame(); else if (a == G_EXIT) leave(); ledFlashUpdate(); return; }
+  }
+  draw(dt); gPresent(dt); ledFlashUpdate();
+}
 } // namespace Arkanoid
 
 // ── Точки входу для системи ─────────────────────────────────
-void gameArkanoidReset() { Arkanoid::showMenu = true; }
+void gameArkanoidReset() { Arkanoid::st = Arkanoid::TITLE; }
 void gameArkanoidRun() { Arkanoid::run(); }
 int gameArkanoidLives() { return Arkanoid::lives; }

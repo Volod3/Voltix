@@ -47,6 +47,7 @@ namespace Space {
     unsigned long last_shot_time; 
   };
 
+  bool _even = false;      // логіка — півкроками 60 разів на секунду; що рахується цілими, оновлюємо через кадр
   Star _stars[MAX_STARS];
   Bullet _bullets[MAX_BULLETS];
   EnemyBullet _enemy_bullets[MAX_ENEMY_BULLETS];
@@ -101,9 +102,9 @@ namespace Space {
   void updateDrawExplosions() {
     for (uint8_t i = 0; i < MAX_EXPL_PTS; i++) {
       if (_expl[i].life == 0) continue;
-      _expl[i].x += _expl[i].vx;
-      _expl[i].y += _expl[i].vy;
-      _expl[i].life--;
+      _expl[i].x += _expl[i].vx * 0.5f;
+      _expl[i].y += _expl[i].vy * 0.5f;
+      if (_even) _expl[i].life--;
       u8g2.drawPixel((int)_expl[i].x, (int)_expl[i].y);
     }
   }
@@ -125,7 +126,7 @@ namespace Space {
     for (uint8_t i = 0; i < ENGINE_TRAIL; i++) {
       if (_engine[i].life == 0) continue;
       u8g2.drawPixel(_engine[i].x, _engine[i].y);
-      _engine[i].life--;
+      if (_even) _engine[i].life--;
     }
   }
 
@@ -383,10 +384,10 @@ namespace Space {
 
   void updateGame() {
     if (btn(BTN_LEFT)) {
-      _player_x = max(0, _player_x - 3);
+      _player_x = max(0, _player_x - (_even ? 2 : 1));
     }
     if (btn(BTN_RIGHT)) {
-      _player_x = min(DISPLAY_WIDTH - PLAYER_WIDTH, _player_x + 3);
+      _player_x = min(DISPLAY_WIDTH - PLAYER_WIDTH, _player_x + (_even ? 2 : 1));
     }
     
     if (btn(BTN_A) && millis() - _last_shot_time > 80) {
@@ -394,18 +395,18 @@ namespace Space {
       _last_shot_time = millis();
     }
 
-    updateEngineTrail();
+    if (_even) updateEngineTrail();
     
     for (int i = 0; i < MAX_BULLETS; i++) {
       if (_bullets[i].active) {
-        _bullets[i].y -= 4;
+        _bullets[i].y -= 2;
         if (_bullets[i].y < 0) _bullets[i].active = false;
       }
     }
     
     for (int i = 0; i < MAX_ENEMY_BULLETS; i++) {
       if (_enemy_bullets[i].active) {
-        _enemy_bullets[i].y += 2;
+        _enemy_bullets[i].y += 1;
         if (_enemy_bullets[i].y >= DISPLAY_HEIGHT) _enemy_bullets[i].active = false;
       }
     }
@@ -444,8 +445,8 @@ namespace Space {
     
     for (int i = 0; i < MAX_ENEMIES; i++) {
       if (_enemies[i].active) {
-        _enemies[i].x += _enemies[i].vx;
-        _enemies[i].y += _enemies[i].vy;
+        _enemies[i].x += _enemies[i].vx * 0.5f;
+        _enemies[i].y += _enemies[i].vy * 0.5f;
         
         if (_enemies[i].x <= 0 || _enemies[i].x + ENEMY_WIDTH >= DISPLAY_WIDTH) {
           _enemies[i].vx = -_enemies[i].vx;
@@ -539,7 +540,7 @@ namespace Space {
     if (_spA && _spB) {
       if ((uint16_t)_score > _highScore) { _highScore = (uint16_t)_score; spaceSaveHigh(); }
       currentMode = MODE_GAMES;
-      while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
+      keyConsumeAll();
       exitLockUntil = millis() + 400;
       return;
     }
@@ -552,17 +553,8 @@ namespace Space {
       return;
     }
 
-    updateStars();
-
-    // Автозбереження рекорду кожні 10 секунд під час гри
-    if (_state == INVADERS_STATE_PLAYING) {
-      static unsigned long _spAutoSaveT = 0;
-      unsigned long _spNow = millis();
-      if (_spNow - _spAutoSaveT >= 10000) {
-        _spAutoSaveT = _spNow;
-        if ((uint16_t)_score > _highScore) { _highScore = (uint16_t)_score; spaceSaveHigh(); }
-      }
-    }
+    _even = !_even;
+    if (_even) updateStars();
 
     switch (_state) {
       case INVADERS_STATE_MENU:
@@ -594,14 +586,14 @@ namespace Space {
           if (keyPressed(BTN_A)) {
             _state = INVADERS_STATE_DIFFICULTY;
             sndSpaceStart(); vibroGame(60);
-            _spMenuLk = _spNow2; delay(100);
+            _spMenuLk = _spNow2;
           }
           if (keyPressed(BTN_B)) {
             // Вихід назад до списку ігор
             currentMode = MODE_GAMES;
             gamesMenuIndex = 2; gamesMenuPos = 2;
             menuBackBeep(); vibroGame(30);
-            _spMenuLk = _spNow2; delay(150);
+            _spMenuLk = _spNow2;
           }
         }
         break;
@@ -615,18 +607,18 @@ namespace Space {
           if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) {
             _gamemode = (_gamemode == GAMEMODE_CLASSIC) ? GAMEMODE_EXTREME : GAMEMODE_CLASSIC;
             menuNavBeep(); vibroGame(30);
-            _spDiffLk = _spNow3; delay(150);
+            _spDiffLk = _spNow3;
           }
           if (keyPressed(BTN_A)) {
             resetGame();
             _state = INVADERS_STATE_PLAYING;
             sndSpaceLevel(); vibroGame(80);
-            _spDiffLk = _spNow3; delay(100);
+            _spDiffLk = _spNow3;
           }
           if (keyPressed(BTN_B)) {
             _state = INVADERS_STATE_MENU;
             menuBackBeep(); vibroGame(25);
-            _spDiffLk = _spNow3; delay(150);
+            _spDiffLk = _spNow3;
           }
         }
         break;
@@ -638,7 +630,7 @@ namespace Space {
           _state = INVADERS_STATE_PAUSED;
           menuBackBeep();
           vibroGame(20);
-          delay(150);
+         
           break;
         }
         updateGame();
@@ -664,12 +656,12 @@ namespace Space {
         bool _spA = keyPressed(BTN_A);      // одне натискання — одна дія (без «проскакування» паузи)
         bool _spB = keyPressed(BTN_B);
         if (_spA) {
-          _state = INVADERS_STATE_PLAYING; _spPauseDrw = false; delay(100);
+          _state = INVADERS_STATE_PLAYING; _spPauseDrw = false;
         }
         if (_spB) {
           // Зберігаємо рекорд при виході з паузи
           if ((uint16_t)_score > _highScore) { _highScore=(uint16_t)_score; spaceSaveHigh(); }
-          _state = INVADERS_STATE_MENU; _spPauseDrw = false; vibroMenu(20); delay(150);
+          _state = INVADERS_STATE_MENU; _spPauseDrw = false; vibroMenu(20);
         }
         _spPausePrevA = _spA;
         break;
@@ -685,7 +677,7 @@ namespace Space {
         } else if (keyPressed(BTN_B)) {
           _state = INVADERS_STATE_MENU;
           vibroMenu(50);
-          delay(200);
+         
         }
         break;
     }

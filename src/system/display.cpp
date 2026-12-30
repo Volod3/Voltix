@@ -1,14 +1,116 @@
 // Voltix — дисплей з частковим оновленням (див. display.h)
+#include "sleep.h"
 #include "../voltix.h"
 #include <Wire.h>
 
+#if DISPLAY_ASYNC
+// ═══════════ Задача екрана (Ultra) ═══════════════════════════════════════════
+// Сторінка 128 байтів іде одним I2C-пакетом разом із командами позиції (u8g2 ділить її на десяток
+// пакетів по 32 байти). Повний кадр — ~12 мс, типовий — 2–4 мс, бо шлемо лише змінені відрізки.
+static uint8_t txNext[1024], txShown[1024], txNow[1024];
+static volatile bool txForce = true, txPending = false;
+static uint8_t oledAddr = 0x3C;
+static SemaphoreHandle_t txLock = nullptr;
+static TaskHandle_t txTask = nullptr;
+static uint32_t* txErrs = nullptr;
+static void (*txRecover)() = nullptr;
+
+static bool sendSpan(uint8_t page, uint8_t x0, uint8_t x1, const uint8_t* d) {
+  uint8_t c = x0 + 2;                                  // SH1106: пам'ять 132 стовпці, видимі з 2-го
+  const uint8_t head[7] = {0x80, (uint8_t)(0xB0 | page), 0x80, (uint8_t)(c & 15), 0x80, (uint8_t)(0x10 | (c >> 4)), 0x40};
+  Wire.beginTransmission(oledAddr);
+  Wire.write(head, sizeof head); Wire.write(d + x0, x1 - x0 + 1);
+  return Wire.endTransmission() == 0;
+}
+
+static void displayTask(void*) {
+  uint8_t bad = 0;
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    xSemaphoreTake(txLock, portMAX_DELAY);
+    memcpy(txNow, txNext, 1024); bool force = txForce; txForce = false; txPending = false;
+    xSemaphoreGive(txLock);
+    bool fail = false;
+    for (uint8_t p = 0; p < 8 && !fail; p++) {
+      const uint8_t* n = txNow + p * 128; uint8_t* o = txShown + p * 128;
+      int x = 0;
+      while (x < 128) {
+        while (x < 128 && !force && n[x] == o[x]) x++;
+        if (x >= 128) break;
+        int a = x, last = x;                            // відрізок; малі однакові проміжки дешевше послати, ніж починати пакет
+        for (x++; x < 128 && x - last <= 10; x++) if (force || n[x] != o[x]) last = x;
+        if (!sendSpan(p, a, last, n)) { fail = true; break; }
+        memcpy(o + a, n + a, last - a + 1);
+        x = last + 1;
+      }
+    }
+    if (!fail) { bad = 0; continue; }
+    // збій шини (поганий контакт, просідання): повторюємо кадр цілком, після кількох поспіль — заново запускаємо екран
+    if (txErrs) (*txErrs)++;
+    txForce = true;
+    vTaskDelay(pdMS_TO_TICKS(bad < 5 ? 5 : 200));
+    if (++bad >= 5 && txRecover) txRecover();
+    if (bad > 200) bad = 5;
+    xTaskNotifyGive(txTask);
+  }
+}
+
+void VoltixDisplay::push(const uint8_t* frame, bool force) {
+  xSemaphoreTake(txLock, portMAX_DELAY);
+  memcpy(txNext, frame, 1024); if (force) txForce = true; txPending = true;
+  xSemaphoreGive(txLock);
+  xTaskNotifyGive(txTask);
+}
+
+bool VoltixDisplay::begin() {
+  Wire.setBufferSize(192);
+  bool ok = U8G2_SH1106_128X64_NONAME_F_HW_I2C::begin();
+  Wire.setTimeOut(30);
+  uint8_t a = getU8x8()->i2c_address >> 1; if (a && a < 0x78) oledAddr = a;
+  if (!txTask) {
+    memset(txShown, 0, 1024);
+    txLock = xSemaphoreCreateMutex(); txErrs = &errs;
+    txRecover = [] { ::u8g2.initDisplay(); ::u8g2.setPowerSave(0); };
+    xTaskCreatePinnedToCore(displayTask, "display", 3072, nullptr, 4, &txTask, 0);
+  }
+  contrastNow = -1;
+  return ok;
+}
+#else
+bool VoltixDisplay::begin() { contrastNow = -1; return U8G2_SH1106_128X64_NONAME_F_HW_I2C::begin(); }
+void VoltixDisplay::push(const uint8_t*, bool) {}
+#endif
+
+void VoltixDisplay::setContrast(uint8_t v) {
+  v = powerContrast(v);
+  if (contrastNow == v) return;                         // заставка просить те саме щокадру — не займаємо шину
+  contrastNow = v; U8G2::setContrast(v);
+}
+void VoltixDisplay::setPowerSave(uint8_t off) { U8G2::setPowerSave(off); }
+
+#if defined(GAMEOS_EMU)
+void textCheckFrame(), textCheckReset();
+#endif
 void VoltixDisplay::sendBuffer() {
+#if defined(GAMEOS_EMU)
+  textCheckFrame();   // до сповіщень: вони лежать поверх навмисно
+#endif
   uiOverlay();   // сповіщення і лічильник кадрів — поверх будь-якого екрана
+#if defined(GAMEOS_EMU)
+  textCheckReset();
+#endif
   uint8_t* buf = getBufferPtr();
   static uint8_t fresh[1024];
   bool composed = false;
   if (transDur) { memcpy(fresh, buf, 1024); composeTransition(buf); composed = true; }
   bool changed = false;
+#if DISPLAY_ASYNC
+  if (!shadowValid || memcmp(shadow, buf, 1024)) {
+    push(buf, !shadowValid);
+    memcpy(shadow, buf, 1024); shadowValid = true; changed = true;
+  }
+  if (composed) memcpy(buf, fresh, 1024);
+#else
   if (!shadowValid) {
     U8G2::sendBuffer();
     memcpy(shadow, buf, 1024);
@@ -33,6 +135,7 @@ void VoltixDisplay::sendBuffer() {
     }
   }
   if (composed) memcpy(buf, fresh, 1024);  // екран далі малює поверх свого кадру, а не суміші
+#endif
   if (changed) { seq++; frames++; }
   // лічильник кадрів (рахуємо всі виклики — це і є частота інтерфейсу)
   fpsCount++;
@@ -43,6 +146,11 @@ void VoltixDisplay::sendBuffer() {
 // Кадр одразу з емулятора: u8g2 ділить передачу на пакети по 32 байти (+ окремі команди на кожну плитку),
 // через що повний кадр займав ~70 мс. Тут — по сторінці: 3 байти команд і 2 пакети по 64 байти даних.
 void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
+#if DISPLAY_ASYNC
+  if (shadowValid && !memcmp(shadow, frame, 1024)) return;
+  push(frame, !shadowValid);
+  memcpy(shadow, frame, 1024); shadowValid = true; seq++; frames++;
+#else
   uint8_t addr = getU8x8()->i2c_address >> 1;
   if (!addr) addr = 0x3C;
   for (uint8_t page = 0; page < 8; page++) {
@@ -61,10 +169,15 @@ void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
   }
   shadowValid = true;
   seq++; frames++;
+#endif
 }
 
 void VoltixDisplay::sendBufferFull() {
+#if DISPLAY_ASYNC
+  push(getBufferPtr(), true);
+#else
   U8G2::sendBuffer();
+#endif
   memcpy(shadow, getBufferPtr(), 1024);
   shadowValid = true;
   seq++;

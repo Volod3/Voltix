@@ -2,6 +2,7 @@
 // ↑/↓ — вибір, A — відкрити, утримати A — меню файлу (інфо, перейменувати, видалити),
 // B — тека вище / вихід. Зверху шлях, знизу заповненість пам'яті.
 #include "../voltix.h"
+#include "../system/board.h"
 
 bool viewerCanOpen(const char* p);
 bool viewerOpen(const char* p);
@@ -10,15 +11,14 @@ bool irPlayFile(const char* path);
 bool editorOpen(const char* p, bool create);
 bool editorRun();
 
-struct Entry { char name[40]; uint32_t size; bool dir; };
+struct Entry { char name[FS_NAME]; uint32_t size; bool dir; };
 static Entry* ents = nullptr;
 static int nEnts = 0;
-static char cwd[80] = "/";
+static char cwd[FS_PATH - FS_NAME] = "/";
 static UiList fl;
 static bool inViewer = false, inEditor = false;
 static int newKind = 0;                          // 1 — новий файл, 2 — нова тека (чекаємо ім'я з клавіатури)
-static bool menuOpen = false; static int menuSel = 0; static float menuY = 0, menuV = 0;
-static char renameBuf[40]; static bool renaming = false;
+static char renameBuf[FS_NAME]; static bool renaming = false;
 
 static bool ext(const char* n, const char* e) { size_t a = strlen(n), b = strlen(e); return a > b && !strcasecmp(n + a - b, e); }
 
@@ -48,8 +48,8 @@ static void scan() {
   free(ents); ents = nullptr; nEnts = 0;
   File root = LittleFS.open(cwd);
   if (!root) { strcpy(cwd, "/"); root = LittleFS.open("/"); }
-  int cap = 64;
-  ents = (Entry*)malloc(sizeof(Entry) * cap);
+  int cap = HAS_PSRAM ? 400 : 64;
+  ents = (Entry*)bigAlloc(sizeof(Entry) * cap); if (!ents) { cap = 0; uiToast("Not enough memory", ICON_FOLDER); }
   for (File f = root.openNextFile(); f && nEnts < cap; f = root.openNextFile()) {
     const char* n = f.name(); const char* s = strrchr(n, '/'); if (s) n = s + 1;
     if (n[0] == '.') continue;                  // приховані
@@ -68,7 +68,8 @@ static void scan() {
 }
 
 static void enterDir(const char* name) {
-  char np[80]; fullPath(name, np, sizeof np);
+  if (strlen(cwd) + strlen(name) + 2 > sizeof cwd) { uiToast("Folder too deep", ICON_FOLDER); audioEvent(SND_ERROR); return; }
+  char np[FS_PATH]; fullPath(name, np, sizeof np);
   strlcpy(cwd, np, sizeof cwd);
   fl.idx = 0; fl.cur = 0; fl.scroll = 0;
   scan(); u8g2.startTransition(1);
@@ -76,7 +77,7 @@ static void enterDir(const char* name) {
 
 static void upDir() {
   char* s = strrchr(cwd, '/');
-  char was[40] = ""; if (s) strlcpy(was, s + 1, sizeof was);
+  char was[FS_NAME] = ""; if (s) strlcpy(was, s + 1, sizeof was);
   if (s == cwd) cwd[1] = 0; else if (s) *s = 0;
   scan();
   for (int i = 0; i < nEnts; i++) if (!strcmp(ents[i].name, was)) { fl.idx = i; fl.cur = i; }
@@ -84,7 +85,7 @@ static void upDir() {
 }
 
 static void openEntry(const Entry& e) {
-  char p[96]; fullPath(e.name, p, sizeof p);
+  char p[FS_PATH]; fullPath(e.name, p, sizeof p);
   if (e.dir) { enterDir(e.name); audioEvent(SND_SELECT); return; }
   if (ext(e.name, ".ir")) {
     uiToast("Sending IR...", ICON_REMOTE, 800);
@@ -94,12 +95,12 @@ static void openEntry(const Entry& e) {
     return;
   }
   if (ext(e.name, ".thm")) {
-    char n[40]; strlcpy(n, e.name, sizeof n); n[strlen(n) - 4] = 0;
+    char n[FS_NAME]; strlcpy(n, e.name, sizeof n); n[strlen(n) - 4] = 0;
     if (audioLoadTheme(n)) { strlcpy(vs.theme, n, sizeof vs.theme); settingsSave(); uiToast("Sound theme applied", ICON_PALETTE); audioEvent(SND_SUCCESS); }
     return;
   }
-  if (ext(e.name, ".hex") || ext(e.name, ".arduboy")) {
-    uiMessage("Arduboy game", "Emulator is planned", "for the ESP32-S3 version");
+  if (ext(e.name, ".hex")) {
+    extern void arduboyOpen(const char* path); audioEvent(SND_SELECT); arduboyOpen(p);
     return;
   }
   if (viewerOpen(p)) { inViewer = true; audioEvent(SND_SELECT); u8g2.startTransition(1); }
@@ -108,46 +109,49 @@ static void openEntry(const Entry& e) {
 static void item(int i, int y, bool sel, void*) {
   const Entry& e = ents[i];
   u8g2.drawXBM(2, y + 1, 16, 16, iconFor(e));
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic);
-  uiTextFit(22, y + 11, e.name, e.dir ? 96 : 70);
+  u8g2.setFont(UI_FONT);
+  uiTextRow(22, y + 12, e.name, e.dir ? 90 : 74, sel);
   u8g2.setFont(u8g2_font_4x6_tf);
   if (e.dir) u8g2.drawStr(116, y + 11, ">");
   else { char b[12]; fmtSize(e.size, b, sizeof b); u8g2.drawStr(120 - u8g2.getStrWidth(b), y + 11, b); }
-  (void)sel;
 }
 
-static const int NMENU = 6;
-static const char* const MENU[NMENU] = {"Open", "Edit", "Rename", "Delete", "New file", "New folder"};
-
-static void drawMenu() {
-  springTo(menuY, menuV, menuOpen ? 1.0f : 0.0f, 300, 24);
-  if (menuY < 0.02f) return;
-  int h = 58, y = 64 - (int)(menuY * h);
-  u8g2.setDrawColor(0); u8g2.drawRBox(14, y - 2, 100, h + 6, 5); u8g2.setDrawColor(1);
-  u8g2.drawRFrame(14, y, 100, h + 4, 5);
-  const Entry& e = ents[fl.idx];
-  char inf[32], sz[12]; fmtSize(e.size, sz, sizeof sz);
-  snprintf(inf, sizeof inf, "%s", e.dir ? "folder" : sz);
-  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(18, y + 7, inf);
-  for (int i = 0; i < NMENU; i++) {
-    int iy = y + 9 + i * 8;
-    if (i == menuSel) { u8g2.drawRBox(17, iy, 94, 8, 2); u8g2.setDrawColor(0); }
-    u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(22, iy + 7, MENU[i]);
-    u8g2.setDrawColor(1);
+static bool runMenu() {                                   // true — відкрився інший екран
+  enum { F_OPEN, F_EDIT, F_RENAME, F_DELETE, F_FILE, F_DIR, F_N };
+  char sz[12] = ""; const Entry& e = ents[fl.idx]; if (!e.dir) fmtSize(e.size, sz, sizeof sz);
+  UiMenuItem it[F_N] = {{"Open", sz}, {"Edit", ""}, {"Rename", ""}, {"Delete", ""}, {"New file", ""}, {"New folder", ""}};
+  int r = uiMenuRun(it, F_N);
+  if (r < 0) return false;
+  uiMenuClose();
+  char p[FS_PATH]; fullPath(e.name, p, sizeof p);
+  switch (r) {
+    case F_OPEN: openEntry(e); return true;
+    case F_EDIT:
+      if (e.dir) { uiToast("Folders can't be edited", ICON_FOLDER); audioEvent(SND_ERROR); return false; }
+      if (!editorOpen(p, false)) { audioEvent(SND_ERROR); return false; }
+      inEditor = true; u8g2.startTransition(1); return true;
+    case F_RENAME: strlcpy(renameBuf, e.name, sizeof renameBuf); kbOpen("New name", renameBuf, sizeof renameBuf); renaming = true; newKind = 0; return true;
+    case F_DELETE:
+      if (uiConfirm("Delete?", e.name, e.dir ? "folder must be empty" : nullptr)) {
+        bool ok = e.dir ? LittleFS.rmdir(p) : LittleFS.remove(p);
+        uiToast(ok ? "Deleted" : "Can't delete", ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR); fsInvalidate(); scan();
+      }
+      return false;
+    default: newKind = r == F_FILE ? 1 : 2; renameBuf[0] = 0; kbOpen(newKind == 1 ? "New file name" : "New folder name", renameBuf, sizeof renameBuf); renaming = true; return true;
   }
 }
 
 void appFilesRun() {
-  if (navJustEntered()) { inViewer = false; inEditor = false; newKind = 0; menuOpen = false; menuY = 0; renaming = false; scan(); fl.cur = fl.idx; }
+  if (navJustEntered()) { inViewer = false; inEditor = false; newKind = 0; uiMenuClose(); renaming = false; scan(); fl.cur = fl.idx; }
   if (inEditor) { if (!editorRun()) { inEditor = false; scan(); u8g2.startTransition(-1); } return; }
   if (inViewer) { if (!viewerRun()) { inViewer = false; scan(); u8g2.startTransition(-1); } return; }
   if (renaming && newKind) {
     KbResult r = kbRun();
     if (r == KB_DONE && renameBuf[0]) {
-      char nm[40]; strlcpy(nm, renameBuf, sizeof nm);
+      char nm[FS_NAME]; strlcpy(nm, renameBuf, sizeof nm);
       for (char* c = nm; *c; c++) if (*c == '/' || *c == '\\') *c = '_';          // без підтек у імені
       if (newKind == 1 && !strchr(nm, '.')) strlcat(nm, ".txt", sizeof nm);
-      char np[96]; fullPath(nm, np, sizeof np);
+      char np[FS_PATH]; fullPath(nm, np, sizeof np);
       if (LittleFS.exists(np)) { uiToast("Already exists", ICON_FOLDER); audioEvent(SND_ERROR); }
       else if (newKind == 2) { bool ok = LittleFS.mkdir(np); uiToast(ok ? "Folder created" : "Can't create", ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR); scan(); }
       else if (editorOpen(np, true)) { inEditor = true; u8g2.startTransition(1); audioEvent(SND_SELECT); }
@@ -158,7 +162,7 @@ void appFilesRun() {
   if (renaming) {
     KbResult r = kbRun();
     if (r == KB_DONE && renameBuf[0] && nEnts) {
-      char a[96], b[96]; fullPath(ents[fl.idx].name, a, sizeof a); fullPath(renameBuf, b, sizeof b);
+      char a[FS_PATH], b[FS_PATH]; fullPath(ents[fl.idx].name, a, sizeof a); fullPath(renameBuf, b, sizeof b);
       bool ok = LittleFS.rename(a, b);
       uiToast(ok ? "Renamed" : "Rename failed", ICON_FOLDER);
       scan();
@@ -168,36 +172,11 @@ void appFilesRun() {
   }
 
   fl.top = 12; fl.rowH = 17; fl.visible = 3; fl.wrap = true; fl.count = nEnts;
-  if (menuOpen) {
-    if (keyPressed(BTN_UP)) { menuSel = (menuSel + NMENU - 1) % NMENU; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_DOWN)) { menuSel = (menuSel + 1) % NMENU; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_B)) { menuOpen = false; audioEvent(SND_BACK); }
-    if (keyPressed(BTN_A)) {
-      menuOpen = false;
-      const Entry& e = ents[fl.idx];
-      char p[96]; fullPath(e.name, p, sizeof p);
-      if (menuSel == 0) openEntry(e);
-      else if (menuSel == 1) {
-        if (e.dir) { uiToast("Folders can't be edited", ICON_FOLDER); audioEvent(SND_ERROR); }
-        else if (editorOpen(p, false)) { inEditor = true; audioEvent(SND_SELECT); u8g2.startTransition(1); }
-        else audioEvent(SND_ERROR);
-      }
-      else if (menuSel == 2) { strlcpy(renameBuf, e.name, sizeof renameBuf); kbOpen("New name", renameBuf, sizeof renameBuf); renaming = true; newKind = 0; }
-      else if (menuSel == 3) {
-        if (uiConfirm("Delete?", e.name, e.dir ? "folder must be empty" : nullptr)) {
-          bool ok = e.dir ? LittleFS.rmdir(p) : LittleFS.remove(p);
-          uiToast(ok ? "Deleted" : "Can't delete", ICON_FOLDER);
-          audioEvent(ok ? SND_SUCCESS : SND_ERROR);
-          scan();
-        }
-      }
-      else { newKind = menuSel == 4 ? 1 : 2; renameBuf[0] = 0; kbOpen(newKind == 1 ? "New file name" : "New folder name", renameBuf, sizeof renameBuf); renaming = true; }
-    }
-  } else {
+  if (!uiMenuActive()) {
     uiListInput(fl);
     uint32_t h = keyHeldMs(BTN_A);
     fl.hold = h > 200 ? min(1.0f, (h - 200) / 400.0f) : 0;
-    if (nEnts && h >= 600) { keyConsume(BTN_A); fl.hold = 0; menuOpen = true; menuSel = 0; audioEvent(SND_SELECT); }
+    if (nEnts && h >= 600) { keyConsume(BTN_A); fl.hold = 0; uiMenuOpen(); }
     else if (nEnts && (keyTapped(BTN_A, 600) || keyPressed(BTN_RIGHT))) openEntry(ents[fl.idx]);
     else if (!nEnts && keyTapped(BTN_A, 600)) { newKind = 1; renameBuf[0] = 0; kbOpen("New file name", renameBuf, sizeof renameBuf); renaming = true; }
     if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) {
@@ -211,12 +190,12 @@ void appFilesRun() {
   uiHeader(strcmp(cwd, "/") ? cwd : "Files", ICON_FOLDER);
   if (!nEnts) {
     u8g2.setFont(UI_FONT); uiCenterStr(30, "Empty folder");
-    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, "A: new file  |  or upload from web");
+    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, "A: new file, or upload by web");
     // скільки пам'яті зайнято — підписана смужка
     char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)(fsUsedCached() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
     uiCenterStr(54, b);
     uiBar(24, 57, 80, 5, (float)fsUsedCached() / max((size_t)1, LittleFS.totalBytes()));
   } else uiListDraw(fl, item);
-  drawMenu();
+  if (nEnts && runMenu()) return;
   u8g2.sendBuffer();
 }

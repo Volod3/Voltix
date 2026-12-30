@@ -1,6 +1,7 @@
 // Voltix — розширені налаштування (див. settings.h)
 #include "settings.h"
 #include <Preferences.h>
+#include <EEPROM.h>
 
 VoltixSettings vs;
 static Preferences prefs;
@@ -12,6 +13,7 @@ void settingsLoad() {
   size_t len = prefs.getBytesLength("s");
   if (prefs.getUInt("ver", 0) == SETTINGS_VER && len > 0 && len <= sizeof(VoltixSettings)) {
     prefs.getBytes("s", &vs, len);
+    if (len <= offsetof(VoltixSettings, batCap)) vs.aiBot++;   // v5: на початку списку з'явився асистент без ключа
   }
   prefs.end();
   // санітарні межі — на випадок пошкодження NVS
@@ -27,22 +29,45 @@ void settingsLoad() {
   if (!vs.apSsid[0]) strcpy(vs.apSsid, "GameOS");
   if (strlen(vs.apPass) && strlen(vs.apPass) < 8) strcpy(vs.apPass, "12345678");
   if (vs.gameSpeed > 2) vs.gameSpeed = 1;
-  if (vs.aiBot > 6) vs.aiBot = 0;
+  if (vs.aiBot > 7) vs.aiBot = 0;
   if (vs.cursorStyle > 1) vs.cursorStyle = 0;
   if (vs.transStyle > 2) vs.transStyle = 0;
   if (vs.toastTime > 2) vs.toastTime = 1;
   if (vs.startScreen > 2) vs.startScreen = 0;
   if (vs.ssStyle > 1) vs.ssStyle = 0;
-  if (vs.aiProvider > 4) vs.aiProvider = 0;
+  if (vs.aiProvider > 5) vs.aiProvider = 0;
   vs.aiModel[sizeof(vs.aiModel) - 1] = 0; vs.aiKey[sizeof(vs.aiKey) - 1] = 0;
+  if (vs.batCap < 100 || vs.batCap > 10000) vs.batCap = 1000;
+  if (vs.padMode > 1) vs.padMode = 0;
+  if (vs.aiStyle > 2) vs.aiStyle = 0;
+  if (vs.stripN < 1 || vs.stripN > 60) vs.stripN = 16;
+  if (vs.stripBr < 5 || vs.stripBr > 100) vs.stripBr = 35;
   if (vs.tzHours < -12 || vs.tzHours > 14) vs.tzHours = 2;
 }
 
-void settingsSave() {
+// Запис у флеш триває 10–40 мс і на цей час зупиняє обидва ядра. Коли крутиш повзунок, це було видно
+// як ривки, тому settingsSave() лише позначає зміну, а пише settingsLoop() — коли все заспокоїлось.
+static bool dirty = false; static uint32_t dirtyT = 0;
+void settingsSave() { dirty = true; dirtyT = millis(); }
+void settingsFlush() {
+  if (!dirty) return;
+  dirty = false;
   prefs.begin("voltix", false);
-  prefs.putUInt("ver", SETTINGS_VER);
+  if (prefs.getUInt("ver", 0) != SETTINGS_VER) prefs.putUInt("ver", SETTINGS_VER);
   prefs.putBytes("s", &vs, sizeof(vs));
   prefs.end();
+}
+void settingsWipe(bool everything) {
+  extern void eepromSettingsForget();
+  for (const char* ns : {"voltix", "vnet"}) { if (!everything && ns[1] != 'o') continue; prefs.begin(ns, false); prefs.clear(); prefs.end(); }
+  for (int i = 0; i < (everything ? 512 : 20); i++) EEPROM.write(i, 0xFF);
+  EEPROM.commit();
+  dirty = false; eepromSettingsForget();        // інакше перезапуск записав би старі значення назад
+}
+void settingsLoop() {
+  extern void eepromSettingsLoop(bool now);
+  if (dirty && millis() - dirtyT > 900) settingsFlush();
+  eepromSettingsLoop(false);
 }
 
 // ── Збережені мережі ─────────────────────────────────────────────────────────

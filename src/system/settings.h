@@ -6,7 +6,11 @@
 #include "../config.h"
 
 struct VoltixSettings {
-  uint8_t dispSpeed  = 1;     // 0=400 кГц, 1=800 кГц, 2=1 МГц
+#if defined(BOARD_ULTRA)
+  uint8_t dispSpeed  = 2;     // 0=400 кГц, 1=800 кГц, 2=1 МГц
+#else
+  uint8_t dispSpeed  = 1;
+#endif
   uint8_t fpsCap     = 1;     // 0=30, 1=60, 2=без обмеження
   bool    showFps    = false; // лічильник кадрів у куті
   uint8_t animSpeed  = 1;     // 0=плавно, 1=звичайно, 2=швидко, 3=без анімацій
@@ -48,11 +52,28 @@ struct VoltixSettings {
   uint8_t startScreen = 0;    // після запуску: 0 головне меню, 1 ігри, 2 програми
   uint8_t ssStyle    = 0;     // заставка: 0 логотип, що літає, 1 чорний екран
   bool    batPercent = true;  // відсоток батареї в рядку стану
+  // ── v5.0 ──
+  uint16_t batCap    = 1000;  // місткість акумулятора, мА·год (Ultra вчиться сама)
+  bool    batCapKnown = false; // місткість уже виміряна (або введена вручну)
+  uint8_t padMode    = 0;     // Arduboy: 0 — справжній чип Pro Micro, 1 — емулятор
+  bool    btOnBoot   = false; // вмикати Bluetooth при старті
+  uint8_t verSeen    = 0;     // яку версію «Що нового» вже показали
+  uint8_t aiStyle    = 0;     // відповіді ШІ: 0 коротко, 1 звичайно, 2 докладно
+  bool    kbdHints   = true;  // підказки слів на клавіатурі
+  uint8_t stripN     = 16;    // LED-стрічка: скільки світлодіодів, ефект, яскравість %
+  uint8_t stripFx    = 0;
+  uint8_t stripBr    = 35;
+  // ── v5.1: живлення ──
+  uint8_t powerSave  = 1;     // економія: 0 вимкнено, 1 сама при 20% заряду, 2 завжди від акумулятора
+  uint8_t autoOff    = 3;     // автовимкнення без діла: 0 ніколи, 1 5 хв, 2 10, 3 30, 4 60
 };
 
 extern VoltixSettings vs;
 void settingsLoad();
-void settingsSave();
+void settingsSave();      // позначити зміну; у флеш запише settingsLoop() за мить
+void settingsFlush();     // записати негайно (перед перезапуском, сном)
+void settingsLoop();      // з loop()
+void settingsWipe(bool everything);   // до заводських; everything — разом із паролями Wi-Fi, рекордами і ключами
 
 // Збережені Wi-Fi мережі (до 5)
 struct SavedNet { char ssid[33]; char pass[65]; };

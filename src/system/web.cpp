@@ -9,6 +9,7 @@
 #include "web_page.h"
 #include "ai.h"
 #include <WebServer.h>
+#include <memory>
 #include <WiFi.h>
 #include <ArduinoJson.h>
 
@@ -25,16 +26,49 @@ void setInvert(bool on);
 bool batteryCharging();
 void sysWake();
 
-static void sendJson(JsonDocument& d, int code = 200) {
-  String out; serializeJson(d, out);
-  server.sendHeader("Cache-Control", "no-store");
-  server.send(code, "application/json", out);
-}
-static void ok() { server.send(200, "application/json", "{\"ok\":true}"); }
+#if HAS_PSRAM
+static void uiWant(bool w) { uiWanted = w; }
+#else
+static void uiWant(bool) {}
+#endif
+// Обробник лише готує відповідь; у мережу вона йде вже після того, як інтерфейс відпущено, —
+// повільний телефон не зупиняє екран.
+static String resp; static int respCode = 0;
+static void sendJson(JsonDocument& d, int code = 200) { resp = ""; serializeJson(d, resp); respCode = code; }
+static void ok() { resp = "{\"ok\":true}"; respCode = 200; }
 static void fail(const char* why, int code = 400) {
   JsonDocument d; d["error"] = why; sendJson(d, code);
 }
+static void flushResp() {
+  if (!respCode) return;
+  int c = respCode; respCode = 0;
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(c, "application/json", resp);
+  resp = String();
+}
+template <void (*H)()> static void ui() {                 // дія, що торкається екрана чи налаштувань
+  uiWant(true); bool got = uiLock(4000); uiWant(false);
+  if (got) { H(); uiUnlock(); } else fail("busy", 503);
+  flushResp();
+}
+template <void (*H)()> static void io() { H(); flushResp(); }   // файли: можуть тривати довго, екран не чіпають
+
 static bool safePath(const String& p) { return p.startsWith("/") && p.indexOf("..") < 0; }
+
+// ── набір тексту з телефона ──────────────────────────────────────────────────
+static const char KB_PAGE[] PROGMEM = R"HTML(<!doctype html><html lang="uk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GameOS</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b0f14;color:#e8f3f7;font:17px system-ui;display:flex;flex-direction:column;gap:14px;padding:20px;max-width:560px;margin:auto}
+h1{font-size:20px;margin:0;font-weight:600}p{margin:0;color:#8fa3ad;font-size:15px}textarea{width:100%;height:38vh;border-radius:16px;border:1px solid #2a3a44;background:#121a21;color:#fff;font:19px/1.4 system-ui;padding:14px;outline:none}
+textarea:focus{border-color:#8ce6ff}button{border:0;border-radius:16px;padding:16px;font:600 18px system-ui;background:#8ce6ff;color:#062029}button:active{transform:scale(.98)}button:disabled,textarea:disabled{opacity:.4}</style>
+<h1 id=t>GameOS</h1><textarea id=x placeholder="Текст одразу з'являється на приставці" autofocus></textarea><button id=b>Надіслати</button><p id=s></p>
+<script>let x=document.getElementById('x'),b=document.getElementById('b'),t=document.getElementById('t'),s=document.getElementById('s'),open=0,dirty=0,busy=0,first=1;
+async function push(done){busy=1;dirty=0;try{await fetch('/api/kb'+(done?'?done=1':''),{method:'POST',headers:{'Content-Type':'text/plain'},body:x.value})}catch(e){dirty=1}busy=0;if(done){x.value='';first=1}}
+x.oninput=()=>{dirty=1};b.onclick=()=>push(1);
+async function poll(){if(busy)return;if(dirty&&open)return push(0);try{let r=await(await fetch('/api/kb')).json();open=r.open;t.textContent=open?r.title:'GameOS';if(open&&first){x.value=r.text;first=0;x.focus()}if(!open)first=1;x.disabled=b.disabled=!open;s.textContent=open?'':'Відкрий на приставці поле вводу — і можна писати звідси.'}catch(e){s.textContent='Немає зв\'язку з приставкою'}}
+setInterval(poll,350);poll()</script></html>)HTML";
+static void hKbPage() { server.send_P(200, "text/html; charset=utf-8", KB_PAGE); }
+static void hKbGet() { JsonDocument d; kbRemoteSeen(); d["open"] = kbIsActive(); d["title"] = kbTitle(); d["text"] = kbText(); sendJson(d); }
+static void hKbSet() { kbRemoteSeen(); sysWake(); if (!kbIsActive()) return fail("closed", 409); kbRemoteSet(server.arg("plain").c_str(), server.hasArg("done")); ok(); }
 
 // ── сторінка ─────────────────────────────────────────────────────────────────
 static void hRoot() {
@@ -52,7 +86,7 @@ static void hStatus() {
   d["heap"] = ESP.getFreeHeap(); d["heapTotal"] = ESP.getHeapSize();
   d["uptime"] = millis() / 1000; d["fps"] = u8g2.fps();
   d["temp"] = serialized(String(temperatureRead(), 0));
-  d["fsUsed"] = LittleFS.usedBytes(); d["fsTotal"] = LittleFS.totalBytes();
+  d["fsUsed"] = fsUsedCached(); d["fsTotal"] = LittleFS.totalBytes();
   d["mode"] = (int)currentMode;
   JsonObject w = d["wifi"].to<JsonObject>();
   w["radio"] = netRadioOn(); w["state"] = (int)netState(); w["ssid"] = netSsid();
@@ -142,6 +176,7 @@ static void hUploadData() {
   }
 }
 static void hUploadDone() {
+  fsInvalidate();
   if (upOk) { uiToast("File received", ICON_FOLDER); ok(); }
   else fail("upload failed (no space?)", 500);
 }
@@ -204,7 +239,7 @@ static const WebSet WSETS[] = {
   {"showClock", 0, &vs.showClock, 0, 1}, {"bootLogo", 0, &vs.bootLogo, 0, 1}, {"toastTime", 1, &vs.toastTime, 0, 2},
   {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
   {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
-  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 6}, {"usbHost", 0, &vs.usbHost, 0, 1},
+  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 7}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
 };
 
 static void hGetSettings() {
@@ -220,7 +255,7 @@ static void hGetSettings() {
   d["aiModel"] = vs.aiModel; d["aiProvider"] = vs.aiProvider;
   JsonArray bots = d["aiBots"].to<JsonArray>(); for (int i = 0; i < aiBotCount(); i++) { JsonObject b = bots.add<JsonObject>(); b["name"] = aiBot(i).name; b["by"] = aiBot(i).by; }
   JsonObject keys = d["aiKeys"].to<JsonObject>();
-  for (int p = 0; p < AP_COUNT; p++) keys[aiProvName((AiProv)p)] = aiHasKey((AiProv)p);
+  for (int p = 0; p < AP_COUNT; p++) if (aiNeedsKey((AiProv)p)) keys[aiProvName((AiProv)p)] = aiHasKey((AiProv)p);
 #if defined(BOARD_ULTRA)
   d["ultra"] = true;
 #endif
@@ -277,14 +312,14 @@ static void hPostSettings() {
 static void hIrList() {
   JsonDocument d; JsonArray a = d.to<JsonArray>();
   File dir = LittleFS.open("/ir");
-  static IrSignal sig[48];
+  std::unique_ptr<IrSignal[]> sig(new (std::nothrow) IrSignal[48]); if (!sig) return fail("out of memory", 503);
   for (File f = dir ? dir.openNextFile() : File(); f; f = dir.openNextFile()) {
     if (f.isDirectory()) continue;
     String n = f.name(); int sl = n.lastIndexOf('/'); if (sl >= 0) n = n.substring(sl + 1);
     if (!n.endsWith(".ir")) continue;
     String path = "/ir/" + n;
     f.close();
-    int c = irLoadRemote(path.c_str(), sig, 48);
+    int c = irLoadRemote(path.c_str(), sig.get(), 48);
     JsonObject o = a.add<JsonObject>();
     o["file"] = n;
     JsonArray b = o["buttons"].to<JsonArray>();
@@ -295,8 +330,8 @@ static void hIrList() {
 static void hIrSend() {
   String path = "/ir/" + server.arg("file");
   int idx = server.arg("idx").toInt();
-  static IrSignal sig[48];
-  int c = irLoadRemote(path.c_str(), sig, 48);
+  std::unique_ptr<IrSignal[]> sig(new (std::nothrow) IrSignal[48]); if (!sig) return fail("out of memory", 503);
+  int c = irLoadRemote(path.c_str(), sig.get(), 48);
   if (idx < 0 || idx >= c) return fail("no such button", 404);
   irRxStop();
   irSendSignal(path.c_str(), sig[idx]) ? ok() : fail("unsupported protocol");
@@ -316,33 +351,36 @@ static void hLed() {
   if (d["effect"].is<int>()) { webLedMode = -1; ledColorIndex = constrain((int)d["effect"], 0, ledColorCount - 1); saveSettings(); }
   ok();
 }
-static void hReboot() { ok(); delay(200); ESP.restart(); }
+static void hReboot() { ok(); flushResp(); delay(300); ESP.restart(); }
 
 void webBegin() {
-  server.on("/", HTTP_GET, hRoot);
-  server.on("/api/status", HTTP_GET, hStatus);
-  server.on("/api/screen", HTTP_GET, hScreen);
-  server.on("/api/key", HTTP_POST, hKey);
-  server.on("/api/message", HTTP_POST, hMessage);
-  server.on("/api/fs/list", HTTP_GET, hList);
-  server.on("/api/fs/get", HTTP_GET, hGet);
-  server.on("/api/fs/upload", HTTP_POST, hUploadDone, hUploadData);
-  server.on("/api/fs/delete", HTTP_POST, hDelete);
-  server.on("/api/fs/rename", HTTP_POST, hRename);
-  server.on("/api/fs/mkdir", HTTP_POST, hMkdir);
-  server.on("/api/wifi/scan", HTTP_GET, hScan);
-  server.on("/api/wifi/connect", HTTP_POST, hConnect);
-  server.on("/api/wifi/disconnect", HTTP_POST, hDisconnect);
-  server.on("/api/wifi/ap", HTTP_POST, hAp);
-  server.on("/api/wifi/radio", HTTP_POST, hRadio);
-  server.on("/api/wifi/saved", HTTP_GET, hSaved);
-  server.on("/api/wifi/forget", HTTP_POST, hForget);
-  server.on("/api/settings", HTTP_GET, hGetSettings);
-  server.on("/api/settings", HTTP_POST, hPostSettings);
-  server.on("/api/ir/list", HTTP_GET, hIrList);
-  server.on("/api/ir/send", HTTP_POST, hIrSend);
-  server.on("/api/sound/play", HTTP_POST, hPlay);
-  server.on("/api/led", HTTP_POST, hLed);
-  server.on("/api/reboot", HTTP_POST, hReboot);
-  server.onNotFound([]() { fail("not found", 404); });
+  server.on("/", HTTP_GET, io<hRoot>);
+  server.on("/kb", HTTP_GET, io<hKbPage>);
+  server.on("/api/kb", HTTP_GET, ui<hKbGet>);
+  server.on("/api/kb", HTTP_POST, ui<hKbSet>);
+  server.on("/api/status", HTTP_GET, ui<hStatus>);
+  server.on("/api/screen", HTTP_GET, io<hScreen>);
+  server.on("/api/key", HTTP_POST, ui<hKey>);
+  server.on("/api/message", HTTP_POST, ui<hMessage>);
+  server.on("/api/fs/list", HTTP_GET, io<hList>);
+  server.on("/api/fs/get", HTTP_GET, io<hGet>);
+  server.on("/api/fs/upload", HTTP_POST, ui<hUploadDone>, hUploadData);
+  server.on("/api/fs/delete", HTTP_POST, io<hDelete>);
+  server.on("/api/fs/rename", HTTP_POST, io<hRename>);
+  server.on("/api/fs/mkdir", HTTP_POST, io<hMkdir>);
+  server.on("/api/wifi/scan", HTTP_GET, ui<hScan>);
+  server.on("/api/wifi/connect", HTTP_POST, ui<hConnect>);
+  server.on("/api/wifi/disconnect", HTTP_POST, ui<hDisconnect>);
+  server.on("/api/wifi/ap", HTTP_POST, ui<hAp>);
+  server.on("/api/wifi/radio", HTTP_POST, ui<hRadio>);
+  server.on("/api/wifi/saved", HTTP_GET, ui<hSaved>);
+  server.on("/api/wifi/forget", HTTP_POST, ui<hForget>);
+  server.on("/api/settings", HTTP_GET, ui<hGetSettings>);
+  server.on("/api/settings", HTTP_POST, ui<hPostSettings>);
+  server.on("/api/ir/list", HTTP_GET, ui<hIrList>);
+  server.on("/api/ir/send", HTTP_POST, ui<hIrSend>);
+  server.on("/api/sound/play", HTTP_POST, ui<hPlay>);
+  server.on("/api/led", HTTP_POST, ui<hLed>);
+  server.on("/api/reboot", HTTP_POST, io<hReboot>);
+  server.onNotFound([]() { fail("not found", 404); flushResp(); });
 }

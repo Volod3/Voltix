@@ -1,108 +1,141 @@
 // GameOS — чат зі ШІ (див. ai.h)
 #include "../voltix.h"
 #include "ai.h"
+#include "board.h"
+#include "net.h"
+#include "icons.h"
 
-// AI_CHATS розмов по 14 повідомлень; msgs/nMsg — це завжди поточна розмова
-static AiMsg chats[AI_CHATS][14]; static int nMsgs[AI_CHATS]; static uint8_t chatBotIdx[AI_CHATS]; static int curChat = 0;
-#define msgs chats[curChat]
+struct Msg { bool me; uint8_t bot; uint32_t t; char* text; };
+static Msg* chats = nullptr;                             // AI_CHATS × AI_MSGS
+static int nMsgs[AI_CHATS]; static uint8_t chatBotIdx[AI_CHATS]; static int curChat = 0;
 #define nMsg nMsgs[curChat]
+static inline Msg& at(int c, int i) { return chats[c * AI_MSGS + i]; }
 static volatile AiState st = AI_IDLE;
 static char err[48] = "";
 
 static const AiBot BOTS[] = {
-  {"ChatGPT",  "OpenAI, free",        ICON_GPT,      AP_POLL,       "openai"},
-  {"Gemini",   "Google, free key",    ICON_GEMINI,   AP_GOOGLE,     "gemini-2.5-flash"},
-  {"DeepSeek", "DeepSeek, free",      ICON_DEEPSEEK, AP_POLL,       "deepseek"},
-  {"Llama",    "Meta via Groq, key",  ICON_LLAMA,    AP_GROQ,       "llama-3.3-70b-versatile"},
-  {"Mistral",  "Mistral AI, free",    ICON_MISTRAL,  AP_POLL,       "mistral"},
-  {"Qwen",     "Alibaba, OpenRouter", ICON_QWEN,     AP_OPENROUTER, "qwen/qwen-2.5-72b-instruct:free"},
-  {"Custom",   "your service+model",  ICON_CHAT,     AP_POLL,       ""},
+  {"Assistant", "free, no key needed",  ICON_BOT,      LOGO_BOT,      AP_FREE,    "openai"},
+  {"ChatGPT",   "OpenAI, Groq key",     ICON_GPT,      LOGO_GPT,      AP_GROQ,    "openai/gpt-oss-120b"},
+  {"Gemini",    "Google key",           ICON_GEMINI,   LOGO_GEMINI,   AP_GOOGLE,  "gemini-flash-latest"},
+  {"DeepSeek",  "Pollinations key",     ICON_DEEPSEEK, LOGO_DEEPSEEK, AP_POLL,    "deepseek"},
+  {"Llama",     "Meta, Groq key",       ICON_LLAMA,    LOGO_LLAMA,    AP_GROQ,    "llama-3.3-70b-versatile"},
+  {"Mistral",   "Mistral key",          ICON_MISTRAL,  LOGO_MISTRAL,  AP_MISTRAL, "mistral-small-latest"},
+  {"Qwen",      "Alibaba, Groq key",    ICON_QWEN,     LOGO_QWEN,     AP_GROQ,    "qwen/qwen3.8-27b"},
+  {"Custom",    "your service + model", ICON_CHAT,     LOGO_CUSTOM,     AP_POLL,    ""},
 };
-static void chatsLoad();
-int aiChatCurrent() { chatsLoad(); return curChat; }
-int aiChatMsgCount(int i) { chatsLoad(); return nMsgs[constrain(i, 0, AI_CHATS - 1)]; }
-const char* aiChatPreview(int i) { chatsLoad(); i = constrain(i, 0, AI_CHATS - 1); return nMsgs[i] ? chats[i][nMsgs[i] - 1].text.c_str() : ""; }
-int aiChatBot(int i) { chatsLoad(); i = constrain(i, 0, AI_CHATS - 1); return nMsgs[i] ? chatBotIdx[i] : vs.aiBot; }
 int aiBotCount() { return sizeof BOTS / sizeof BOTS[0]; }
 const AiBot& aiBot(int i) { return BOTS[constrain(i, 0, aiBotCount() - 1)]; }
 
-static const char* const PNAME[AP_COUNT] = {"Pollinations", "OpenRouter", "Groq", "Google", "Mistral"};
-static const char* const PFILE[AP_COUNT] = {"/ai/pollinations.key", "/ai/openrouter.key", "/ai/groq.key", "/ai/google.key", "/ai/mistral.key"};
-static const char* const PHINT[AP_COUNT] = {"enter.pollinations.ai", "openrouter.ai/keys", "console.groq.com/keys", "aistudio.google.com", "console.mistral.ai"};
-const char* aiProvName(AiProv p) { return PNAME[p % AP_COUNT]; }
-const char* aiProvKeyHint(AiProv p) { return PHINT[p % AP_COUNT]; }
+struct Prov { const char* name; const char* file; const char* hint; const char* host; const char* path; };
+static const Prov PROV[AP_COUNT] = {
+  {"Pollinations", "/ai/pollinations.key", "enter.pollinations.ai", "gen.pollinations.ai", "/v1/chat/completions"},
+  {"OpenRouter",   "/ai/openrouter.key",   "openrouter.ai/keys",    "openrouter.ai", "/api/v1/chat/completions"},
+  {"Groq",         "/ai/groq.key",         "console.groq.com/keys", "api.groq.com", "/openai/v1/chat/completions"},
+  {"Google",       "/ai/google.key",       "aistudio.google.com",   "generativelanguage.googleapis.com", "/v1beta/openai/chat/completions"},
+  {"Mistral",      "/ai/mistral.key",      "console.mistral.ai",    "api.mistral.ai", "/v1/chat/completions"},
+  {"Free",         "",                     "no key needed",         "text.pollinations.ai", "/openai"},
+};
+const char* aiProvName(AiProv p) { return PROV[p % AP_COUNT].name; }
+const char* aiProvKeyHint(AiProv p) { return PROV[p % AP_COUNT].hint; }
+bool aiNeedsKey(AiProv p) { return p != AP_FREE; }
+
+// ── Ключі ────────────────────────────────────────────────────────────────────
+static uint8_t keyKnown = 0, keyHas = 0;                 // біт на сервіс: раніше кожен кадр списку читав файли ключів
 String aiGetKey(AiProv p) {
   String k;
-  File f = LittleFS.open(PFILE[p], "r");
+  if (p >= AP_FREE) return k;
+  File f = LittleFS.open(PROV[p].file, "r");
   if (f) { k = f.readStringUntil('\n'); k.trim(); f.close(); }
   if (!k.length() && p == AP_OPENROUTER) k = vs.aiKey;            // старе поле з v4.1
-  if (!k.length() && LittleFS.exists("/ai_key.txt") && p == (AiProv)vs.aiProvider) { File g = LittleFS.open("/ai_key.txt", "r"); k = g.readStringUntil('\n'); k.trim(); g.close(); }
+  if (!k.length() && p == (AiProv)vs.aiProvider && LittleFS.exists("/ai_key.txt")) { File g = LittleFS.open("/ai_key.txt", "r"); k = g.readStringUntil('\n'); k.trim(); g.close(); }
   return k;
 }
-bool aiHasKey(AiProv p) { return aiGetKey(p).length() > 0; }
+bool aiHasKey(AiProv p) {
+  if (!aiNeedsKey(p)) return true;
+  static uint32_t t = 0; if (millis() - t > 3000) { t = millis(); keyKnown = 0; }   // ключ могли щойно залити через веб-меню
+  if (!(keyKnown >> p & 1)) { keyKnown |= 1 << p; if (aiGetKey(p).length()) keyHas |= 1 << p; else keyHas &= ~(1 << p); }
+  return keyHas >> p & 1;
+}
 void aiSetKey(AiProv p, const char* key) {
-  LittleFS.mkdir("/ai");
-  if (!*key) { LittleFS.remove(PFILE[p]); return; }
-  File f = LittleFS.open(PFILE[p], "w"); if (f) { f.print(key); f.close(); }
+  if (p >= AP_FREE) return;
+  keyKnown = 0; LittleFS.mkdir("/ai");
+  if (!*key) { LittleFS.remove(PROV[p].file); return; }
+  File f = LittleFS.open(PROV[p].file, "w"); if (f) { f.print(key); f.close(); }
 }
 
+// ── Розмови ──────────────────────────────────────────────────────────────────
+static bool loaded = false, dirtyChats = false; static uint32_t dirtyT = 0;
+static void markDirty() { dirtyChats = true; dirtyT = millis(); }
+static void chatsLoad();
 
-// ── Збереження розмов: /ai/chats.txt ─────────────────────────────────────────
-// Рядки: "V1 <поточна розмова>", "C <розмова> <асистент>", "M <1=моє|0=відповідь> <текст>" (\n і \\ екрануються).
-// Пишемо з головного потоку, коли ШІ не відповідає (через прапорець), через тимчасовий файл.
-static bool loaded = false, dirtyChats = false;
-static void markDirty() { dirtyChats = true; }
-static String esc(const String& t) { String o; o.reserve(t.length() + 8); for (unsigned i = 0; i < t.length(); i++) { char c = t[i]; if (c == '\\') o += "\\\\"; else if (c == '\n') o += "\\n"; else if (c != '\r') o += c; } return o; }
-static String unesc(const char* t) { String o; for (; *t; t++) { if (*t == '\\' && t[1]) { t++; o += (*t == 'n') ? '\n' : *t; } else o += *t; } return o; }
+static char* dupText(const char* s, size_t n) { char* p = (char*)bigAlloc(n + 1); if (p) { memcpy(p, s, n); p[n] = 0; } return p; }
+static void addTo(int c, bool me, uint8_t bot, uint32_t t, const char* s, size_t n) {
+  int& k = nMsgs[c];
+  if (k == AI_MSGS) { free(at(c, 0).text); memmove(&at(c, 0), &at(c, 1), sizeof(Msg) * (AI_MSGS - 1)); k--; }
+  char* d = dupText(s, n); if (!d) return;
+  at(c, k++) = {me, bot, t, d};
+}
+static void push(bool me, const char* s) {
+  chatsLoad(); if (!chats) return;
+  chatBotIdx[curChat] = vs.aiBot;
+  addTo(curChat, me, vs.aiBot, millis(), s, strlen(s)); markDirty();
+}
+
+// Файл /ai/chats.txt: "V2 <поточна>", "C <розмова> <асистент>", "M <1=моє|0=відповідь> <текст>" (\n і \\ екрануються)
 static void chatsLoad() {
   if (loaded) return;
   loaded = true;
-  File f = LittleFS.open("/ai/chats.txt", "r");
-  if (!f) return;
-  int ci = -1; int cur = 0;
+  chats = (Msg*)bigCalloc(sizeof(Msg) * AI_CHATS * AI_MSGS); if (!chats) return;
+  File f = LittleFS.open("/ai/chats.txt", "r"); if (!f) return;
+  const size_t CAP = AI_TEXT * 2 + 64; char* l = (char*)bigAlloc(CAP); if (!l) { f.close(); return; }
+  int ci = -1, cur = 0, shift = 0; uint32_t now = millis();
   while (f.available()) {
-    String l = f.readStringUntil('\n'); l.trim();
-    if (l.startsWith("V1 ")) cur = constrain(l.substring(3).toInt(), 0, AI_CHATS - 1);
-    else if (l.startsWith("C ")) {
-      ci = l.substring(2).toInt(); if (ci < 0 || ci >= AI_CHATS) ci = -1;
-      int sp = l.indexOf(' ', 2); if (ci >= 0 && sp > 0) chatBotIdx[ci] = constrain(l.substring(sp + 1).toInt(), 0, aiBotCount() - 1);
-    } else if (l.startsWith("M ") && ci >= 0 && nMsgs[ci] < 14 && l.length() > 4) {
-      AiMsg& m = chats[ci][nMsgs[ci]++];
-      m.me = l[2] == '1'; m.text = unesc(l.c_str() + 4); m.t = millis() - 2000; m.bot = chatBotIdx[ci];
+    size_t n = f.readBytesUntil('\n', l, CAP - 1); l[n] = 0;
+    if (l[0] == 'V') { shift = l[1] == '1' ? 1 : 0; cur = constrain(atoi(l + 3), 0, AI_CHATS - 1); }   // V1: списку асистентів бракувало першого
+    else if (l[0] == 'C') { char* e; ci = strtol(l + 2, &e, 10); if (ci < 0 || ci >= AI_CHATS) ci = -1; else chatBotIdx[ci] = constrain((int)strtol(e, nullptr, 10) + shift, 0, aiBotCount() - 1); }
+    else if (l[0] == 'M' && ci >= 0 && n > 4) {
+      char* o = l + 4; for (char* s = l + 4; *s; s++) { if (*s == '\\' && s[1]) { s++; *o++ = *s == 'n' ? '\n' : *s; } else if (*s != '\r') *o++ = *s; } *o = 0;
+      addTo(ci, l[2] == '1', chatBotIdx[ci], now - 5000, l + 4, o - (l + 4));
     }
   }
-  f.close();
-  curChat = cur;
-  if (nMsgs[curChat]) vs.aiBot = chatBotIdx[curChat];
+  free(l); f.close(); curChat = cur;
+  if (nMsg) vs.aiBot = chatBotIdx[curChat];
+}
+static void writeEsc(File& f, const char* t) {
+  char b[256]; size_t n = 0;
+  for (; *t; t++) {
+    if (*t == '\\' || *t == '\n') { b[n++] = '\\'; b[n++] = *t == '\n' ? 'n' : '\\'; } else b[n++] = *t;
+    if (n > 250) { f.write((uint8_t*)b, n); n = 0; }
+  }
+  f.write((uint8_t*)b, n);
 }
 static void chatsSave() {
   dirtyChats = false;
-  if (LittleFS.totalBytes() - LittleFS.usedBytes() < 12000) return;
+  if (!chats || fsFreeCached() < 12000) return;
   LittleFS.mkdir("/ai");
-  File f = LittleFS.open("/ai/chats.tmp", "w");
-  if (!f) return;
-  f.printf("V1 %d\n", curChat);
+  File f = LittleFS.open("/ai/chats.tmp", "w"); if (!f) return;
+  f.printf("V2 %d\n", curChat);
   for (int c = 0; c < AI_CHATS; c++) {
     if (!nMsgs[c]) continue;
     f.printf("C %d %d\n", c, chatBotIdx[c]);
-    for (int i = 0; i < nMsgs[c]; i++) { f.print(chats[c][i].me ? "M 1 " : "M 0 "); f.print(esc(chats[c][i].text)); f.print('\n'); }
+    for (int i = 0; i < nMsgs[c]; i++) { f.print(at(c, i).me ? "M 1 " : "M 0 "); writeEsc(f, at(c, i).text); f.print('\n'); }
   }
   f.close();
-  LittleFS.remove("/ai/chats.txt");
-  LittleFS.rename("/ai/chats.tmp", "/ai/chats.txt");
+  LittleFS.remove("/ai/chats.txt"); LittleFS.rename("/ai/chats.tmp", "/ai/chats.txt");
 }
-static void persistTick() { chatsLoad(); if (dirtyChats && st != AI_BUSY) chatsSave(); }
 
-static void push(bool me, const String& t) {
-  chatsLoad();
-  if (nMsg == 14) { for (int i = 0; i < 13; i++) msgs[i] = msgs[i + 1]; nMsg = 13; }
-  msgs[nMsg].me = me; msgs[nMsg].text = t; msgs[nMsg].t = millis(); msgs[nMsg].bot = vs.aiBot; chatBotIdx[curChat] = vs.aiBot; nMsg++;
-  markDirty();
-}
+int aiChatCurrent() { chatsLoad(); return curChat; }
+int aiChatMsgCount(int i) { chatsLoad(); return nMsgs[constrain(i, 0, AI_CHATS - 1)]; }
+const char* aiChatPreview(int i) { chatsLoad(); i = constrain(i, 0, AI_CHATS - 1); return nMsgs[i] ? at(i, 0).text : ""; }
+int aiChatBot(int i) { chatsLoad(); i = constrain(i, 0, AI_CHATS - 1); return nMsgs[i] ? chatBotIdx[i] : vs.aiBot; }
 const char* aiError() { return err; }
 int aiCount() { chatsLoad(); return nMsg; }
-const AiMsg& aiMsg(int i) { chatsLoad(); return msgs[i]; }
-void aiClear() { chatsLoad(); if (st != AI_BUSY) { nMsg = 0; st = AI_IDLE; markDirty(); } }
+AiMsg aiMsg(int i) { chatsLoad(); if (!chats || i < 0 || i >= nMsg) return {false, 0, 0, ""}; const Msg& m = at(curChat, i); return {m.me, m.bot, m.t, m.text}; }
+void aiClear() {
+  chatsLoad(); if (st == AI_BUSY || !chats) return;
+  for (int i = 0; i < nMsg; i++) { free(at(curChat, i).text); at(curChat, i).text = nullptr; }
+  nMsg = 0; st = AI_IDLE; markDirty();
+}
 bool aiChatSwitch(int i) {
   if (st == AI_BUSY || i < 0 || i >= AI_CHATS) return false;
   chatsLoad(); curChat = i; st = AI_IDLE; err[0] = 0; markDirty();
@@ -114,87 +147,244 @@ bool aiChatSwitch(int i) {
 static AiProv curProv() { const AiBot& b = aiBot(vs.aiBot); return b.model[0] ? b.prov : (AiProv)(vs.aiProvider % AP_COUNT); }
 static const char* curModel() { const AiBot& b = aiBot(vs.aiBot); return b.model[0] ? b.model : vs.aiModel; }
 
+// ── Відповідь, що пишеться зараз ─────────────────────────────────────────────
+// Пише лише фонова задача (спершу текст, потім довжина), читає лише головний потік.
+static char* live = nullptr; static volatile uint32_t liveLen = 0;
+static volatile bool workDone = false, workFail = false, stopReq = false;
+static bool liveInit() { if (!live) live = (char*)bigAlloc(AI_TEXT + 8); if (live) live[0] = 0; liveLen = 0; return live; }
+static void liveAdd(const char* s) {
+  uint32_t n = liveLen;
+  while (*s && n < AI_TEXT) { if (!n && isspace((uint8_t)*s)) { s++; continue; } live[n++] = *s++; }
+  while (n >= AI_TEXT && n && (live[n - 1] & 0xC0) == 0x80) n--;   // не різати літеру UTF-8 навпіл
+  live[n] = 0; liveLen = n;
+}
+static void failMsg(const char* e) { strlcpy(err, e, sizeof err); workFail = true; }
+
+const char* aiLive() { return st == AI_BUSY && live ? live : ""; }
+void aiCancel() { if (st == AI_BUSY) stopReq = true; }
+
+// ШІ любить розмітку Markdown — на маленькому екрані зірочки й решітки лише заважають
+void aiClean(char* s) {
+  char* o = s; bool bol = true;
+  for (char* p = s; *p; p++) {
+    if (*p == '\r') continue;
+    if (*p == '*' && p[1] == '*') { p++; continue; }
+    if (*p == '`') continue;
+    if (bol && *p == '#') { while (*p == '#') p++; while (*p == ' ') p++; p--; continue; }
+    if (bol && *p == '*' && p[1] == ' ') { *o++ = '-'; bol = false; continue; }
+    if (*p == '\n' && o - s >= 2 && o[-1] == '\n' && o[-2] == '\n') continue;
+    bol = *p == '\n'; *o++ = *p;
+  }
+  while (o > s && isspace((uint8_t)o[-1])) o--;
+  *o = 0;
+}
+
+static void finish() {                                   // головний потік: задача завершилась
+  if (live) aiClean(live);
+  bool have = live && live[0];
+  if (have) { push(false, live); if (nMsg) at(curChat, nMsg - 1).t = millis() - 2000; }   // бульбашка вже на екрані — вдруге не виїжджає
+  st = workFail && !have ? AI_ERROR : have || stopReq ? AI_DONE : AI_ERROR;
+  if (st == AI_ERROR && !err[0]) strlcpy(err, "Empty answer", sizeof err);
+  if (live) live[0] = 0; liveLen = 0; workDone = false; stopReq = false;
+}
+
 #if !defined(GAMEOS_EMU)
 #include <WiFi.h>
-#include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
+#include <time.h>
 
-static void fail(const char* e) { strlcpy(err, e, sizeof err); st = AI_ERROR; vTaskDelete(nullptr); }
+struct Job { AiProv prov; char* body; size_t len; String key; };
 
-static void worker(void*) {
-  AiProv p = curProv();
-  static const char* const URL[AP_COUNT] = {
-    "https://gen.pollinations.ai/v1/chat/completions",
-    "https://openrouter.ai/api/v1/chat/completions",
-    "https://api.groq.com/openai/v1/chat/completions",
-    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    "https://api.mistral.ai/v1/chat/completions"};
-  String key = aiGetKey(p);
-  if (!key.length()) { fail(p == AP_POLL ? "Pollinations needs a key (Keys)" : "Need a free key (Keys)"); return; }
-  JsonDocument req;
-  req["model"] = curModel();
-  req["max_tokens"] = 360;
-  JsonArray m = req["messages"].to<JsonArray>();
-  JsonObject sys = m.add<JsonObject>(); sys["role"] = "system";
-  sys["content"] = "You are an assistant inside GameOS, an OS for a tiny 128x64 handheld console. "
-                   "Answer briefly (max 500 characters), plain text without markdown, in the user's language. "
-                   "For math write formulas in simple LaTeX without dollar signs: \\frac{a}{b}, x^{2}, x_{1}, \\sqrt{x}, \\cdot. "
-                   "When solving, put each step on its own line.";
-  for (int i = max(0, nMsg - 6); i < nMsg; i++) { JsonObject o = m.add<JsonObject>(); o["role"] = msgs[i].me ? "user" : "assistant"; o["content"] = msgs[i].text; }
-  String body; serializeJson(req, body);
-  if (ESP.getMaxAllocHeap() < 30000) { fail("Low memory: close Bluetooth"); return; }
-  WiFiClientSecure tls; tls.setInsecure();
-  HTTPClient http;
-  http.setTimeout(30000); http.setConnectTimeout(12000);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setReuse(false);
-  if (!http.begin(tls, URL[p])) { fail("Connection failed"); return; }
-  http.addHeader("Content-Type", "application/json");
-  if (key.length()) http.addHeader("Authorization", "Bearer " + key);
-  int code = http.POST(body);
-  if (code != 200) {
-    char e[48];
-    snprintf(e, sizeof e, code < 0 ? "Net error %d, heap %uK" : code == 401 || code == 403 ? "Wrong key" : code == 429 ? "Too many requests, wait" : code == 404 ? "Model not found" : "Server error %d", code, (unsigned)(ESP.getMaxAllocHeap() / 1024));
-    http.end(); fail(e); return;
+// Рядок у JSON; b росте в PSRAM
+struct Out {
+  char* b = nullptr; size_t n = 0, cap = 0;
+  bool room(size_t k) { if (n + k < cap) return true; size_t c = max(cap * 2, n + k + 512); char* p = (char*)bigAlloc(c); if (!p) return false; if (b) { memcpy(p, b, n); free(b); } b = p; cap = c; return true; }
+  void raw(const char* s) { size_t k = strlen(s); if (room(k + 1)) { memcpy(b + n, s, k + 1); n += k; } }
+  void str(const char* s) {
+    raw("\"");
+    for (; *s; s++) {
+      if (!room(8)) return;
+      uint8_t c = *s;
+      if (c == '"' || c == '\\') { b[n++] = '\\'; b[n++] = c; } else if (c == '\n') { b[n++] = '\\'; b[n++] = 'n'; } else if (c >= 0x20) b[n++] = c;
+    }
+    raw("\"");
   }
-  JsonDocument filter; filter["choices"][0]["message"]["content"] = true;
-  JsonDocument resp;
-  DeserializationError de = deserializeJson(resp, http.getStream(), DeserializationOption::Filter(filter));
-  http.end();
-  const char* ans = resp["choices"][0]["message"]["content"] | "";
-  if (de || !*ans) { fail("Empty answer"); return; }
-  String a = ans; a.trim();
-  if (a.length() > 900) a = a.substring(0, 900) + "...";
-  push(false, a);
-  st = AI_DONE;
+};
+
+static const struct { int tokens; const char* say; } STYLE[3] = {
+  {260, "Answer very briefly: 1-3 short sentences, at most 250 characters."},
+  {500, "Answer briefly, at most 600 characters."},
+  {1300, "Answer in detail but compactly, at most 2200 characters."}};
+
+static bool buildBody(Job& j) {
+  Out o; char b[160]; const auto& sty = STYLE[vs.aiStyle > 2 ? 0 : vs.aiStyle];
+  o.raw("{\"model\":"); o.str(curModel()); snprintf(b, sizeof b, ",\"stream\":true,\"max_tokens\":%d,\"messages\":[{\"role\":\"system\",\"content\":", sty.tokens + 200); o.raw(b);
+  String sys = "You are a friendly assistant inside GameOS, an OS for a tiny handheld console with a 128x64 screen. ";
+  sys += sty.say;
+  sys += " Plain text only: no markdown, no tables, no emoji. Reply in the user's language (if it is Ukrainian, reply in Ukrainian). "
+         "For math write formulas in simple LaTeX without dollar signs: \\frac{a}{b}, x^{2}, x_{1}, \\sqrt{x}, \\cdot. When solving, put each step on its own line.";
+  if (netTimeValid()) { time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); static const char* const WD[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};   // strftime() важить 3 КБ швидкої пам'яті
+    snprintf(b, sizeof b, " Now it is %s, %d-%02d-%02d %02d:%02d.", WD[tm.tm_wday % 7], tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min); sys += b; }
+  o.str(sys.c_str()); o.raw("}");
+  for (int i = max(0, nMsg - (HAS_PSRAM ? 12 : 6)); i < nMsg; i++) { o.raw(at(curChat, i).me ? ",{\"role\":\"user\",\"content\":" : ",{\"role\":\"assistant\",\"content\":"); o.str(at(curChat, i).text); o.raw("}"); }
+  o.raw("]}");
+  j.body = o.b; j.len = o.n;
+  return o.b && o.n + 1 <= o.cap;
+}
+
+// Читання відповіді: HTTP/1.1 із chunked-передачею, рядок за рядком
+struct Reader {
+  WiFiClientSecure& c; bool chunked = false; int32_t left = -1; bool end = false; uint32_t t0 = millis();
+  uint8_t buf[512]; int have = 0, pos = 0;
+  Reader(WiFiClientSecure& cl) : c(cl) {}
+  int rawByte() {
+    while (pos >= have) {
+      if (stopReq || millis() - t0 > 45000) return -1;
+      int a = c.available();
+      if (a > 0) { have = c.read(buf, min(a, (int)sizeof buf)); pos = 0; if (have <= 0) { have = 0; return -1; } break; }
+      if (!c.connected()) return -1;
+      vTaskDelay(pdMS_TO_TICKS(8));
+    }
+    return buf[pos++];
+  }
+  int rawLine(char* o, int cap) { int n = 0; for (;;) { int v = rawByte(); if (v < 0) return n ? n : -1; if (v == '\n') break; if (v != '\r' && n < cap - 1) o[n++] = v; } o[n] = 0; return n; }
+  int byte() {
+    if (end) return -1;
+    if (chunked && left <= 0) {
+      char h[24]; if (left == 0) rawLine(h, sizeof h);     // кінець попереднього шматка
+      if (rawLine(h, sizeof h) < 0) { end = true; return -1; }
+      left = strtol(h, nullptr, 16); if (left <= 0) { end = true; return -1; }
+    }
+    if (!chunked && left == 0) { end = true; return -1; }
+    int v = rawByte(); if (v < 0) { end = true; return -1; }
+    if (left > 0) left--;
+    return v;
+  }
+  int line(char* o, int cap) { int n = 0; for (;;) { int v = byte(); if (v < 0) { o[n] = 0; return n ? n : -1; } if (v == '\n') break; if (v != '\r' && n < cap - 1) o[n++] = v; } o[n] = 0; return n; }
+};
+
+// Повертає код HTTP; < 0 — мережа. Усі важкі об'єкти живуть лише тут і звільняються при виході.
+static int request(const Job& j) {
+  const Prov& p = PROV[j.prov];
+  WiFiClientSecure tls; tls.setInsecure(); tls.setTimeout(15); tls.setHandshakeTimeout(15);
+  if (!tls.connect(p.host, 443, 12000)) return -1;
+  { String h; h.reserve(400);
+    h = String("POST ") + p.path + " HTTP/1.1\r\nHost: " + p.host + "\r\nUser-Agent: GameOS\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + String(j.len) + "\r\n";
+    if (j.key.length()) h += "Authorization: Bearer " + j.key + "\r\n";
+    h += "\r\n"; tls.print(h); }
+  for (size_t s = 0; s < j.len;) { int k = tls.write((const uint8_t*)j.body + s, min((size_t)1024, j.len - s)); if (k <= 0) return -2; s += k; }
+  std::unique_ptr<Reader> r(new (std::nothrow) Reader(tls)); if (!r) return -3;
+  const int CAP = HAS_PSRAM ? 8192 : 2048; std::unique_ptr<char, void (*)(void*)> lb((char*)bigAlloc(CAP), free); char* l = lb.get(); if (!l) return -3;
+  if (r->rawLine(l, CAP) < 12) return -4;
+  int code = atoi(l + 9); bool sse = false;
+  while (r->rawLine(l, CAP) > 0) {
+    for (char* q = l; *q && *q != ':'; q++) *q = tolower(*q);
+    if (!strncmp(l, "transfer-encoding:", 18) && strstr(l, "chunked")) r->chunked = true;
+    else if (!strncmp(l, "content-length:", 15)) r->left = atoi(l + 15);
+    else if (!strncmp(l, "content-type:", 13) && strstr(l, "event-stream")) sse = true;
+  }
+  if (code != 200) return code;
+  if (!sse) {                                             // сервіс не вміє потоком — уся відповідь одразу
+    int n = 0; for (int v; n < CAP - 1 && (v = r->byte()) >= 0;) l[n++] = v; l[n] = 0;
+    JsonDocument flt; flt["choices"][0]["message"]["content"] = true; JsonDocument d;
+    if (!deserializeJson(d, (const char*)l, DeserializationOption::Filter(flt))) liveAdd(d["choices"][0]["message"]["content"] | "");
+    return 200;
+  }
+  JsonDocument flt; flt["choices"][0]["delta"]["content"] = true; flt["error"]["message"] = true;
+  while (!stopReq && r->line(l, CAP) >= 0) {
+    if (strncmp(l, "data:", 5)) continue;
+    const char* d = l + 5; while (*d == ' ') d++;
+    if (!strncmp(d, "[DONE]", 6)) break;
+    JsonDocument doc; if (deserializeJson(doc, d, DeserializationOption::Filter(flt))) continue;
+    if (doc["error"]["message"].is<const char*>() && !liveLen) return 500;
+    liveAdd(doc["choices"][0]["delta"]["content"] | "");
+    if (liveLen >= AI_TEXT - 4) break;
+  }
+  return 200;
+}
+
+static void work(Job* j) {
+  int code = 0;
+  for (int tr = 0; tr < 3 && !stopReq; tr++) {
+    code = request(*j);
+    if (liveLen || code == 200 || code == 400 || code == 401 || code == 403 || code == 404) break;
+    if (code == 429 && j->prov != AP_FREE) break;
+    for (int k = 0; k < (code == 429 ? 25 : 8) && !stopReq; k++) vTaskDelay(pdMS_TO_TICKS(100));   // безкоштовний сервіс відповідає по одному запиту — трохи чекаємо
+  }
+  if (!liveLen && !stopReq && code != 200) {
+    char e[48];
+    switch (code) {
+      case 401: case 403: strcpy(e, "Wrong key: check Keys"); break;
+      case 402: strcpy(e, "No credits left on this key"); break;
+      case 404: case 400: strcpy(e, "Model is not available"); break;
+      case 429: strcpy(e, "Too many requests, wait a bit"); break;
+      case -1: strcpy(e, "Can't reach the server"); break;
+      case -3: strcpy(e, "Not enough memory"); break;
+      default: if (code < 0) strcpy(e, "Connection was lost"); else snprintf(e, sizeof e, "Server error %d", code);
+    }
+    failMsg(e);
+  }
+}
+static void worker(void* arg) {
+  Job* j = (Job*)arg;
+  work(j);                                                // тут живуть TLS, JSON, рядки — і зникають до видалення задачі
+  free(j->body); delete j;
+  workDone = true;
   vTaskDelete(nullptr);
 }
 
-AiState aiState() { persistTick(); return st; }
-void aiAsk(const char* text) {
-  if (st == AI_BUSY) return;
-  push(true, text);
-  if (WiFi.status() != WL_CONNECTED) { strlcpy(err, "Connect to Wi-Fi first", sizeof err); st = AI_ERROR; return; }
-  st = AI_BUSY;
-  // TLS потребує великих суцільних блоків пам'яті. Якщо їх мало, а Bluetooth увімкнений і ні з чим
-  // не з'єднаний — вимикаємо його (звільняє десятки КБ) і пробуємо ще раз.
+static void askNow() {
+  err[0] = 0; workFail = workDone = stopReq = false;
+  AiProv p = curProv();
+  auto no = [](const char* e) { strlcpy(err, e, sizeof err); st = AI_ERROR; };
+  if (aiNeedsKey(p) && !aiHasKey(p)) return no("Free key needed: open Keys");
+  if (WiFi.status() != WL_CONNECTED) return no("Connect to Wi-Fi first");
+  if (!liveInit()) return no("Not enough memory");
+#if !HAS_PSRAM
+  // Без PSRAM захищеному з'єднанню потрібен великий суцільний блок: якщо Bluetooth ні з чим не з'єднаний — вимикаємо його
   extern bool btEnabled(); extern bool btConnected(); extern void btSetEnabled(bool on);
-  if (ESP.getMaxAllocHeap() < 52000 && btEnabled() && !btConnected()) btSetEnabled(false);
-  BaseType_t ok = xTaskCreatePinnedToCore(worker, "ai", 12288, nullptr, 1, nullptr, 0);
-  if (ok != pdPASS && btEnabled() && !btConnected()) { btSetEnabled(false); ok = xTaskCreatePinnedToCore(worker, "ai", 12288, nullptr, 1, nullptr, 0); }
-  if (ok != pdPASS) { snprintf(err, sizeof err, "Low memory (%uK free)", (unsigned)(ESP.getMaxAllocHeap() / 1024)); st = AI_ERROR; }
+  if (ESP.getMaxAllocHeap() < 52000 && btEnabled() && !btConnected()) { btSetEnabled(false); extern bool bleStackUp(); for (int i = 0; i < 75 && bleStackUp(); i++) delay(20); }   // вимкнення йде у фоні: чекаємо, поки звільниться пам'ять
+  if (ESP.getMaxAllocHeap() < 40000) return no("Low memory: turn off Bluetooth");
+#endif
+  Job* j = new (std::nothrow) Job(); if (!j) return no("Not enough memory");
+  j->prov = p; j->key = aiGetKey(p); j->body = nullptr;
+  if (!buildBody(*j)) { free(j->body); delete j; return no("Not enough memory"); }
+  st = AI_BUSY;
+  if (xTaskCreatePinnedToCore(worker, "ai", 9216, j, 1, nullptr, 0) != pdPASS) { free(j->body); delete j; no("Not enough memory"); }
+}
+AiState aiState() {
+  chatsLoad();
+  if (st == AI_BUSY && workDone) finish();
+  if (dirtyChats && st != AI_BUSY && millis() - dirtyT > 1500) chatsSave();
+  return st;
 }
 #else
-// Емулятор: «ШІ» відповідає за секунду
-static uint32_t askT = 0;
-void aiAsk(const char* text) { push(true, text); st = AI_BUSY; askT = millis(); }
+// Емулятор: «ШІ» друкує відповідь по словах
+static uint32_t askT = 0; static char fake[400];
+static void askNow() {
+  err[0] = 0; workFail = workDone = stopReq = false; liveInit(); st = AI_BUSY; askT = millis();
+  if (aiNeedsKey(curProv()) && !aiHasKey(curProv())) { strlcpy(err, "Free key needed: open Keys", sizeof err); st = AI_ERROR; return; }
+  const char* q = nMsg ? at(curChat, nMsg - 1).text : "";
+  if (strstr(q, "math")) strcpy(fake, "Розв'яжемо:\nx^{2} - 5x + 6 = 0\nD = 25 - 24 = 1\nx_{1} = \\frac{5 + 1}{2} = 3\nx_{2} = \\frac{5 - 1}{2} = 2");
+  else snprintf(fake, sizeof fake, "Привіт! Я %s всередині GameOS. Небо блакитне, бо повітря розсіює синє світло сильніше за червоне. Питай ще!", aiBot(vs.aiBot).name);
+}
 AiState aiState() {
-  persistTick();
-  if (st == AI_BUSY && millis() - askT > 1200) {
-    char b[200]; snprintf(b, sizeof b, "Привіт! Я %s всередині GameOS. Питай про що завгодно — відповім коротко і по суті.", aiBot(vs.aiBot).name);
-    push(false, b); st = AI_DONE;
+  chatsLoad();
+  if (st == AI_BUSY) {
+    uint32_t e = millis() - askT; size_t n = strlen(fake), k = e < 900 ? 0 : (e - 900) / 14; if (k > n) k = n;
+    while (k && (fake[k] & 0xC0) == 0x80) k--;
+    memcpy(live, fake, k); live[k] = 0; liveLen = k;
+    if (k >= n || stopReq) finish();
   }
+  if (dirtyChats && st != AI_BUSY && millis() - dirtyT > 1500) chatsSave();
   return st;
 }
 #endif
+
+void aiAsk(const char* text) { if (st == AI_BUSY || !*text) return; push(true, text); askNow(); }
+void aiRetry() {
+  if (st == AI_BUSY || !aiCount()) return;
+  if (!at(curChat, nMsg - 1).me) { free(at(curChat, nMsg - 1).text); at(curChat, nMsg - 1).text = nullptr; nMsg--; }   // стару відповідь замінить нова
+  if (nMsg) askNow();
+}

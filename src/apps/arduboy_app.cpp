@@ -10,6 +10,8 @@
 // часу (рівно 16 МГц), а ядро 1 лише виводить готові кадри на екран — тож відправка кадру
 // по I2C більше не гальмує гру, і темп ідентичний справжньому Arduboy.
 #include "../voltix.h"
+#include "../system/board.h"
+#include "../system/promicro.h"
 #pragma GCC optimize("O2")             // гарячий цикл інтерпретатора — найшвидший код
 // У IRAM лежить лише runCycles (зібраний з -Os, ~7 КБ) — без промахів кешу флешу. Якщо лінкер скаже
 // «iram0_0_seg overflowed» — додайте у build_flags: -DARDUBOY_NO_IRAM
@@ -236,24 +238,33 @@ static void cpuReset() {
 }
 
 // ═══════════════════════════ Застосунок ═════════════════════════════════════
-static char files[16][32]; static int nFiles = 0;
+#if HAS_PSRAM
+#define AB_FILES 60
+#else
+#define AB_FILES 20
+#endif
+struct GameFile { char name[FS_NAME]; bool save; };           // save — поруч лежить збереження (.eep)
+static GameFile* files = nullptr; static int nFiles = 0;
 static UiList listL;
 static bool running = false, paused = false;
-static char gamePath[48], eepPath[48];
+static char gamePath[FS_PATH], eepPath[FS_PATH], pendingPath[FS_PATH] = "";
+static bool chip = false; static uint32_t chipT = 0, chipFrameT = 0; static float chipBar = 0;   // гра на справжньому Pro Micro
 static uint32_t lastT = 0, abHold = 0, sndT = 0;
-static int pauseSel = 0;
-static bool renaming = false; static char newName[28];
+static bool renaming = false; static char newName[FS_NAME];
 
 static void scanFiles() {
   nFiles = 0;
+  if (!files) files = (GameFile*)bigCalloc(sizeof(GameFile) * AB_FILES);
   LittleFS.mkdir("/arduboy");
   File dir = LittleFS.open("/arduboy");
-  if (!dir) return;
-  for (File f = dir.openNextFile(); f && nFiles < 16; f = dir.openNextFile()) {
+  if (!dir || !files) return;
+  for (File f = dir.openNextFile(); f && nFiles < AB_FILES; f = dir.openNextFile()) {
     const char* n = f.name(); const char* base = strrchr(n, '/'); base = base ? base + 1 : n;
     size_t l = strlen(base);
-    if (l > 4 && !strcasecmp(base + l - 4, ".hex")) strlcpy(files[nFiles++], base, sizeof files[0]);
+    if (l > 4 && l < sizeof files[0].name && !strcasecmp(base + l - 4, ".hex")) { strcpy(files[nFiles].name, base); files[nFiles].save = false; nFiles++; }
   }
+  for (int i = 1; i < nFiles; i++) for (int j = i; j > 0 && strcasecmp(files[j].name, files[j - 1].name) < 0; j--) std::swap(files[j], files[j - 1]);
+  for (int i = 0; i < nFiles; i++) { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[i].name); strcpy(p + strlen(p) - 4, ".eep"); files[i].save = LittleFS.exists(p); }
 }
 
 static void saveEep() {
@@ -269,12 +280,11 @@ static void freeAll() {
   running = false; audioHold(0);
 }
 
-static bool startGame(int i) {
+static bool startEmu() {
   if (!flash) flash = (uint8_t*)malloc(32768);
   if (!ram) ram = (uint8_t*)malloc(RAMSZ);
   if (!eep) eep = (uint8_t*)malloc(1024);
   if (!flash || !ram || !eep) { freeAll(); uiToast("Not enough memory", ICON_EMU); return false; }
-  snprintf(gamePath, sizeof gamePath, "/arduboy/%s", files[i]);
   strlcpy(eepPath, gamePath, sizeof eepPath); strcpy(eepPath + strlen(eepPath) - 4, ".eep");
   if (!loadHex(gamePath)) { freeAll(); uiToast("Bad .hex file", ICON_EMU); return false; }
   memset(eep, 0xFF, 1024);
@@ -285,6 +295,14 @@ static bool startGame(int i) {
   u8g2.clearBuffer(); u8g2.sendBuffer();
   emuStart();
   return true;
+}
+// Ultra — на справжньому чипі Pro Micro (Settings → Games може повернути емулятор); решта — в емуляторі
+static void startPath(const char* p) {
+  if (p != gamePath) strlcpy(gamePath, p, sizeof gamePath);
+#if HAS_PROMICRO
+  if (vs.padMode == 0) { chip = true; chipT = millis(); chipFrameT = 0; chipBar = 0; abHold = 0; pmStart(gamePath); u8g2.startTransition(1); return; }
+#endif
+  startEmu();
 }
 
 #undef R
@@ -617,33 +635,134 @@ static void runFrame() {
   if (eepDirty && now - eepT > 3000) { eepT = now; saveEep(); }
 }
 
+#if HAS_PROMICRO
+uint8_t keyRemoteMask();                                  // ui.cpp: кнопки з веба, Bluetooth і USB
+static void baseName(char* o, size_t n) { const char* b = strrchr(gamePath, '/'); strlcpy(o, b ? b + 1 : gamePath, n); char* d = strrchr(o, '.'); if (d) *d = 0; }
+
+// Гра «перетікає» з картриджа в чип: біти біжать доріжкою, чип заповнюється
+static void drawFlashing() {
+  uint32_t t = millis(); float p = pmProgress(); animTo(chipBar, p, 0.25f);
+  char n[FS_NAME]; baseName(n, sizeof n);
+  uiHeader(n);
+  u8g2.drawRFrame(12, 18, 24, 22, 3); u8g2.drawBox(16, 21, 16, 9); u8g2.setDrawColor(0); u8g2.drawDisc(24, 25, 2); u8g2.setDrawColor(1);      // картридж
+  for (int k = 0; k < 5; k++) u8g2.drawVLine(16 + k * 4, 33, 5);
+  u8g2.drawFrame(90, 16, 24, 26); for (int k = 0; k < 5; k++) { u8g2.drawHLine(86, 19 + k * 5, 4); u8g2.drawHLine(114, 19 + k * 5, 4); }     // чип
+  int h = (int)(chipBar * 22); if (h > 0) u8g2.drawBox(92, 40 - h, 20, h);
+  if (h > 1 && h < 22) for (int x = 0; x < 20; x++) if (sinf(x * 0.7f + t / 90.0f) > 0.2f) u8g2.drawPixel(92 + x, 39 - h);                    // хвиля на поверхні
+  for (int k = 0; k < 7; k++) { int x = 40 + ((k * 7 + t / 22) % 46); u8g2.drawBox(x, 24 + ((k * 5) % 11), 2, 2); }
+  u8g2.setFont(UI_FONT); uiCenterStr(54, pmPhase());
+  uiBar(24, 58, 80, 5, chipBar);
+}
+
+static uint8_t chipFb[1024];                              // останній кадр гри: на паузі він лишається на екрані
+static bool chipWake = false;                             // «Resume» вибрано: чекаємо, доки меню заїде, а кнопки відпустять
+static void chipLeave(const char* msg) {                  // зберегти прогрес і вимкнути чип
+  u8g2.clearBuffer(); uiHeader("Arduboy"); u8g2.setFont(UI_FONT); uiCenterStr(38, msg); u8g2.sendBuffer();
+  pmStop(); chip = false; chipWake = false; uiMenuClose(); keyConsumeAll(); scanFiles(); u8g2.startTransition(-1);
+}
+static void chipPauseMenu() { chipWake = false; uiMenuOpen(0, "Paused"); }
+
+static void runChip() {
+  PmState st = pmState();
+  if (st == PM_BUSY) {
+    if (keyPressed(BTN_B)) { pmStop(); audioEvent(SND_BACK); uiToast("Cancelled"); }
+    u8g2.clearBuffer(); u8g2.setFontMode(1); drawFlashing(); u8g2.sendBuffer();
+    return;
+  }
+  if (st == PM_RUNNING) {
+    if (!chipFrameT) { chipFrameT = millis(); abHold = 0; memset(chipFb, 0, sizeof chipFb); uiToast(pmCanPause() ? "Hold A+B: pause" : "Hold A+B: exit", nullptr, 1800); keyConsumeAll(); }
+    pmMirrorKeys(keyRemoteMask());
+    if (pmWaitFrame(chipFb, 30)) chipFrameT = millis();
+    memcpy(u8g2.getBufferPtr(), chipFb, 1024);
+    if (millis() - chipFrameT > 3000) {                   // чип мовчить: не гра або щось із шиною
+      u8g2.clearBuffer(); uiHeader("Arduboy");
+      u8g2.setFont(UI_FONT); uiCenterStr(32, "No picture from the game"); uiCenterStr(44, "A+B: exit");
+    }
+    if (keyRawDown(BTN_A) && keyRawDown(BTN_B)) {
+      if (!abHold) abHold = millis();
+      uint32_t h = millis() - abHold;
+      if (h > 250) {
+        float p = (h - 250) / 700.0f;
+        uiHoldShow(p, pmCanPause() ? "Pause" : "Exit game");
+        if (p >= 1) {
+          abHold = 0; keyConsumeAll();
+          if (pmPause()) { chipPauseMenu(); return; }     // гра завмерла; меню малюємо вже поверх її останнього кадру
+          audioEvent(SND_BACK); chipLeave("Saving progress..."); return;
+        }
+      }
+    } else abHold = 0;
+    u8g2.sendBuffer();
+    return;
+  }
+  if (st == PM_PAUSED) {
+    static const UiMenuItem M[5] = {{"Resume", nullptr}, {"Leave", "asleep"}, {"Screenshot", nullptr}, {"Restart", nullptr}, {"Save+quit", nullptr}};
+    memcpy(u8g2.getBufferPtr(), chipFb, 1024); u8g2.setFontMode(1);
+    if (chipWake) {                                       // A, якою вибрали пункт, гра побачити не повинна: кнопки спільні
+      bool any = false; for (uint8_t k : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}) any |= keyRawDown(k);
+      if (!any && !uiMenuActive()) { chipWake = false; chipFrameT = millis(); pmResume(); return; }
+    } else if (!uiMenuActive()) { chipPauseMenu(); }
+    int r = uiMenuRun(M, 5);
+    if (!chipWake) switch (r) {
+      case 0: case -2: chipWake = true; uiMenuClose(); break;
+      case 1: uiMenuClose(); chip = false; keyConsumeAll(); scanFiles(); u8g2.startTransition(-1); uiToast("Asleep: open to go on"); return;
+      case 2: { char n[FS_NAME]; baseName(n, sizeof n); uiScreenshot(n, chipFb); break; }
+      case 3: uiMenuClose(); pmRestart(); chipFrameT = 0; keyConsumeAll(); return;
+      case 4: chipLeave("Saving progress..."); return;
+    }
+    u8g2.sendBuffer();
+    return;
+  }
+  if (st == PM_ERROR) {
+    if (keyPressed(BTN_A)) { pmStop(); chip = false; startEmu(); keyConsumeAll(); return; }
+    if (keyPressed(BTN_B)) { pmStop(); chip = false; audioEvent(SND_BACK); keyConsumeAll(); return; }
+    u8g2.clearBuffer(); uiHeader("Pro Micro");
+    u8g2.drawXBM(56, 15, 16, 16, ICON_CHIP);
+    if ((millis() / 400) & 1) { u8g2.drawLine(76, 16, 82, 22); u8g2.drawLine(82, 16, 76, 22); }
+    u8g2.setFont(UI_FONT); uiCenterStr(43, pmError());
+    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(54, "A: play in the emulator"); uiCenterStr(62, "B: back");
+    u8g2.sendBuffer();
+    return;
+  }
+  chip = false; keyConsumeAll(); scanFiles();
+}
+#endif
+
+// Запустити гру з іншого екрана (Files)
+void arduboyOpen(const char* path) { strlcpy(pendingPath, path, sizeof pendingPath); navGo(MODE_ARDUBOY); }
+// Екран Arduboy покинули посеред гри (будильник, веб-меню): гра не має малювати поверх іншого екрана
+void arduboyService() {
+  if (currentMode == MODE_ARDUBOY) return;
+  if (running && !paused) { emuStop(); audioHold(0); saveEep(); paused = true; }
+#if HAS_PROMICRO
+  if (chip && !pmPause() && pmState() != PM_PAUSED) { pmStop(); chip = false; }     // повернуться — побачать меню паузи
+#endif
+}
+
+static char emuInfo[8];
 void appArduboyRun() {
-  if (navJustEntered()) { scanFiles(); listL = UiList(); renaming = false; }
+  if (navJustEntered()) {
+    scanFiles(); listL = UiList(); renaming = false;
+    if (pendingPath[0]) { if (running) freeAll(); char p[FS_PATH]; strcpy(p, pendingPath); pendingPath[0] = 0; startPath(p); }
+  }
+#if HAS_PROMICRO
+  if (chip) { runChip(); return; }
+#endif
   if (running) {
     // утримати A + B півтори секунди — меню паузи
     if (!paused) {
-      if (keyRawDown(BTN_A) && keyRawDown(BTN_B)) { if (!abHold) abHold = millis(); else if (millis() - abHold > 1500) { emuStop(); memcpy(u8g2.getBufferPtr(), front, 1024); paused = true; pauseSel = 0; audioHold(0); keyConsumeAll(); abHold = 0; } }
+      if (keyRawDown(BTN_A) && keyRawDown(BTN_B)) { if (!abHold) abHold = millis(); else if (millis() - abHold > 1500) { emuStop(); memcpy(u8g2.getBufferPtr(), front, 1024); paused = true; audioHold(0); keyConsumeAll(); abHold = 0; } }
       else abHold = 0;
       if (!paused) { runFrame(); return; }
     }
-    if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) { pauseSel = (pauseSel + (keyPressed(BTN_DOWN) ? 1 : 2)) % 3; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_B)) { paused = false; emuStart(); keyConsumeAll(); return; }
-    if (keyPressed(BTN_A)) {
-      audioEvent(SND_SELECT); keyConsumeAll();
-      if (pauseSel == 0) { paused = false; emuStart(); }
-      else if (pauseSel == 1) { saveEep(); cpuReset(); paused = false; emuStart(); }
-      else { freeAll(); u8g2.startTransition(-1); }
-      return;
-    }
-    // вікно паузи поверх замороженого кадру гри
-    u8g2.setDrawColor(0); u8g2.drawRBox(24, 10, 80, 46, 5); u8g2.setDrawColor(1); u8g2.drawRFrame(24, 10, 80, 46, 5);
-    u8g2.setFont(UI_FONT); uiCenterStr(21, "Paused");
-    { char sp[40]; snprintf(sp, sizeof sp, "%u%% cpu%u%% %ufps %ums io%uk", (unsigned)emuSpeedPct, (unsigned)emuRunPct, (unsigned)dispFps, (unsigned)(dispMsX10 / 10), (unsigned)(ioRate / 1000)); u8g2.setFont(u8g2_font_4x6_tf); u8g2.setDrawColor(0); u8g2.drawBox(0, 57, 128, 7); u8g2.setDrawColor(1); u8g2.drawStr(64 - u8g2.getStrWidth(sp) / 2, 63, sp); u8g2.setFont(UI_FONT); }
-    static const char* const P[3] = {"Resume", "Restart", "Exit"};
-    for (int i = 0; i < 3; i++) {
-      if (i == pauseSel) { u8g2.drawRBox(30, 24 + i * 10, 68, 10, 2); u8g2.setDrawColor(0); }
-      uiCenterStr(32 + i * 10, P[i]); u8g2.setDrawColor(1);
-    }
+    static const UiMenuItem M[5] = {{"Resume", nullptr}, {"Screenshot", nullptr}, {"Restart", nullptr}, {"Speed", emuInfo}, {"Save+quit", nullptr}};
+    snprintf(emuInfo, sizeof emuInfo, "%u%%", (unsigned)emuSpeedPct);
+    memcpy(u8g2.getBufferPtr(), front, 1024); u8g2.setFontMode(1);
+    if (!uiMenuActive()) uiMenuOpen(0, "Paused");
+    int r = uiMenuRun(M, 5);
+    if (r == 0 || r == -2) { uiMenuClose(); keyConsumeAll(); paused = false; emuStart(); return; }
+    if (r == 1) { const char* b = strrchr(gamePath, '/'); char n[FS_NAME]; strlcpy(n, b ? b + 1 : gamePath, sizeof n); if (char* d = strrchr(n, '.')) *d = 0; uiScreenshot(n, front); }
+    if (r == 2) { uiMenuClose(); keyConsumeAll(); saveEep(); cpuReset(); paused = false; emuStart(); return; }
+    if (r == 4) { uiMenuClose(); keyConsumeAll(); freeAll(); u8g2.startTransition(-1); return; }
     u8g2.sendBuffer();
     return;
   }
@@ -651,9 +770,12 @@ void appArduboyRun() {
     KbResult r = kbRun();
     if (r == KB_DONE && newName[0]) {
       // перейменувати .hex і збереження .eep разом
-      char from[48], to[64]; snprintf(from, sizeof from, "/arduboy/%s", files[listL.idx]);
+      char from[FS_PATH], to[FS_PATH]; snprintf(from, sizeof from, "/arduboy/%s", files[listL.idx].name);
       for (char* c = newName; *c; c++) if (*c == '/' || *c == '\\') *c = '_';
       snprintf(to, sizeof to, "/arduboy/%s.hex", newName);
+#if HAS_PROMICRO
+      if (pmHolds(from)) pmStop();                        // спершу зберегти прогрес під старою назвою
+#endif
       if (LittleFS.rename(from, to)) {
         strcpy(from + strlen(from) - 4, ".eep"); strcpy(to + strlen(to) - 4, ".eep");
         if (LittleFS.exists(from)) LittleFS.rename(from, to);
@@ -668,9 +790,9 @@ void appArduboyRun() {
   uiListInput(listL);
   bool fired = false; float h = nFiles ? uiHold(BTN_A, 700, fired) : 0;
   if (h > 0.25f) uiHoldShow(h, "Hold A: Rename");
-  if (fired) { strlcpy(newName, files[listL.idx], sizeof newName); newName[strlen(newName) - 4] = 0; kbOpen("Game name", newName, sizeof newName, false); renaming = true; return; }
+  if (fired) { strlcpy(newName, files[listL.idx].name, sizeof newName); if (char* d = strrchr(newName, '.')) *d = 0; kbOpen("Game name", newName, sizeof newName); renaming = true; return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
-  if ((keyTapped(BTN_A, 650) || keyPressed(BTN_RIGHT)) && nFiles) { audioEvent(SND_SELECT); keyConsumeAll(); startGame(listL.idx); return; }
+  if ((keyTapped(BTN_A, 650) || keyPressed(BTN_RIGHT)) && nFiles) { audioEvent(SND_SELECT); keyConsumeAll(); { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[listL.idx].name); startPath(p); } return; }
   u8g2.clearBuffer();
   uiHeader("Arduboy");
   if (!nFiles) {
@@ -680,14 +802,25 @@ void appArduboyRun() {
     uiCenterStr(51, "upload .hex files to /arduboy");
     uiCenterStr(59, "(web menu -> Files)");
   } else {
-    uiListDraw(listL, [](int i, int y, bool, void*) {
+    uiListDraw(listL, [](int i, int y, bool sel, void*) {
       u8g2.drawXBM(4, y, 16, 16, ICON_ARDUBOY);           // один значок для всіх ігор Arduboy
       u8g2.setFont(UI_FONT);
-      char n[32]; strlcpy(n, files[i], sizeof n); n[strlen(n) - 4] = 0;
-      uiTextFit(26, y + 11, n, 92);
+      char n[FS_NAME]; strlcpy(n, files[i].name, sizeof n); n[strlen(n) - 4] = 0;
+      const char* mark = files[i].save ? "save" : nullptr;
+#if HAS_PROMICRO
+      char full[FS_PATH]; snprintf(full, sizeof full, "/arduboy/%s", files[i].name);
+      if (pmHolds(full)) mark = "zzz";
+#endif
+      uiTextRow(26, y + 11, n, mark ? 76 : 92, sel);
+      if (mark) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(103, y + 11, mark); }
     });
     u8g2.setFont(u8g2_font_4x6_tf);
   }
   u8g2.sendBuffer();
 }
-bool arduboyRunning() { return running && !paused; }
+bool arduboyRunning() {
+#if HAS_PROMICRO
+  if (chip && pmState() == PM_RUNNING) return true;
+#endif
+  return running && !paused;
+}

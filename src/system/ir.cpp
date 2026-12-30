@@ -4,6 +4,7 @@
 #include <IRremoteESP8266.h>
 #include <IRrecv.h>
 #include <IRutils.h>
+#include <memory>
 #include <esp_task_wdt.h>
 
 extern uint8_t irPin, irRxPin;
@@ -160,8 +161,8 @@ bool irSendSignal(const char* path, const IrSignal& s) {
 }
 
 bool irPlayFile(const char* path) {
-  static IrSignal sig[48];
-  int n = irLoadRemote(path, sig, 48);
+  std::unique_ptr<IrSignal[]> sig(new (std::nothrow) IrSignal[48]); if (!sig) return false;   // 2.7 КБ лише на час роботи
+  int n = irLoadRemote(path, sig.get(), 48);
   bool ok = n > 0;
   for (int i = 0; i < n; i++) { ok &= irSendSignal(path, sig[i]); delay(80); esp_task_wdt_reset(); }
   return ok;

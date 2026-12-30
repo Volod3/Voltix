@@ -14,7 +14,7 @@
 
 static String* L = nullptr;
 static int nL = 0;
-static char path[96];
+static char path[FS_PATH];
 static bool dirty = false, closed = false, menuOn = false, typing = false, insertAfterType = false;
 static UiList lineL, menuL;
 static char buf[ED_LINE_CAP];
@@ -38,7 +38,7 @@ static void deleteLine(int at) {
 static bool save() {
   // пишемо у тимчасовий файл, потім підміняємо — обрив живлення не знищить оригінал
   uint32_t need = 0; for (int i = 0; i < nL; i++) need += L[i].length() + 1;
-  if (LittleFS.totalBytes() - LittleFS.usedBytes() < need + 4096) { uiToast("Storage full", ICON_TEXT); audioEvent(SND_ERROR); return false; }
+  if (fsFreeCached() < need + 4096) { uiToast("Storage full", ICON_TEXT); audioEvent(SND_ERROR); return false; }
   const char* tmp = "/_edit.tmp";
   File f = LittleFS.open(tmp, "w");
   if (!f) { uiToast("Cannot write", ICON_TEXT); audioEvent(SND_ERROR); return false; }
@@ -111,7 +111,8 @@ static void startEdit(bool afterInsert) {
   strlcpy(buf, L[lineL.idx].c_str(), sizeof buf);
   char t[20]; snprintf(t, sizeof t, "Line %d", lineL.idx + 1);
   insertAfterType = afterInsert;
-  kbOpen(t, buf, sizeof buf);
+  const char* e = strrchr(path, '.');                      // підказки слів — для звичайного тексту, не для .ini/.json
+  kbOpen(t, buf, sizeof buf, e && (!strcasecmp(e, ".txt") || !strcasecmp(e, ".md")) ? KB_SMART : KB_PLAIN);
   typing = true;
 }
 

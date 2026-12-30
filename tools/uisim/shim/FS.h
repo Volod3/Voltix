@@ -24,6 +24,7 @@ class File {
   size_t size() { if (!f) return 0; long p = ftell(f); fseek(f, 0, SEEK_END); long e = ftell(f); fseek(f, p, SEEK_SET); return e; }
   size_t position() { return f ? ftell(f) : 0; }
   bool seek(size_t p) { return f && fseek(f, p, SEEK_SET) == 0; }
+  size_t readBytesUntil(char t, char* b, size_t n) { size_t k = 0; int c; while (f && k < n && (c = fgetc(f)) != EOF && c != t) b[k++] = (char)c; return k; }
   String readStringUntil(char t) { std::string r; int c; while (f && (c = fgetc(f)) != EOF && c != t) r += (char)c; return String(r); }
   void close() { if (f) fclose(f); if (d) closedir(d); f = nullptr; d = nullptr; }
   bool isDirectory() const { return dir; }

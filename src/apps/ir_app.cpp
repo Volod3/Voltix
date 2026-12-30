@@ -38,9 +38,9 @@ static void drawTxAnim(int cx, int cy, uint32_t since) {
 }
 
 // ═══════════════════════════ Пульти ══════════════════════════════════════════
-static char files[24][32]; static int nFiles = 0;
+static char files[24][FS_NAME]; static int nFiles = 0;
 static UiList fileL, btnL;
-static char curFile[48] = "";
+static char curFile[FS_PATH] = "";
 static IrSignal sigs[48]; static int nSigs = 0;
 static uint32_t sentT = 0; static int sentIdx = -1;
 
@@ -55,15 +55,15 @@ static void scanFiles() {
   }
 }
 
-static void fileItem(int i, int y, bool, void*) {
+static void fileItem(int i, int y, bool sel, void*) {
   u8g2.drawXBM(2, y + 1, 16, 16, ICON_REMOTE);
-  char n[32]; strlcpy(n, files[i], sizeof n); n[strlen(n) - 3] = 0;
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic); uiTextFit(22, y + 12, n, 98);
+  char n[FS_NAME]; strlcpy(n, files[i], sizeof n); n[strlen(n) - 3] = 0;
+  u8g2.setFont(UI_FONT); uiTextRow(22, y + 12, n, 98, sel);
 }
 
 static void btnItem(int i, int y, bool sel, void*) {
   const IrSignal& s = sigs[i];
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic); uiTextFit(4, y + 10, s.name, 70);
+  u8g2.setFont(UI_FONT); uiTextRow(4, y + 10, s.name, 70, sel);
   u8g2.setFont(u8g2_font_4x6_tf);
   const char* p = s.raw ? "raw" : s.protocol;
   u8g2.drawStr(120 - u8g2.getStrWidth(p), y + 9, p);
@@ -126,7 +126,7 @@ static LState ls;
 static IrCapture cap;
 static UiList pickL;
 static char nameBuf[24], fileBuf[24];
-static char target[48];
+static char target[FS_PATH];
 static bool saveRaw = false;          // зберегти точну форму сигналу замість протоколу (надійніше для рідкісних пультів)
 
 static void waitAnim() {
@@ -144,7 +144,7 @@ static void waitAnim() {
 static void pickItem(int i, int y, bool, void*) {
   u8g2.setFont(u8g2_font_6x12_t_cyrillic);
   if (i == 0) { u8g2.drawStr(4, y + 10, "+ New remote"); return; }
-  char n[32]; strlcpy(n, files[i - 1], sizeof n); n[strlen(n) - 3] = 0;
+  char n[FS_NAME]; strlcpy(n, files[i - 1], sizeof n); n[strlen(n) - 3] = 0;
   uiTextFit(4, y + 10, n, 116);
 }
 

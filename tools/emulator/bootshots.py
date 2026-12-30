@@ -9,7 +9,7 @@ rec = os.path.join(HERE, "build", "boot.rec")
 if os.path.exists(rec): os.remove(rec)
 subprocess.run(["bash", os.path.join(HERE, "build.sh")], check=True, stdout=subprocess.DEVNULL)
 os.environ["EMU_REC"] = rec
-L = ctypes.CDLL(os.path.join(HERE, "build", "libgameos.so"))
+L = ctypes.CDLL(os.path.join(HERE, "build", f"libgameos_{os.environ.get('BOARD', 'ultra')}.so"))
 L.emu_start.argtypes = [ctypes.c_char_p, ctypes.c_int]; L.emu_run.argtypes = [ctypes.c_int]
 data = os.path.join(HERE, "build", "boot_data"); shutil.rmtree(data, ignore_errors=True)
 L.emu_start(data.encode(), 0); L.emu_run(500)

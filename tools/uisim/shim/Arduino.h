@@ -49,6 +49,10 @@ inline void pinMode(int, int) {}
 inline void digitalWrite(int p, int v) { simDigitalWrite(p, v); }
 inline int digitalRead(int p) { return simDigitalRead(p); }
 inline int analogRead(int p) { return simAnalogRead(p); }
+inline uint32_t analogReadMilliVolts(int p) { return simAnalogRead(p) * 3300 / 4095; }
+#ifndef INPUT_PULLDOWN
+#define INPUT_PULLDOWN 9
+#endif
 #define ADC_11db 3
 inline void analogSetAttenuation(int) {}
 inline void analogSetPinAttenuation(int, int) {}

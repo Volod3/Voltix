@@ -1,13 +1,18 @@
 // Voltix — екран акумулятора
 // Акумулятор з «рідиною» і обличчям: настрій залежить від заряду, при зарядці — блискавка.
 // Праворуч: відсоток, напруга, прогноз часу, графік напруги за останню годину.
-// ←/→ — сторінки (стан / цифри / графік), B — назад.
+// ←/→ — сторінки: стан, цифри, графік напруги, на Ultra ще й графік струму. B — назад.
 #include "../voltix.h"
+#include "../system/board.h"
+#include "../system/net.h"
+#include "../system/sleep.h"
 
+float chipTemp(); bool btEnabled();
 static float hist[120];            // напруга кожні 30 с (година)
 static int histN = 0;
 static uint32_t histT = 0;
 static float fillAnim = -1;
+static float amps[120];            // струм у ті самі миті, мА (лише з вимірювачем)
 static int page = 0; static float pageX = 0, pageV = 0;
 
 // Викликається з loop(): збирає історію напруги
@@ -15,12 +20,13 @@ void batteryService() {
   if (histN && millis() - histT < 30000) return;
   histT = millis();
   float v = readBattery();
-  if (histN < 120) hist[histN++] = v;
-  else { memmove(hist, hist + 1, sizeof(float) * 119); hist[119] = v; }
+  if (histN == 120) { memmove(hist, hist + 1, sizeof(float) * 119); memmove(amps, amps + 1, sizeof(float) * 119); histN--; }
+  amps[histN] = powerInfo().mAavg; hist[histN++] = v;
 }
 
 // Заряджається, якщо напруга помітно зростає або вище порогу повного заряду
-bool batteryCharging() {
+bool batteryCharging() { return powerInfo().state == PWR_CHARGING; }
+bool batteryChargingByTrend() {
   if (readBattery() > 4.23f) return true;
   if (histN < 4) return false;
   return hist[histN - 1] - hist[histN - 4] > 0.025f;
@@ -37,8 +43,48 @@ static int minutesLeft() {
   return left > 0 ? (int)left : 0;
 }
 
+// ── Репліки ──────────────────────────────────────────────────────────────────
+// Акумулятор коментує те, що з ним справді відбувається: заряд, навантаження, радіо, температуру.
+static char say[40] = ""; static uint32_t sayT = 0; static bool sayTalk = false;
+static float loadNow() { const PowerInfo& p = powerInfo(); return p.meter && p.state == PWR_BATTERY ? p.mAavg : 0; }
+#define SAY(...) do { static const char* const L[] = {__VA_ARGS__}; for (const char* x : L) if (n < 24) c[n++] = x; } while (0)
+static void sayPick(int pct, bool chg) {
+  const char* c[24]; int n = 0; const PowerInfo& pi = powerInfo(); float l = loadNow();
+  if (chg) SAY("Mmm, fresh electrons!", "Do not unplug me, I am eating", "I feel stronger every minute", "This cable tastes great");
+  else if (pi.state == PWR_PLUGGED) SAY("I am full. Thank you, human", "Living on the wire", "Holiday! The cable does my job");
+  else if (pct >= 90) SAY("Ready for anything!", "Full tank. Where do we go?", "Let us play something");
+  else if (pct >= 70) SAY("Life is good", "Still plenty of juice", "I can do this all day");
+  else if (pct >= 45) SAY("Half full, not half empty", "Going steady", "No worries so far");
+  else if (pct >= 25) SAY("I could use a snack", "A cable would be nice...", "Thinking about dinner");
+  else if (pct >= 10) SAY("Please feed me soon", "I see the bottom from here", "My knees feel weak");
+  else SAY("Zzz... need... power", "Save your game, quickly!", "Tell the cable I loved it");
+  if (l > 180) SAY("Whoa, heavy work today!", "Who is eating so much?", "Slow down, I am sweating");
+  else if (l > 0 && l < 65) SAY("So quiet... I like it", "Just a light breeze");
+  if (!chg && netRadioOn()) SAY("Wi-Fi is always hungry");
+  if (!chg && btEnabled()) SAY("Blue teeth, big appetite");
+  if (powerSaving()) SAY("Saving mode: small steps");
+  if (chipTemp() > 62) SAY("The chip is hot next door");
+  const char* pick = c[random(n)]; for (int k = 0; k < 4 && !strcmp(pick, say); k++) pick = c[random(n)];
+  strlcpy(say, pick, sizeof say); sayT = millis();
+}
+#undef SAY
+// Хмаринка з двома рядками; літери з'являються по одній, хвостик показує на обличчя
+static void drawSay(int x, int y, int w, int pct, bool chg) {
+  if (!sayT || millis() - sayT > 6500) sayPick(pct, chg);
+  int len = strlen(say), vis = min(len, (int)((millis() - sayT) / 45)); sayTalk = vis < len;
+  int cut = len; const int COLS = (w - 6) / 4;
+  if (len > COLS) { cut = COLS; while (cut > 0 && say[cut] != ' ') cut--; if (!cut) cut = COLS; }     // перенос за словами
+  u8g2.drawRFrame(x, y, w, 19, 4);
+  u8g2.setDrawColor(0); u8g2.drawVLine(x, y + 7, 5); u8g2.setDrawColor(1);
+  u8g2.drawLine(x, y + 6, x - 4, y + 9); u8g2.drawLine(x - 4, y + 9, x, y + 12);
+  u8g2.setFont(u8g2_font_4x6_tf); char b[24];
+  strlcpy(b, say, min((int)sizeof b, min(vis, cut) + 1)); u8g2.drawStr(x + 4, y + (cut < len ? 8 : 12), b);
+  if (cut < len && vis > cut) { strlcpy(b, say + cut + 1, min((int)sizeof b, vis - cut)); u8g2.drawStr(x + 4, y + 15, b); }
+}
+
 static void drawFace(int cx, int cy, int pct, bool chg, uint32_t now, bool inv) {
   u8g2.setDrawColor(inv ? 0 : 1);
+  static float look = 0; animTo(look, sayTalk || (now / 2600) % 3 == 0 ? 2.0f : (now / 2600) % 3 == 1 ? 0.0f : -2.0f, 0.18f);     // говорить — дивиться на хмаринку
   bool blink = (now % 3200) < 140;
   if (chg) {                                            // ^ ^ — радіє зарядці
     u8g2.drawLine(cx - 8, cy, cx - 6, cy - 2); u8g2.drawLine(cx - 6, cy - 2, cx - 4, cy);
@@ -48,11 +94,12 @@ static void drawFace(int cx, int cy, int pct, bool chg, uint32_t now, bool inv) 
   } else if (blink) {
     u8g2.drawHLine(cx - 8, cy, 5); u8g2.drawHLine(cx + 4, cy, 5);
   } else {
-    u8g2.drawBox(cx - 7, cy - 2, 3, 4); u8g2.drawBox(cx + 5, cy - 2, 3, 4);
-    if (pct >= 80) { u8g2.setDrawColor(inv ? 1 : 0); u8g2.drawPixel(cx - 6, cy - 2); u8g2.drawPixel(cx + 6, cy - 2); u8g2.setDrawColor(inv ? 0 : 1); }
+    int lk = (int)roundf(look); u8g2.drawBox(cx - 7 + lk, cy - 2, 3, 4); u8g2.drawBox(cx + 5 + lk, cy - 2, 3, 4);
+    if (pct >= 80) { u8g2.setDrawColor(inv ? 1 : 0); u8g2.drawPixel(cx - 6 + lk, cy - 2); u8g2.drawPixel(cx + 6 + lk, cy - 2); u8g2.setDrawColor(inv ? 0 : 1); }
   }
   int my = cy + 7;
-  if (chg || pct >= 80) {                               // широка усмішка
+  if (sayTalk && (now / 110) & 1) u8g2.drawRBox(cx - 3, my - 1, 7, 4, 1);          // рот рухається, поки з'являється текст
+  else if (chg || pct >= 80) {                               // широка усмішка
     u8g2.drawLine(cx - 5, my - 1, cx - 2, my + 2); u8g2.drawHLine(cx - 2, my + 2, 5); u8g2.drawLine(cx + 2, my + 2, cx + 5, my - 1);
   } else if (pct >= 50) {
     u8g2.drawLine(cx - 4, my, cx - 2, my + 1); u8g2.drawHLine(cx - 2, my + 1, 5); u8g2.drawLine(cx + 2, my + 1, cx + 4, my);
@@ -105,7 +152,7 @@ static void drawBatteryBody(int pct, bool chg, uint32_t now) {
       uint32_t ph = (now / 90 + k * 11) % 24;
       if (ph < 8) { int sx = 42 + k * 3, sy = 10 + k * 14; u8g2.drawHLine(sx - ph / 3, sy, 1 + ph / 3 * 2); u8g2.drawVLine(sx, sy - ph / 3, 1 + ph / 3 * 2); }
     }
-  } else if (pct < 25 && pct >= 10) {                   // крапля поту стікає
+  } else if (pct >= 10 && (pct < 25 || loadNow() > 180)) {   // піт: мало заряду або важка робота
     int dy = (now / 60) % 18;
     u8g2.drawDisc(x + w - 6, y + 14 + dy, 1); u8g2.drawPixel(x + w - 6, y + 12 + dy);
   } else if (pct < 10) {                                // Z-z-z
@@ -119,6 +166,12 @@ static void drawBatteryBody(int pct, bool chg, uint32_t now) {
 
 static const char* timeLeftText(bool chg) {
   static char b[24];
+  const PowerInfo& pi = powerInfo();
+  if (pi.meter) {                               // струм виміряно — час рахується точно, а не за нахилом напруги
+    if (pi.state == PWR_PLUGGED) return "full, plugged in";
+    if (pi.minutes < 0) return "measuring...";
+    snprintf(b, sizeof b, chg ? "full in %dh %02dm" : "%dh %02dm left", pi.minutes / 60, pi.minutes % 60); return b;
+  }
   int ml = minutesLeft();
   if (chg) return "plugged in";
   if (ml >= 0) { snprintf(b, sizeof b, "~%dh %02dm left", ml / 60, ml % 60); return b; }
@@ -127,19 +180,21 @@ static const char* timeLeftText(bool chg) {
 }
 
 static void pageState(int ox, int pct, bool chg) {
-  char b[24];
-  u8g2.setFont(u8g2_font_logisoso22_tn);
-  snprintf(b, sizeof b, "%d", pct);
-  u8g2.drawStr(ox + 52, 30, b);
-  int w = u8g2.getStrWidth(b);
-  u8g2.setFont(u8g2_font_7x13B_tf);
-  u8g2.drawStr(ox + 54 + w, 30, "%");
-  const char* mood = chg ? "Charging..." : pct >= 90 ? "Full of energy!" : pct >= 70 ? "Feeling great" :
-                     pct >= 45 ? "Doing fine" : pct >= 25 ? "Getting tired" : pct >= 10 ? "Low! Charge me" : "Sleeping soon...";
-  u8g2.setFont(UI_FONT);
-  uiDrawUTF8(ox + 52, 43, mood);
+  char b[24]; const PowerInfo& pi = powerInfo();
+  static float shown = -1; if (shown < 0) shown = 0; animTo(shown, (float)pct, 0.12f);
+  snprintf(b, sizeof b, "%d", (int)roundf(shown));
+  u8g2.setFont(u8g2_font_logisoso16_tn); u8g2.drawStr(ox + 52, 17, b); int w = u8g2.getStrWidth(b);
+  u8g2.setFont(UI_FONT); u8g2.drawStr(ox + 54 + w, 17, "%");
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(ox + 52, 55, timeLeftText(chg));
+  const char* st = chg ? "charging" : pi.state == PWR_PLUGGED ? "plugged in" : powerSaving() ? "saving" : "on battery";
+  u8g2.drawStr(ox + 126 - u8g2.getStrWidth(st), 11, st);
+  if (pi.meter) {                                                                  // навантаження: 300 мА — повна шкала
+    static float ld = 0; animTo(ld, min(1.0f, fabsf(pi.mA) / 300.0f), 0.15f);
+    snprintf(b, sizeof b, "%.0f mA", fabsf(pi.mA)); int bw = u8g2.getStrWidth("000 mA");
+    u8g2.drawStr(ox + 126 - u8g2.getStrWidth(b), 27, b); uiBar(ox + 52, 21, 126 - 52 - bw - 4, 6, ld);
+  } else { snprintf(b, sizeof b, "%.2f V", readBattery()); u8g2.drawStr(ox + 52, 27, b); }
+  drawSay(ox + 52, 32, 75, pct, chg);
+  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(ox + 52, 61, timeLeftText(chg));
 }
 
 // Сторінка 2: просто цифри
@@ -151,11 +206,20 @@ static void pageInfo(int ox, int pct, bool chg) {
   u8g2.setFont(UI_FONT);
   uiDrawUTF8(ox + 52, 12, "Info");
   u8g2.setFont(u8g2_font_4x6_tf);
-  struct { const char* k; } K[5] = {{"Voltage"}, {"Charge"}, {"Status"}, {"Range"}, {"Calib."}};
+  const PowerInfo& pi = powerInfo();
+  static const char* const KU[5] = {"Voltage", "Current", "Power", "Used", "Capacity"};
+  static const char* const KW[5] = {"Voltage", "Charge", "Status", "Range", "Calib."};
+  const char* const* K = pi.meter ? KU : KW;
   for (int i = 0; i < 5; i++) {
     int y = 23 + i * 8;
-    u8g2.drawStr(ox + 52, y, K[i].k);
-    switch (i) {
+    u8g2.drawStr(ox + 52, y, K[i]);
+    if (pi.meter) switch (i) {
+      case 0: snprintf(b, sizeof b, "%.3f V", pi.volts); break;
+      case 1: snprintf(b, sizeof b, "%s%.0f mA", pi.mA < 0 ? "+" : "", fabsf(pi.mA)); break;     // «+» — заряджається
+      case 2: snprintf(b, sizeof b, "%.0f mW", pi.volts * fabsf(pi.mA)); break;
+      case 3: snprintf(b, sizeof b, "%.0f mAh", pi.mAhUsed); break;
+      case 4: snprintf(b, sizeof b, vs.batCapKnown ? "%u mAh" : "~%u mAh", vs.batCap); break;
+    } else switch (i) {
       case 0: snprintf(b, sizeof b, "%.2f V", readBattery()); break;
       case 1: snprintf(b, sizeof b, "%d%%", pct); break;
       case 2: strlcpy(b, chg ? "charging" : "on battery", sizeof b); break;
@@ -193,24 +257,44 @@ static void pageGraph(int ox) {
   u8g2.drawStr(gx + gw - 12, 60, "now");
 }
 
+// Сторінка 4: споживання струму за годину — стовпчики, шкала підлаштовується сама
+static void pageCurrent(int ox) {
+  const PowerInfo& pi = powerInfo(); char b[20]; const int gx = ox + 52, gy = 24, gh = 28;
+  static float shown = 0; animTo(shown, fabsf(pi.mA), 0.2f);
+  snprintf(b, sizeof b, "%.0f", shown); u8g2.setFont(u8g2_font_7x13B_tf); u8g2.drawStr(gx, 16, b); int w = u8g2.getStrWidth(b);
+  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(gx + w + 3, 16, pi.mA < 0 ? "mA in" : "mA");
+  float top = 100; for (int i = 0; i < histN; i++) top = max(top, fabsf(amps[i]));
+  top = ceilf(top / 50) * 50;
+  for (int x = 0; x < 74; x += 3) { u8g2.drawPixel(gx + x, gy); u8g2.drawPixel(gx + x, gy + gh / 2); }
+  u8g2.drawHLine(gx, gy + gh, 74);
+  for (int i = 0; i < 37; i++) {
+    int k = histN - 37 * 3 + i * 3, n = 0; float v = 0; for (int j = 0; j < 3; j++) if (k + j >= 0 && k + j < histN) { v += fabsf(amps[k + j]); n++; }
+    if (n) { int h = max(1, (int)(v / n / top * gh)); u8g2.drawBox(gx + i * 2, gy + gh - h, 1, h); }
+  }
+  snprintf(b, sizeof b, "%.0f", top); u8g2.drawStr(gx + 74 - u8g2.getStrWidth(b), gy - 2, b);
+  u8g2.drawStr(gx, 61, "-55m"); u8g2.drawStr(gx + 62, 61, "now");
+}
+
 void appBatteryRun() {
-  if (navJustEntered()) { fillAnim = 0; page = 0; pageX = 0; batteryService(); int p0 = getBatteryPercent(); if (p0 <= 20) sndBatLow(); else if (p0 >= 95) sndBatFull(); }
-  if (keyPressed(BTN_RIGHT) && page < 2) { page++; audioEvent(SND_NAV); }
+  const int PAGES = powerInfo().meter ? 4 : 3;
+  if (navJustEntered()) { fillAnim = 0; sayT = 0; page = 0; pageX = 0; batteryService(); int p0 = getBatteryPercent(); if (p0 <= 20) sndBatLow(); else if (p0 >= 95) sndBatFull(); }
+  if (keyPressed(BTN_RIGHT) && page < PAGES - 1) { page++; audioEvent(SND_NAV); }
   if (keyPressed(BTN_LEFT) && page > 0) { page--; audioEvent(SND_NAV); }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); return; }
   springTo(pageX, pageV, (float)page, 260, 24);
+  if (fabsf(pageX - page) < 0.012f && fabsf(pageV) < 0.2f) { pageX = page; pageV = 0; }
   uint32_t now = millis();
   int pct = getBatteryPercent();
   bool chg = batteryCharging();
   u8g2.clearBuffer();
   drawBatteryBody(pct, chg, now);
   u8g2.setClipWindow(48, 0, 127, 63);
-  for (int p = 0; p < 3; p++) {
+  for (int p = 0; p < PAGES; p++) {
     int ox = (int)roundf((p - pageX) * 80);
     if (abs(ox) >= 80) continue;
-    if (p == 0) pageState(ox, pct, chg); else if (p == 1) pageInfo(ox, pct, chg); else pageGraph(ox);
+    if (p == 0) pageState(ox, pct, chg); else if (p == 1) pageInfo(ox, pct, chg); else if (p == 2) pageGraph(ox); else pageCurrent(ox);
   }
   u8g2.setMaxClipWindow();
-  for (int p = 0; p < 3; p++) { if (p == page) u8g2.drawBox(116 + p * 4, 0, 3, 3); else u8g2.drawPixel(117 + p * 4, 1); }
+  for (int p = 0; p < PAGES; p++) { if (p == page) u8g2.drawBox(128 - (PAGES - p) * 4, 0, 3, 3); else u8g2.drawPixel(129 - (PAGES - p) * 4, 1); }
   u8g2.sendBuffer();
 }

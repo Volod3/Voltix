@@ -563,7 +563,7 @@ static void stateGameLoop() {
     if (_msA && _msB2) {
       msBooted = false; msPaused = false; _msBPrev = false;
       currentMode = MODE_GAMES;
-      while(keyRawDown(BTN_A)||keyRawDown(BTN_B)) delay(10);
+      keyConsumeAll();
       exitLockUntil = millis() + 400;
     }
     return;
@@ -585,9 +585,6 @@ static void stateGameLoop() {
       msPlusX = msSnake.head.x * SPRITE_SIZE;
       msPlusY = msSnake.head.y * SPRITE_SIZE + SPRITE_SIZE;
       msPlusLife = 8;
-      // Автозбереження кожні 5 очок
-      if (msScore > msHighscore) { msHighscore = msScore; msSave(); }
-      else if (msScore % 5 == 0) { msSave(); }
     }
   }
 
@@ -681,9 +678,7 @@ void run() {
     msLastFrame   = millis();
     msBooted      = true;
     // Чекаємо відпускання всіх кнопок (після вибору в меню ігор кнопка ще затиснута)
-    unsigned long waitT = millis();
-    while ((keyRawDown(BTN_A) || keyRawDown(BTN_B)) && millis()-waitT < 800) delay(5);
-    delay(50); // додатковий відстій щоб bouncing вщух
+    keyConsumeAll();
     // скидаємо стан кнопок щоб не було фантомного "justPressed"
     msBtnState = 0;
     msBtnPrev  = 0;
@@ -691,7 +686,6 @@ void run() {
 
   // ~60 fps
   uint32_t now = millis();
-  if (now - msLastFrame < gameTickMs(16)) return;
   msLastFrame = now;
   msFrameCount++;
 
@@ -705,7 +699,7 @@ void run() {
     msBooted    = false;
     msPaused    = false;
     currentMode = MODE_GAMES;
-    while(keyRawDown(BTN_A) || keyRawDown(BTN_B)) delay(10);
+    keyConsumeAll();
     exitLockUntil = millis() + 400;
     return;
   }
@@ -725,7 +719,7 @@ void run() {
       && msJustPressed(MS_B) && !msPressed(MS_DOWN)) {
     msBooted    = false;
     currentMode = MODE_GAMES;
-    while(keyRawDown(BTN_B)) delay(10);
+    keyConsumeAll();
     exitLockUntil = millis() + 400;
     return;
   }

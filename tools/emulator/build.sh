@@ -1,5 +1,5 @@
 #!/bin/bash
-# GameOS — збірка емулятора: уся прошивка + U8g2 для ПК → build/libgameos.so
+# GameOS — збірка емулятора: уся прошивка + U8g2 для ПК → build/libgameos_<плата>.so
 # Замість заліза: emu_main.cpp (час, кнопки, екран, пам'ять) і emu_hw.cpp (звук, мережа, інтернет).
 set -e
 cd "$(dirname "$0")"
@@ -20,20 +20,27 @@ for f in $SRC/*.cpp $SRC/system/*.cpp $SRC/apps/*.cpp $SRC/games/*.cpp; do
   for e in $EXCL; do [ "$rel" = "$e" ] && skip=1; done
   [ $skip = 0 ] && FILES="$FILES $f"
 done
-SANF=""; OUT=build/libgameos.so; OBJD=build/obj
-if [ "$SAN" = 1 ]; then SANF="-fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer"; OUT=build/libgameos_san.so; OBJD=build/obj_san; fi
+# BOARD=ultra (типово) або BOARD=wroom — у кожної плати свої екрани, тож перевіряти треба обидві
+BOARD=${BOARD:-ultra}; SANF=""; OUT=build/libgameos_$BOARD.so; OBJD=build/obj_$BOARD; DEFS=""
+[ "$BOARD" = ultra ] && DEFS="-DBOARD_ULTRA"
+if [ "$SAN" = 1 ]; then SANF="-fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer"; OUT=build/libgameos_${BOARD}_san.so; OBJD=build/obj_${BOARD}_san; fi
 mkdir -p $OBJD
 QR=../../.pio/libdeps/esp32dev/QRCode/src
-FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU -I../uisim/shim -I$U8 -I$U8/clib -I$SRC -I$QR"
-# інкрементно: перезбираємо лише змінені файли
-OBJS=""
-for f in $FILES emu_main.cpp emu_hw.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp"; do
+FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU $DEFS -I../uisim/shim -I$U8 -I$U8/clib -I$SRC -I$QR"
+# спільні заголовки — один раз (PCH): файл збирається вчетверо швидше
+PCH=$OBJD/pch.h
+if [ ! -f "$PCH.gch" ] || [ ! -f "$OBJD/pch.d" ] || [ -n "$(sed 's/^[^:]*://; s/\\$//' "$OBJD/pch.d" | xargs -r ls -d 2>/dev/null | xargs -r -I{} find {} -newer "$PCH.gch" 2>/dev/null | head -1)" ]; then
+  echo "#include \"$(cd $SRC && pwd)/voltix.h\"" > "$PCH"; touch "$OBJD/.t0"; g++ $FLAGS -x c++-header -MMD -MF "$OBJD/pch.d" "$PCH" -o "$PCH.gch"; touch -r "$OBJD/.t0" "$PCH.gch"
+fi
+# інкрементно й паралельно: перезбираємо файл, якщо змінився він сам або будь-який його заголовок (.d від -MMD)
+OBJS=""; TODO=""
+for f in $FILES emu_main.cpp emu_hw.cpp textcheck.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp"; do
   o=$OBJD/$(echo "$f" | tr '/.' '__').o
-  if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ ../uisim/shim/Arduino.h -nt "$o" ] || [ $SRC/voltix.h -nt "$o" ]; then
-    echo "  $f"; g++ $FLAGS -c "$f" -o "$o"
-  fi
+  if [ ! -f "$o" ] || [ ! -f "${o%.o}.d" ] || [ -n "$(sed 's/^[^:]*://; s/\\\\$//' "${o%.o}.d" | xargs -r ls -d 2>/dev/null | xargs -r -I{} find {} -newer "$o" 2>/dev/null | head -1)" ]; then TODO="$TODO$f $o"$'\n'; fi
   OBJS="$OBJS $o"
 done
+export FLAGS PCH   # .o отримує час ПОЧАТКУ збірки: правка, зроблена під час компіляції, не загубиться
+[ -n "$TODO" ] && printf %s "$TODO" | xargs -P "${JOBS:-8}" -n 2 sh -c 'echo "  $0"; I="-include $PCH"; case "$0" in *U8g2lib.cpp|*U8x8lib.cpp) I=;; esac; T="$1.t0"; touch "$T"; g++ $FLAGS $I -MMD -MP -c "$0" -o "$1" || exit 255; touch -r "$T" "$1"; rm -f "$T"'
 # бібліотека QR-кодів (C)
 qo=$OBJD/qrcode.o
 if [ ! -f "$qo" ] || [ "$QR/qrcode.c" -nt "$qo" ]; then gcc $SANF -std=gnu11 -O1 -g -fPIC -w -I$QR -c "$QR/qrcode.c" -o "$qo"; fi

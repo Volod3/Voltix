@@ -34,6 +34,7 @@ namespace Flappy {
 static uint8_t  fbState        = 0;  // 0=wait, 1=play, 2=gameover
 static uint16_t fbScore        = 0;
 static uint16_t fbHighScore    = 0;
+static const int16_t FB_NO_PIPE = -100;   // труби немає; від'ємний x — труба плавно виїжджає за край
 static int16_t  fbPipeX[FB_PIPE_MAX];
 static int8_t   fbPipeGapY[FB_PIPE_MAX];
 static uint8_t  fbPipeGap      = FB_GAP_MAX;
@@ -52,15 +53,11 @@ static uint32_t fbLastFrame    = 0;
 static uint32_t fbGameOverT    = 0;  // час входу в game over
 static bool     fbGoAnimDone   = false;
 
-// ── Фонова анімація меню (демо-гра) ──────────────────────────────────────────
-static int16_t  fbMenuBallX    = 28;
-static int8_t   fbMenuBallY    = 31;
-static int8_t   fbMenuBallYi   = 31;
-static int       fbMenuBallV   = 0;
-static uint8_t  fbMenuBallF    = 0;
-static int16_t  fbMenuPipeX[2] = {127, 72};
-static int8_t   fbMenuGapY[2]  = {12, 20};
-static uint8_t  fbMenuGap      = 26;
+// ── Фон меню: труби їдуть, пташка сама пролітає між ними ─────────────────────
+static float    fbMenuPipeX[3];
+static int8_t   fbMenuGapY[3];
+static float    fbMenuY = 31, fbMenuV = 0;
+static const int FB_MENU_GAP = 28, FB_MENU_STEP = 56, FB_MENU_BALL_X = 13;
 static int8_t   fbMenuFlap     = 4;
 static uint8_t  fbMenuBlink    = 0;
 
@@ -118,7 +115,7 @@ static void fbMoveFloaty() {
 // ── Pipes ─────────────────────────────────────────────────────────────────────
 static void fbGenPipe() {
   for (uint8_t x = 0; x < FB_PIPE_MAX; x++) {
-    if (fbPipeX[x] < 0) {  // -1 = inactive
+    if (fbPipeX[x] <= FB_NO_PIPE) {
       fbPipeX[x]    = 127;
       fbPipeGapY[x] = (int8_t)random(FB_PIPE_MINH, 64 - FB_PIPE_MINH - fbPipeGap);
       return;
@@ -146,33 +143,30 @@ static bool fbCheckPipe(uint8_t x) {
 static void fbDrawFloor() {
   u8g2.drawHLine(0, 63, 128);
 }
+static void fbDrawBird(int x, int y, int flap) {
+  u8g2.setDrawColor(0);
+  u8g2.drawDisc(x, y, FB_BALL_R);
+  u8g2.setDrawColor(1);
+  u8g2.drawCircle(x, y, FB_BALL_R);
+  u8g2.drawLine(x, y, x-(FB_BALL_R+1), y-flap);
+  u8g2.drawPixel(x-(FB_BALL_R+1), y-flap+1);
+  u8g2.drawPixel(x+1, y-2);
+}
 static void fbDrawBall() {
   fbFlapper--;
   if (fbFlapper < 0) fbFlapper = FB_BALL_R;
-  u8g2.setDrawColor(0);
-  u8g2.drawDisc(FB_BALL_X, fbBallY, FB_BALL_R);
-  u8g2.setDrawColor(1);
-  u8g2.drawCircle(FB_BALL_X, fbBallY, FB_BALL_R);
-  u8g2.drawLine(FB_BALL_X, fbBallY, FB_BALL_X-(FB_BALL_R+1), fbBallY-fbFlapper);
-  u8g2.drawPixel(FB_BALL_X-(FB_BALL_R+1), fbBallY-fbFlapper+1);
-  u8g2.drawPixel(FB_BALL_X+1, fbBallY-2);
+  fbDrawBird(FB_BALL_X, fbBallY, fbFlapper);
+}
+static void fbDrawPipe(int16_t px, int8_t py, int gap) {
+  u8g2.drawFrame(px, 0, FB_PIPE_W, py);
+  u8g2.drawFrame(px, py+gap, FB_PIPE_W, 64-py-gap);
+  u8g2.drawFrame(px-FB_CAP_W, py-FB_CAP_H, FB_PIPE_W+FB_CAP_W*2, FB_CAP_H);
+  u8g2.drawFrame(px-FB_CAP_W, py+gap, FB_PIPE_W+FB_CAP_W*2, FB_CAP_H);
+  u8g2.drawLine(px+2, 0, px+2, py-5);
+  u8g2.drawLine(px+2, py+gap+5, px+2, 61);
 }
 static void fbDrawPipes() {
-  for (uint8_t x = 0; x < FB_PIPE_MAX; x++) {
-    if (fbPipeX[x] < 0) continue;
-    int16_t px = fbPipeX[x];
-    int8_t py = fbPipeGapY[x];
-    // top pipe body
-    u8g2.drawFrame(px, 0, FB_PIPE_W, py);
-    // bottom pipe body
-    u8g2.drawFrame(px, py+fbPipeGap, FB_PIPE_W, 64-py-fbPipeGap);
-    // caps
-    u8g2.drawFrame(px-FB_CAP_W, py-FB_CAP_H, FB_PIPE_W+FB_CAP_W*2, FB_CAP_H);
-    u8g2.drawFrame(px-FB_CAP_W, py+fbPipeGap, FB_PIPE_W+FB_CAP_W*2, FB_CAP_H);
-    // detail lines
-    u8g2.drawLine(px+2, 0, px+2, py-5);
-    u8g2.drawLine(px+2, py+fbPipeGap+5, px+2, 61);
-  }
+  for (uint8_t x = 0; x < FB_PIPE_MAX; x++) if (fbPipeX[x] > FB_NO_PIPE) fbDrawPipe(fbPipeX[x], fbPipeGapY[x], fbPipeGap);
 }
 static void fbDrawScore() {
   if (fbScoreRiser > 0) {
@@ -205,7 +199,7 @@ static void fbReset() {
   fbFlapper    = FB_BALL_R;
   fbPipeGap    = FB_GAP_MAX;
   fbReduceCnt  = FB_GAP_REDUCE;
-  for (uint8_t x = 0; x < FB_PIPE_MAX; x++) fbPipeX[x] = -1;
+  for (uint8_t x = 0; x < FB_PIPE_MAX; x++) fbPipeX[x] = FB_NO_PIPE;
 }
 
 // ── Main run ──────────────────────────────────────────────────────────────────
@@ -222,12 +216,8 @@ void run() {
     fbInited     = true;
     fbLastFrame  = millis();
     // скидаємо демо-анімацію меню
-    fbMenuBallX  = 28;
-    fbMenuBallY  = 31; fbMenuBallYi = 31; fbMenuBallV = 0; fbMenuBallF = 0;
-    fbMenuPipeX[0] = 127; fbMenuPipeX[1] = 72;
-    fbMenuGapY[0]  = 12;  fbMenuGapY[1]  = 24;
-    fbMenuFlap = 4; fbMenuBlink = 0;
-    static bool _fbGenReset = false; _fbGenReset = true;
+    for (int i = 0; i < 3; i++) { fbMenuPipeX[i] = 60 + i * FB_MENU_STEP; fbMenuGapY[i] = random(8, 28); }
+    fbMenuY = 31; fbMenuV = 0; fbMenuFlap = 4; fbMenuBlink = 0;
   }
 
   // B long press → вихід у меню ігор
@@ -241,7 +231,7 @@ void run() {
       else { fbSaveHighScore(); } // завжди записуємо щоб не пропало
       fbInited = false;
       currentMode = MODE_GAMES;
-      while(keyRawDown(BTN_B)) delay(10);
+      keyConsumeAll();
       exitLockUntil = now + 300;
       return;
     }
@@ -249,82 +239,61 @@ void run() {
     bHoldStart = 0;
   }
 
-  // 30fps limiter
-  if (now - fbLastFrame < gameTickMs(1000 / FB_FPS)) return;
+  // Логіка — 30 кроків/с (як в оригіналі), екран — 60: у проміжному кадрі все домальовується на півкроку вперед
+  static bool half = false; half = !half && fbState != 0;      // меню саме малює всі 60 кадрів
+  if (half) {
+    int16_t px[FB_PIPE_MAX]; memcpy(px, fbPipeX, sizeof px); int8_t by = fbBallY; bool move = fbState == 1;
+    if (move) for (int16_t& x : fbPipeX) if (x > FB_NO_PIPE) x -= FB_PIPE_MOVE / 2;
+    if (move || !fbGoAnimDone) fbBallY = constrain(by + (by - fbBallYprev) / 2, FB_BALL_R, 63 - FB_BALL_R);
+    if (move || !fbGoAnimDone) { u8g2.clearBuffer(); int8_t fl = fbFlapper; uint8_t ri = fbScoreRiser; fbDrawPipes(); fbDrawFloor(); fbDrawBall(); if (move) fbDrawScore(); fbFlapper = fl; fbScoreRiser = ri; u8g2.sendBuffer(); }
+    memcpy(fbPipeX, px, sizeof px); fbBallY = by;
+    return;
+  }
   fbLastFrame = now;
 
   u8g2.clearBuffer();
 
   // ── State 0: меню з анімованим фоном ───────────────────────────────────────
   if (fbState == 0) {
-    // ── Пташка рухається по X ─────────────────────────────────────────────────
-    fbMenuBallX += 2;
-    if (fbMenuBallX > 132) fbMenuBallX = -6;
-
-    // ── Фізика Y ─────────────────────────────────────────────────────────────
-    fbMenuBallF++;
-    fbMenuBallV += (FB_ACCEL / 2);
-    fbMenuBallY = (int8_t)(((((int32_t)fbMenuBallV * fbMenuBallF)
-                + ((int32_t)FB_NEG_OFF << FB_FRAC)
-                + (1 << (FB_FRAC - 1))) >> FB_FRAC)
-                - FB_NEG_OFF) + fbMenuBallYi;
-
-    // Підлога/стеля — відбій
-    if (fbMenuBallY >= 57 - FB_BALL_R) {
-      fbMenuBallY = 57 - FB_BALL_R;
-      fbMenuBallV = FB_JUMP_V;
-      fbMenuBallF = 0; fbMenuBallYi = fbMenuBallY;
+    int next = -1;
+    for (int i = 0; i < 3; i++) {
+      fbMenuPipeX[i] -= 0.7f;
+      if (fbMenuPipeX[i] < -FB_PIPE_W - FB_CAP_W) { fbMenuPipeX[i] += 3 * FB_MENU_STEP; fbMenuGapY[i] = random(8, 28); }
+      if (fbMenuPipeX[i] + FB_PIPE_W + FB_CAP_W > FB_MENU_BALL_X - FB_BALL_R && (next < 0 || fbMenuPipeX[i] < fbMenuPipeX[next])) next = i;
     }
-    if (fbMenuBallY <= FB_BALL_R) {
-      fbMenuBallY = FB_BALL_R;
-      fbMenuBallV = 0; fbMenuBallF = 0; fbMenuBallYi = fbMenuBallY;
-    }
-
-    // ── Рандомний стрибок кожні ~20–50 фреймів ───────────────────────────────
-    static uint8_t fbMenuJumpTimer = 0;
-    fbMenuJumpTimer++;
-    if (fbMenuJumpTimer >= (uint8_t)random(20, 50)) {
-      fbMenuJumpTimer = 0;
-      fbMenuBallV = FB_JUMP_V;
-      fbMenuBallF = 0; fbMenuBallYi = fbMenuBallY;
-    }
-
-    fbMenuFlap--;
-    if (fbMenuFlap < 0) fbMenuFlap = FB_BALL_R;
-    fbMenuBlink = (fbMenuBlink + 1) % 40;
+    // автопілот: падає і підстрибує, щойно опустилась нижче середини найближчого проходу
+    fbMenuV += 0.055f; fbMenuY += fbMenuV;
+    if (fbMenuV > 0 && fbMenuY > fbMenuGapY[next] + FB_MENU_GAP / 2 + 4) fbMenuV = -0.85f;
+    fbMenuY = constrain(fbMenuY, (float)FB_BALL_R, 62.0f - FB_BALL_R);
+    if (fbMenuBlink & 1) { if (--fbMenuFlap < 0) fbMenuFlap = FB_BALL_R; }
+    fbMenuBlink = (fbMenuBlink + 1) % 80;
 
     // ── Малюємо ─────────────────────────────────────────────────────────────
-    u8g2.drawHLine(0, 63, 128);
+    for (int i = 0; i < 3; i++) fbDrawPipe((int16_t)floorf(fbMenuPipeX[i]), fbMenuGapY[i], FB_MENU_GAP);
+    fbDrawFloor();
+    fbDrawBird(FB_MENU_BALL_X, (int)fbMenuY, fbMenuFlap);
 
-    int16_t bx = fbMenuBallX;
-    // Малюємо тільки коли пташка хоча б частково видима — і НЕ малюємо disc(color=0)
-    // коли вона майже зліва, бо це дає чорну смугу на краю екрану
-    if (bx > FB_BALL_R && bx < 128 + FB_BALL_R) {
-      u8g2.setDrawColor(1);
-      u8g2.drawCircle((int)bx, fbMenuBallY, FB_BALL_R);
-      u8g2.drawLine((int)bx, fbMenuBallY, (int)bx - (FB_BALL_R+1), fbMenuBallY - fbMenuFlap);
-    }
-
-    // ── Overlay ──────────────────────────────────────────────────────────────
+    // ── Табличка ─────────────────────────────────────────────────────────────
+    const int ph = fbHighScore ? 40 : 32, py = 32 - ph / 2;
     u8g2.setDrawColor(0);
-    u8g2.drawBox(22, 13, 84, 36);
+    u8g2.drawBox(32, py - 2, 72, ph + 4);
     u8g2.setDrawColor(1);
-    u8g2.drawRFrame(22, 13, 84, 36, 2);
+    u8g2.drawRFrame(34, py, 68, ph, 3);
 
     u8g2.setFont(u8g2_font_7x13B_tr);
     const char* title = "FLAPPY";
-    u8g2.drawStr((128 - u8g2.getStrWidth(title)) / 2, 27, title);
+    u8g2.drawStr(68 - u8g2.getStrWidth(title) / 2, py + 14, title);
 
     if (fbHighScore > 0) {
       u8g2.setFont(u8g2_font_5x7_tf);
       char buf[14]; sprintf(buf, "BEST %u", fbHighScore);
-      u8g2.drawStr((128 - u8g2.getStrWidth(buf)) / 2, 38, buf);
+      u8g2.drawStr(68 - u8g2.getStrWidth(buf) / 2, py + 24, buf);
     }
 
-    if (fbMenuBlink < 26) {
+    if (fbMenuBlink < 52) {
       u8g2.setFont(u8g2_font_5x7_tf);
-      const char* tap = "[ TAP ]";
-      u8g2.drawStr((128 - u8g2.getStrWidth(tap)) / 2, 57, tap);
+      const char* tap = "A: START";
+      u8g2.drawStr(68 - u8g2.getStrWidth(tap) / 2, py + ph - 5, tap);
     }
 
     {
@@ -335,7 +304,6 @@ void run() {
         _fbMenuEnter = 0;
         fbState = 1;
         fbBeginJump();
-        delay(80);
       }
       // B — вихід до списку ігор без long press
       if (keyDown(BTN_B) && millis() - _fbMenuEnter > 300) {
@@ -344,7 +312,7 @@ void run() {
         fbInited = false;
         currentMode = MODE_GAMES;
         gamesMenuIndex = 5; gamesMenuPos = 5;
-        while(keyRawDown(BTN_B)) delay(10);
+        keyConsumeAll();
         exitLockUntil = millis() + 300;
       }
     }
@@ -367,18 +335,16 @@ void run() {
 
     bool hit = false;
     for (uint8_t x = 0; x < FB_PIPE_MAX; x++) {
-      if (fbPipeX[x] < 0) continue;  // -1 = inactive
+      if (fbPipeX[x] <= FB_NO_PIPE) continue;
       fbPipeX[x] -= FB_PIPE_MOVE;
-      if (fbPipeX[x] + FB_PIPE_W < 0) { fbPipeX[x] = -1; continue; }
+      if (fbPipeX[x] + FB_PIPE_W + FB_CAP_W * 2 < 0) { fbPipeX[x] = FB_NO_PIPE; continue; }
 
       // Рахунок — куля пройшла трубу
       // Труба пройшла коли правий край труби зрівнявся з лівим краєм кулі
       if ((fbPipeX[x] + FB_PIPE_W) >= (FB_BALL_X - FB_BALL_R) &&
           (fbPipeX[x] + FB_PIPE_W) < (FB_BALL_X - FB_BALL_R + FB_PIPE_MOVE)) {
         fbScore++;
-        if (fbScore > fbHighScore) { fbHighScore = fbScore; fbSaveHighScore(); }
-        // Автозбереження кожні 5 очок
-        else if (fbScore % 5 == 0) { fbSaveHighScore(); }
+        if (fbScore > fbHighScore) fbHighScore = fbScore;        // у флеш — коли гру закінчено: запис посеред польоту смикав картинку
         fbReduceCnt--;
         fbScoreRiser = 8;
         fbScoreX = FB_BALL_X;
@@ -393,7 +359,7 @@ void run() {
 
     if (hit || hitFloor) {
       if (hitFloor) fbBallY = 63 - FB_BALL_R;
-      fbState     = 2;
+      fbState     = 2; fbSaveHighScore();
       fbGameOverT = now;
       fbGoAnimDone = hitFloor;
       fbStartFalling();
@@ -465,9 +431,7 @@ void run() {
       // Прийняти кнопку тільки після 700мс
       if (elapsed > 700 && fbJumpPressed() && !bDown) {
         fbBeepOff();
-        delay(80);
         keyConsumeAll();   // утримана кнопка не стрибне вдруге (чекати відпускання не треба)
-        delay(60);
         uint16_t savedHigh = fbHighScore;
         fbReset();
         fbHighScore = savedHigh;

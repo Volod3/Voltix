@@ -18,7 +18,7 @@
 | 🎮 **Ігри** | Snake, Pong (бот з 3 рівнями, 2 гравці, **онлайн**), Space Invaders, Arkanoid, Hopper, Flappy |
 | 🕹️ **Arduboy** | емулятор ATmega32u4 — запускає сотні ігор Arduboy з файлів `.hex` |
 | 📡 **Мультиплеєр** | дві приставки напряму через ESP-NOW, без роутера; простий API для своїх ігор |
-| 🤖 **Чат зі ШІ** | ChatGPT, Gemini, DeepSeek, Llama, Mistral, Qwen — безкоштовно, вибір каруселлю з логотипами; українська клавіатура |
+| 🤖 **Чат зі ШІ** | Assistant без ключа, а також ChatGPT, Gemini, DeepSeek, Llama, Mistral, Qwen з безкоштовним ключем; підказки слів, введення з телефона, українська клавіатура |
 | 🧰 **Програми** | нотатки, QR-коди, кубики/монетка, азбука Морзе, калькулятор, таймер, секундомір, ліхтарик |
 | 📶 **Wi-Fi і веб-меню** | трансляція екрана, пульт, файли, конвертер, налаштування — у браузері |
 | 🔵 **Bluetooth** | Air Mouse, медіапульт, клавіатура для ПК; **клавіатура й миша до приставки** |
@@ -38,10 +38,10 @@
 
 | | **Voltix** | **Voltix NEO Ultra** |
 |---|---|---|
-| Плата | ESP32 WROOM, 4 МБ | ESP32-S3 SuperMini, 16 МБ |
-| Прошити | `pio run -e esp32dev -t upload` | `pio run -e ultra -t upload` |
+| Плата | ESP32 WROOM, 4 МБ | ESP32-S3 Super Mini + Pro Micro + флеш 16 МБ |
+| Прошити | `pio run -e esp32dev -t upload` | `pio run -t upload` |
 | Розпіновка | [docs/PINOUT.md](docs/PINOUT.md) | [docs/ULTRA.md](docs/ULTRA.md) |
-| Особливе | Bluetooth Classic, nRF24 | 3 універсальні піни, USB-клавіатура, ~10 МБ під файли |
+| Особливе | nRF24 | ігри Arduboy на справжньому чипі, датчик струму, 16 МБ під файли, 5 вільних пінів |
 
 ## Швидкий старт
 

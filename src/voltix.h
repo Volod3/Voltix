@@ -46,7 +46,21 @@ enum GameMode {
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────
 extern VoltixDisplay u8g2;
 #if CFG_USE_NEOPIXEL
-extern Adafruit_NeoPixel strip;
+// show() просять по кілька разів за кадр, а кожна відправка заново запускає драйвер RMT.
+// Шлемо лише тоді, коли колір справді змінився.
+class StatusLed : public Adafruit_NeoPixel {
+public:
+  using Adafruit_NeoPixel::Adafruit_NeoPixel;
+  void show() {
+    uint16_t n = numPixels() * 3; const uint8_t* p = getPixels();
+    if (p && n <= sizeof sent) { if (valid && !memcmp(sent, p, n)) return; memcpy(sent, p, n); valid = true; }
+    Adafruit_NeoPixel::show();
+  }
+  void begin() { valid = false; Adafruit_NeoPixel::begin(); }
+private:
+  uint8_t sent[12]; bool valid = false;
+};
+extern StatusLed strip;
 #endif
 
 // ── Стан системи ─────────────────────────────────────────────────────────────
@@ -142,14 +156,14 @@ void bootLogoShow();             // анімована стара заставк
 void bootButtonTest();           // тест кнопок (відновлення, режим розробника)
 extern bool bootSafeMode;
 
-// ── Старі інструменти (vmain.cpp) ────────────────────────────────────────────
-enum ToolMode { TOOL_MENU, TOOL_TV_KILLER, TOOL_IR_BLINK, TOOL_IR_FILES,
-                TOOL_IR_RX, TOOL_IR_COPY,
-                TOOL_GPIO16, TOOL_NRF24, TOOL_NRF24_SPECTRUM,
-                TOOL_SERVO, TOOL_LED, TOOL_LED2, TOOL_BUZZER };
+void systemLoop();               // мережа, Bluetooth, живлення, збереження — також із вікон, що чекають відповіді
+
+// ── Інструменти для заліза (apps/hw_tools.cpp) ───────────────────────────────
+enum ToolMode { TOOL_MENU, TOOL_TV, TOOL_LED, TOOL_STRIP, TOOL_SERVO, TOOL_GPIO, TOOL_AIR, TOOL_MELODY };
 extern ToolMode toolMode;
-void legacyToolStart(int m);
-bool legacyToolRun();
+void hwToolStart(int m);
+bool hwToolRun();                // false — інструмент закрили
+void hwToolStop();               // звільнити піни і звук
 
 // ── Чорний ящик (system/crash.cpp) ───────────────────────────────────────────
 void crashTrack();

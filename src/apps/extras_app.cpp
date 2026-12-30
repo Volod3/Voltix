@@ -6,7 +6,7 @@
 // ═══════════════════════════ Нотатки ════════════════════════════════════════
 // Список нотаток (/notes/*.txt). A — відкрити, утримати A — видалити, → — нова.
 // У нотатці: ↑/↓ — гортати, A — дописати, B — назад.
-static char nNames[20][28]; static int nNotes = 0;
+static char nNames[20][FS_NAME]; static int nNotes = 0;
 static UiList notesL;
 static int noteOpen = -1; static String noteText; static float noteScroll = 0, noteTarget = 0;
 static bool noteTyping = false; static char noteBuf[200]; static bool noteNew = false;
@@ -39,10 +39,10 @@ static int drawWrapped(const char* s, int x, int y0, int w, int lh, int top, int
   return n;
 }
 
-static void noteItem(int i, int y, bool, void*) {
+static void noteItem(int i, int y, bool sel, void*) {
   u8g2.drawXBM(4, y, 16, 16, ICON_TEXT);
-  char n[28]; strlcpy(n, nNames[i], sizeof n); char* d = strstr(n, ".txt"); if (d) *d = 0;
-  u8g2.setFont(UI_FONT); uiTextFit(26, y + 11, n, 94);
+  char n[FS_NAME]; strlcpy(n, nNames[i], sizeof n); char* d = strstr(n, ".txt"); if (d) *d = 0;
+  u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, n, 94, sel);
 }
 
 void appNotesRun() {
@@ -64,12 +64,12 @@ void appNotesRun() {
   }
   if (noteOpen >= 0) {
     if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { noteOpen = -1; u8g2.startTransition(-1); audioEvent(SND_BACK); return; }
-    if (keyPressed(BTN_A)) { noteBuf[0] = 0; noteNew = false; kbOpen("Add to note", noteBuf, sizeof noteBuf, false); noteTyping = true; return; }
+    if (keyPressed(BTN_A)) { noteBuf[0] = 0; noteNew = false; kbOpen("Add to note", noteBuf, sizeof noteBuf, KB_SMART); noteTyping = true; return; }
     if (keyRepeat(BTN_DOWN)) noteTarget += 10;
     if (keyRepeat(BTN_UP)) noteTarget = max(0.0f, noteTarget - 10);
     animTo(noteScroll, noteTarget, 0.35f);
     u8g2.clearBuffer();
-    char n[28]; strlcpy(n, nNames[noteOpen], sizeof n); char* d = strstr(n, ".txt"); if (d) *d = 0;
+    char n[FS_NAME]; strlcpy(n, nNames[noteOpen], sizeof n); char* d = strstr(n, ".txt"); if (d) *d = 0;
     uiHeader(n);
     u8g2.setFont(UI_FONT);
     u8g2.setClipWindow(0, 12, 124, 64);
@@ -87,7 +87,7 @@ void appNotesRun() {
   if (h > 0.25f) uiHoldShow(h, "Hold A: Delete");
   if (fired) { LittleFS.remove(notePath(notesL.idx)); notesScan(); uiToast("Deleted", ICON_TEXT); return; }
   if (keyTapped(BTN_A, 400) && nNotes) { noteOpen = notesL.idx; noteLoad(noteOpen); noteScroll = noteTarget = 0; u8g2.startTransition(1); audioEvent(SND_SELECT); return; }
-  if (keyPressed(BTN_RIGHT) || (!nNotes && keyTapped(BTN_A, 400))) { noteBuf[0] = 0; noteNew = true; kbOpen("New note", noteBuf, sizeof noteBuf, false); noteTyping = true; return; }
+  if (keyPressed(BTN_RIGHT) || (!nNotes && keyTapped(BTN_A, 400))) { noteBuf[0] = 0; noteNew = true; kbOpen("New note", noteBuf, sizeof noteBuf, KB_SMART); noteTyping = true; return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   u8g2.clearBuffer();
   uiHeader("Notes");
@@ -106,7 +106,7 @@ void appNotesRun() {
 static int qrMode = 0; static char qrText[100] = "Hello from GameOS!"; static bool qrTyping = false;
 static float qrAnim = 0;
 
-static void drawQr(const char* data, int x0, int y0, int maxPx) {
+void uiQr(const char* data, int x0, int y0, int maxPx, float reveal) {
   static uint8_t buf[300];
   // бібліотека не перевіряє місткість і пише за межі пам'яті, якщо текст не влазить —
   // тому розмір коду вибираємо наперед за таблицею (байти, рівень корекції LOW)
@@ -119,7 +119,7 @@ static void drawQr(const char* data, int x0, int y0, int maxPx) {
   int sc = max(1, maxPx / (qr.size + 2));
   int w = (qr.size + 2) * sc;
   // світле поле (QR читається як темні модулі на світлому), з'являється «розгортанням»
-  int shown = (int)(qr.size * qrAnim);
+  int shown = (int)ceilf(qr.size * constrain(reveal, 0.0f, 1.0f));
   u8g2.drawBox(x0, y0, w, w);
   u8g2.setDrawColor(0);
   for (int y = 0; y < shown; y++) for (int x = 0; x < qr.size; x++)
@@ -133,7 +133,7 @@ void appQrRun() {
   static const char* const TITLES[4] = {"Web menu", "Join hotspot", "My text", "GameOS on GitHub"};
   if (keyPressed(BTN_RIGHT)) { qrMode = (qrMode + 1) % 4; qrAnim = 0; audioEvent(SND_NAV); }
   if (keyPressed(BTN_LEFT)) { qrMode = (qrMode + 3) % 4; qrAnim = 0; audioEvent(SND_NAV); }
-  if (keyPressed(BTN_A) && qrMode == 2) { kbOpen("Text for QR", qrText, sizeof qrText, false); qrTyping = true; return; }
+  if (keyPressed(BTN_A) && qrMode == 2) { kbOpen("Text for QR", qrText, sizeof qrText); qrTyping = true; return; }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); return; }
   animTo(qrAnim, 1.0f, 0.15f);
   char data[110]; const char* l1 = ""; const char* l2 = "";
@@ -151,7 +151,7 @@ void appQrRun() {
   }
   u8g2.clearBuffer();
   uiHeader(TITLES[qrMode]);
-  drawQr(data, 2, 13, 51);
+  uiQr(data, 2, 13, 51, qrAnim);
   u8g2.setFont(u8g2_font_4x6_tf);
   uiTextFit(58, 28, l1, 68);
   uiTextFit(58, 36, l2, 68);
@@ -248,7 +248,7 @@ static void morseBuild() {
 void appMorseRun() {
   if (navJustEntered()) { morseBuild(); morsePlaying = false; morseTyping = false; }
   if (morseTyping) { KbResult r = kbRun(); if (r != KB_RUNNING) { morseTyping = false; morseBuild(); } return; }
-  if (keyPressed(BTN_A)) { kbOpen("Text for Morse", morseText, sizeof morseText, false); morseTyping = true; morsePlaying = false; audioHold(0); setLed(0, 0, 0); return; }
+  if (keyPressed(BTN_A)) { kbOpen("Text for Morse", morseText, sizeof morseText); morseTyping = true; morsePlaying = false; audioHold(0); setLed(0, 0, 0); return; }
   if (keyPressed(BTN_RIGHT) || keyPressed(BTN_UP)) { morsePlaying = !morsePlaying; morseT = millis(); if (!morsePlaying) { audioHold(0); setLed(0, 0, 0); } }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioHold(0); setLed(0, 0, 0); audioEvent(SND_BACK); navBack(); return; }
   const int UMS = 90;

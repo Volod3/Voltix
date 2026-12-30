@@ -1,6 +1,7 @@
 // GameOS — мультиплеєр ESP-NOW (див. mp.h)
 #include "../voltix.h"
 #include "mp.h"
+#include "net.h"
 
 // Пакет: 'G' 'O' гра тип [дані]
 enum : uint8_t { PK_BEACON = 1, PK_JOIN = 2, PK_ACCEPT = 3, PK_DATA = 4, PK_PING = 5, PK_PONG = 6, PK_BYE = 7 };
@@ -40,9 +41,8 @@ static void addPeer(const uint8_t* mac) {
 static void rxCb(const uint8_t* mac, const uint8_t* data, int len) { onPacket(mac, data, len); }
 static bool nowBegin() {
   if (nowOn) return true;
-  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
-  else if (WiFi.getMode() == WIFI_AP) WiFi.mode(WIFI_AP_STA);   // ESP-NOW шле через інтерфейс STA
-  if (esp_now_init() != ESP_OK) return false;
+  netHold(true);                                                // ESP-NOW шле через інтерфейс STA
+  if (esp_now_init() != ESP_OK) { netHold(false); return false; }
   esp_now_register_recv_cb(rxCb);
   addPeer(BCAST);
   nowOn = true; return true;
@@ -54,7 +54,7 @@ static void raw(const uint8_t* to, uint8_t type, const void* d, uint8_t len) {
 }
 static bool canHop() { return WiFi.status() != WL_CONNECTED; }   // з'єднані з роутером — канал не міняємо
 static void setChannel(uint8_t ch) { esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE); }
-static void nowEnd() { if (nowOn) { esp_now_deinit(); nowOn = false; } }
+static void nowEnd() { if (nowOn) { esp_now_deinit(); nowOn = false; netHold(false); } }
 #else
 // Емулятор: суперник «уявний» — лобі одразу з'єднується, пакети нікуди не йдуть
 static bool nowBegin() { return true; }

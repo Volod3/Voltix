@@ -2,7 +2,7 @@
 // Працює ще до запуску системи: допоможе, якщо прошивка «зависає» на якомусь
 // налаштуванні (наприклад, екран не тягне 1 МГц) або треба почистити пам'ять.
 #include "../voltix.h"
-#include <Preferences.h>
+#include "board.h"
 #include <esp_system.h>
 
 bool bootSafeMode = false;
@@ -83,14 +83,11 @@ void bootRecoveryCheck() {
         case 2: bootButtonTest(); break;
         case 3: vs.dispSpeed = 0; settingsSave(); displaySetSpeed(0); uiToast("Display: 400 kHz"); break;
         case 4: if (uiConfirm("Reset settings", "Wi-Fi passwords", "and files stay")) {
-                  Preferences p; p.begin("voltix", false); p.clear(); p.end();
-                  for (int i = 0; i < 20; i++) EEPROM.write(i, 0xFF); EEPROM.commit();
+                  settingsWipe(false);
                   uiMessage("Done", "Settings reset", nullptr, 1000); ESP.restart(); } break;
-        case 5: if (uiConfirm("Format files", "All files will be", "deleted!")) { uiMessage("Formatting", "please wait...", nullptr, 300); LittleFS.format(); uiToast("Formatted"); } break;
+        case 5: if (uiConfirm("Format files", "All files will be", "deleted!")) { uiMessage("Formatting", "please wait...", nullptr, 300); boardDiskFormat(); uiToast("Formatted"); } break;
         case 6: if (uiConfirm("Factory reset", "Erase EVERYTHING?")) {
-                  Preferences p; p.begin("voltix", false); p.clear(); p.end(); p.begin("vnet", false); p.clear(); p.end();
-                  for (int i = 0; i < 512; i++) EEPROM.write(i, 0xFF); EEPROM.commit();
-                  LittleFS.format(); ESP.restart(); } break;
+                  settingsWipe(true); boardDiskFormat(); ESP.restart(); } break;
         case 7: ESP.restart(); break;
       }
     }
@@ -374,12 +371,10 @@ void bootBiosCheck() {
         case 24: bootSafeMode = true; settingsSave(); keyConsumeAll(); return;
         case 30: biosCrashLog(); break;
         case 31: if (uiConfirm("Reset settings", "Wi-Fi passwords", "and files stay")) {
-                   Preferences p; p.begin("voltix", false); p.clear(); p.end();
-                   for (int i = 0; i < 20; i++) EEPROM.write(i, 0xFF); EEPROM.commit(); ESP.restart(); } break;
-        case 32: if (uiConfirm("Format files", "All files will be", "deleted!")) { LittleFS.format(); uiToast("Formatted"); } break;
+                   settingsWipe(false); ESP.restart(); } break;
+        case 32: if (uiConfirm("Format files", "All files will be", "deleted!")) { boardDiskFormat(); uiToast("Formatted"); } break;
         case 33: if (uiConfirm("Factory reset", "Erase EVERYTHING?")) {
-                   Preferences p; p.begin("voltix", false); p.clear(); p.end(); p.begin("vnet", false); p.clear(); p.end();
-                   for (int i = 0; i < 512; i++) EEPROM.write(i, 0xFF); EEPROM.commit(); LittleFS.format(); ESP.restart(); } break;
+                   settingsWipe(true); boardDiskFormat(); ESP.restart(); } break;
         case 40: settingsSave(); keyConsumeAll(); return;
         case 41: settingsSave(); ESP.restart(); break;
       }

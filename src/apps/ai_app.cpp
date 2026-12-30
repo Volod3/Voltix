@@ -1,61 +1,27 @@
 // GameOS — чат зі ШІ
 // ──────────────────────────────────────────────────────────────────────────────
-// Чат:     A — написати, ↑/↓ — гортати, → — вибрати асистента, B — назад.
-// Вибір:   карусель логотипів (ChatGPT, Gemini, DeepSeek, Llama, Mistral, Qwen, Custom);
-//          ←/→ — гортати, A — вибрати, ↓ — ключі й налаштування.
-// Ключі:   безкоштовні ключі для Google / Groq / OpenRouter / Mistral, свій сервіс і модель.
+// Чат:     A — написати, ↑/↓ — гортати, → — меню (нова розмова, асистент, довжина відповіді…), B — назад.
+//          Відповідь з'являється слово за словом; поки ШІ пише, A або B його зупиняє.
+//          У порожній розмові — готові запитання: вибрати стрілками й натиснути A.
+// Асистент: карусель логотипів; ←/→ — гортати, A — вибрати, ↓ — ключі.
+// Ключі:   Google / Groq / OpenRouter / Mistral / Pollinations, свій сервіс і модель.
 #include "../voltix.h"
 #include "../system/ai.h"
+#include "../system/board.h"
 
 enum Scr : uint8_t { CHAT, PICK, KEYS, CHATS };
 static Scr scr = CHAT;
 static bool typing = false, editing = false;
-static char input[200];
+static char input[400];
 static char textBuf[120]; static int editWhat = -1;
-static float scrollY = 0, scrollTarget = 0;
+static float scrollY = 0, scrollTarget = 0; static bool stick = true;
 static int lastCount = -1;
-static UiList keysL;
-static UiList chatsL;
+static UiList keysL, chatsL, ideaL;
 static int pickIdx = 0; static float pickPos = 0, pickVel = 0; static uint32_t pickT = 0;
+static float shownN = 0;                                 // скільки байтів відповіді вже «надруковано»
+static bool reveal = false;
 
-// ── Перенесення слів (UTF-8, з запасним шрифтом) ─────────────────────────────
-static int wrap(const char* s, int maxW, void (*cb)(const char*, int, void*), void* ctx) {
-  char line[110]; int lines = 0; line[0] = 0;
-  const char* p = s;
-  while (*p) {
-    const char* w = p; while (*p && *p != ' ' && *p != '\n') p++;
-    char word[70]; int wl = min((int)(p - w), 69); memcpy(word, w, wl); word[wl] = 0;
-    // дуже довге слово (посилання) — ріжемо по ширині
-    while (uiUTF8Width(word) > maxW && wl > 1) {
-      int cut = wl; char part[70];
-      do { cut--; while (cut > 0 && (word[cut] & 0xC0) == 0x80) cut--; memcpy(part, word, cut); part[cut] = 0; } while (cut > 1 && uiUTF8Width(part) > maxW);
-      if (line[0]) { if (cb) cb(line, lines, ctx); lines++; line[0] = 0; }
-      if (cb) cb(part, lines, ctx); lines++;
-      memmove(word, word + cut, wl - cut + 1); wl -= cut;
-    }
-    char trial[190]; snprintf(trial, sizeof trial, line[0] ? "%s %s" : "%s%s", line, word);
-    if (line[0] && uiUTF8Width(trial) > maxW) { if (cb) cb(line, lines, ctx); lines++; strlcpy(line, word, sizeof line); }
-    else strlcpy(line, trial, sizeof line);
-    if (*p == '\n') { if (cb) cb(line, lines, ctx); lines++; line[0] = 0; }
-    if (*p) p++;
-  }
-  if (line[0]) { if (cb) cb(line, lines, ctx); lines++; }
-  return max(lines, 1);
-}
-struct DrawCtx { int x, y, lh; };
-static void drawLine(const char* l, int i, void* c) {
-  DrawCtx* d = (DrawCtx*)c; int y = d->y + i * d->lh;
-  if (y > 13 && y < 74) uiDrawUTF8(d->x, y, l);
-}
-
-// Логотип 16×16 у будь-якому масштабі (найближчий сусід) — для каруселі
-static void logo(const uint8_t* b, int cx, int cy, int sz) {
-  int ox = cx - sz / 2, oy = cy - sz / 2;
-  for (int y = 0; y < sz; y++) for (int x = 0; x < sz; x++) {
-    int sx = x * 16 / sz, sy = y * 16 / sz;
-    if (b[sy * 2 + sx / 8] >> (sx & 7) & 1) u8g2.drawPixel(ox + x, oy + y);
-  }
-}
+static void go(Scr s, int dir) { scr = s; keyConsumeAll(); u8g2.startTransition(dir); audioEvent(dir > 0 ? SND_SELECT : SND_BACK); }
 
 // ═══════════════════════════ Чат ════════════════════════════════════════════
 // ── Математика у відповідях ШІ ────────────────────────────────────────────────
@@ -64,7 +30,7 @@ static void logo(const uint8_t* b, int cx, int cy, int sz) {
 // дрібним шрифтом вище/нижче, корінь — з «дашком». Усе інше — звичайний текст з переносом слів.
 enum AK : uint8_t { A_TXT, A_FRAC, A_SQRT, A_SUP, A_SUB, A_NL };
 struct Atom { uint8_t k; bool sp; char a[22], b[22]; int16_t w; };
-#define MAXATOM 128
+#define MAXATOM 160
 #define FONT_FR u8g2_font_5x7_tf
 #define FONT_SM u8g2_font_4x6_tf
 
@@ -183,13 +149,17 @@ static int mParse(const char* s, Atom* at) {
   return n;
 }
 
-// Розкладка (draw=false — лише виміряти). Повертає висоту в пікселях (сума висот рядків).
+
+static Atom* atoms = nullptr;                            // робоча пам'ять формул; у PSRAM лишається на весь сеанс чату
+static void atomsFree() { free(atoms); atoms = nullptr; }
+
+// Один абзац із формулами. draw=false — лише виміряти. Повертає висоту в пікселях.
 static int mathLayout(const char* text, int maxW, int bx, int by, bool draw, int* outLines, int* outW1) {
-  Atom* at = (Atom*)malloc(sizeof(Atom) * MAXATOM);
-  if (!at) return 0;
+  if (!atoms) atoms = (Atom*)bigAlloc(sizeof(Atom) * MAXATOM);
+  Atom* at = atoms; if (!at) return 0;
   int n = mParse(text, at);
   u8g2.setFont(UI_FONT);
-  int spw = max(3, uiUTF8Width(" "));
+  int spw = max(3, uiGlyphAdv(' '));
   for (int i = 0; i < n; i++) {
     Atom& a = at[i];
     switch (a.k) {
@@ -214,11 +184,11 @@ static int mathLayout(const char* text, int maxW, int bx, int by, bool draw, int
       else if (a.k == A_SUB) desc = max(desc, 3);
       j++;
     }
-    if (j == i) j = i + 1;                                       // захист від зациклення
+    if (j == i) j = i + 1;                                // захист від зациклення
     int yb = by + total + asc;
     if (draw && yb - asc < 64 && yb + desc > 12) {
       int cx = bx; bool first = true;
-      for (int k = i; k < j; k++) {
+      for (int k = i; k < j && k < n; k++) {
         Atom& a = at[k];
         if (a.k == A_NL) break;
         if (!first && a.sp) cx += spw;
@@ -249,126 +219,198 @@ static int mathLayout(const char* text, int maxW, int bx, int by, bool draw, int
     total += asc + desc; lines++; i = j;
     if (lines >= 40) break;
   }
-  free(at);
   if (outLines) *outLines = lines;
   if (outW1) *outW1 = w1;
   return total;
 }
 
-struct MInfo { uint32_t key; int16_t h, lines, w1; bool math; };
-static MInfo miC[16];
-static const int LH = 10, BW = 100, TEXTW = BW - 8;
-static uint32_t hashS(const char* s) { uint32_t h = 2166136261u; while (*s) { h ^= (uint8_t)*s++; h *= 16777619u; } return h; }
-// Розкладка повідомлення з кешем: раніше кожен кадр заново переносив слова всіх повідомлень — це й лагало
-static const MInfo& msgInfo(int i) {
-  const char* t = aiMsg(i).text.c_str();
-  MInfo& c = miC[i & 15]; uint32_t k = hashS(t);
-  if (c.key != k || !c.h) {
-    c.key = k; c.math = false;
-    u8g2.setFont(UI_FONT);
-    if (isMath(t)) {
-      int ln = 0, w1 = 0; int h = mathLayout(t, TEXTW, 0, 0, false, &ln, &w1);
-      if (h > 0) { c.math = true; c.h = h; c.lines = ln; c.w1 = w1; }
-    }
-    if (!c.math) { c.lines = wrap(t, TEXTW, nullptr, nullptr); c.h = c.lines * LH; c.w1 = uiUTF8Width(t); }
-  }
-  return c;
-}
-static int layoutHeight() {
+// Текст повідомлення: абзаци з формулами — через mathLayout, решта — звичайний перенос слів.
+// Малює лише видиме; повертає висоту. endX/endY — де закінчився останній рядок (для курсора друку).
+static const int LH = 10, BW = 104, TEXTW = BW - 8;
+static int block(const char* t, int x, int y, bool draw, int* lines, int* w1, int* endX = nullptr, int* endY = nullptr) {
+  int h = 0, ln = 0; static char par[420];
   u8g2.setFont(UI_FONT);
-  int h = 0;
-  for (int i = 0; i < aiCount(); i++) h += msgInfo(i).h + 8;
-  if (aiState() == AI_BUSY) h += 16;
+  if (w1) *w1 = 0;
+  for (const char* p = t; *p;) {
+    const char* e = strchr(p, '\n'); size_t n = e ? e - p : strlen(p);
+    if (!n) { h += 4; p++; continue; }                    // порожній рядок — невеликий проміжок
+    bool math = false;
+    if (n < sizeof par) { memcpy(par, p, n); par[n] = 0; math = isMath(par); }
+    if (math) {
+      int l = 0, w = 0, ph = mathLayout(par, TEXTW, x, y + h, draw, &l, &w);
+      if (!ln && w1) *w1 = w;
+      h += ph; ln += l; if (endX) { *endX = x + min(w, TEXTW); *endY = y + h - 1; }
+    } else {
+      const char* ls; int len; const char* q = p;
+      while (q && q < p + n && (q = uiWrapNext(q, TEXTW, ls, len))) {
+        int yb = y + h + 9;
+        if (!ln && w1) { char b[130]; int k = min(len, 129); memcpy(b, ls, k); b[k] = 0; *w1 = uiUTF8Width(b); }
+        if (draw && yb > 12 && yb - 9 < 64) uiDrawN(x, yb, ls, len);
+        if (endX) { int w = 0; char b[130]; int k = min(len, 129); memcpy(b, ls, k); b[k] = 0; w = uiUTF8Width(b); *endX = x + w; *endY = yb; }
+        h += LH; ln++;
+      }
+    }
+    p += n; if (*p == '\n') p++;
+  }
+  if (!ln) { ln = 1; h = max(h, LH); }
+  if (lines) *lines = ln;
   return h;
 }
 
+struct MInfo { const char* p; uint32_t t; int16_t h, lines, w1; };
+static MInfo miC[AI_MSGS];
+static const MInfo& msgInfo(int i, const AiMsg& m) {      // розкладка з кешем: тексти готових повідомлень не змінюються
+  MInfo& c = miC[i % AI_MSGS];
+  if (c.p != m.text || c.t != m.t || !c.h) { int l, w; c.h = block(m.text, 0, 0, false, &l, &w); c.lines = l; c.w1 = w; c.p = m.text; c.t = m.t; }
+  return c;
+}
+
+// Відповідь «друкується» з рівною швидкістю, навіть якщо з мережі приходить ривками
+static char* part = nullptr;
+static const char* typed(const char* full) {
+  if (!part) part = (char*)bigAlloc(AI_TEXT + 8);
+  if (!part) return full;
+  size_t n = strlen(full);
+  float back = n - shownN;
+  shownN = min((float)n, shownN + uiDt() * max(45.0f, back * 2.2f));
+  size_t k = (size_t)shownN; while (k && k < n && (full[k] & 0xC0) == 0x80) k--;
+  memcpy(part, full, k); part[k] = 0; aiClean(part);
+  return part;
+}
+
+// ── Порожня розмова: логотип і готові запитання ──────────────────────────────
+static const char* const IDEAS[] = {
+  "Написати...", "Розкажи жарт", "Цікавий факт", "Загадай загадку", "Що подивитись?", "Порада на сьогодні",
+  "Ідея для ESP32", "Вигадай історію", "Навчи мене чогось", "Say it in English"};
+static const char* const IDEA_ASK[] = {
+  "", "Розкажи один короткий смішний жарт", "Розкажи один дивовижний факт, про який мало хто знає", "Загадай мені загадку, а відповідь скажеш потім",
+  "Порадь один фільм і один серіал на вечір, коротко чому", "Дай одну корисну пораду на сьогодні", "Придумай цікавий проєкт на ESP32 для вихідних: що зробити і з чого",
+  "Вигадай дуже коротку пригодницьку історію", "Навчи мене чогось корисного за одну хвилину", "Give me one useful English phrase with a translation to Ukrainian"};
+static const int IDEAS_N = sizeof IDEAS / sizeof IDEAS[0];
+
+static void bigLogo(const AiBot& b, int x, int y) {
+  u8g2.drawXBM(x, y, 32, 32, b.big);
+  if (b.big == LOGO_BOT && millis() % 3400 < 140) {       // робот кліпає
+    u8g2.setDrawColor(0); u8g2.drawBox(x + 8, y + 10, 6, 7); u8g2.drawBox(x + 18, y + 10, 6, 7);
+    u8g2.setDrawColor(1); u8g2.drawHLine(x + 9, y + 14, 4); u8g2.drawHLine(x + 19, y + 14, 4);
+  }
+}
+
+static void drawIdeas() {
+  const AiBot& bot = aiBot(vs.aiBot);
+  float t = millis() / 1000.0f;
+  bigLogo(bot, 5, 17 + (int)roundf(sinf(t * 2.2f) * 2));
+  u8g2.drawHLine(14 - (int)roundf(sinf(t * 2.2f)), 55, 14 + 2 * (int)roundf(sinf(t * 2.2f)));     // тінь під логотипом
+  // список праворуч: вибраний рядок — у рамці, сусідні ледь зсунуті
+  UiList& l = ideaL; l.count = IDEAS_N;
+  uiListInput(l);
+  springTo(l.cur, l.vel, (float)l.idx, 260, 28);
+  u8g2.setClipWindow(43, 12, 128, 64);
+  u8g2.setFont(UI_FONT);
+  for (int i = 0; i < IDEAS_N; i++) {
+    float d = i - l.cur; int y = 32 + (int)roundf(d * 14);
+    if (y < 4 || y > 64) continue;
+    int x = 50 + (int)roundf(min(3.0f, fabsf(d)) * 2);
+    uiTextFit(x, y + 9, IDEAS[i], 126 - x);
+  }
+  u8g2.setMaxClipWindow();
+  int w = min(82, uiUTF8Width(IDEAS[l.idx]) + 9);
+  static float fw = 60, fv = 0; springTo(fw, fv, (float)w, 300, 26);
+  u8g2.drawRFrame(45, 32, (int)fw, 13, 4);
+}
+
+// ── Кадр розмови ─────────────────────────────────────────────────────────────
+static int contentH = 0, answerTop = 0;
 static void drawChat() {
   const AiBot& bot = aiBot(vs.aiBot);
-  u8g2.clearBuffer();
-  uiHeader(bot.name);
-  u8g2.setFont(UI_FONT);
   uint32_t now = millis();
-  if (!aiCount() && aiState() != AI_BUSY) {
-    // порожній чат: логотип у рамці «дихає», підказки
-    int bob = (int)roundf(sinf(now / 400.0f) * 1.5f);
-    u8g2.drawRFrame(50, 14 + bob, 28, 24, 6);
-    logo(bot.logo, 64, 26 + bob, 16);
-    uiCenterStr(48, "Ask me anything");
-    u8g2.setFont(u8g2_font_4x6_tf);
-    uiCenterStr(56, bot.by);
-    uiCenterStr(63, aiHasKey(bot.prov) ? "A write  hold A chats  > bots" : "needs a key: > then Keys");
-    u8g2.sendBuffer(); return;
-  }
+  bool busy = aiState() == AI_BUSY;
+  if (!aiCount() && !busy) { drawIdeas(); return; }
   u8g2.setClipWindow(0, 12, 128, 64);
-  int y = 14 - (int)roundf(scrollY);
-  for (int i = 0; i < aiCount(); i++) {
-    const AiMsg& m = aiMsg(i);
-    const MInfo& mf = msgInfo(i);
-    int lines = mf.lines;
-    int h = mf.h + 4;
-    int w = lines == 1 ? min(BW, mf.w1 + 9) : BW;
-    // поява: бульбашка виїжджає збоку
-    float a = easeOutCubic(min(1.0f, (now - m.t) / 260.0f));
-    int slide = (int)roundf((1 - a) * 30);
-    int x = m.me ? 125 - w + slide : 2 - slide;
-    if (y + h > 12 && y < 64 && x >= 0 && x + w <= 128) {
-      if (m.me) { u8g2.drawRBox(x, y, w, h, 4); u8g2.setDrawColor(0); }    // мої — заповнені, справа
-      else u8g2.drawRFrame(x, y, w, h, 4);                                  // відповідь — рамка, зліва
-      if (mf.math) mathLayout(m.text.c_str(), TEXTW, x + 4, y + 1, true, nullptr, nullptr);
-      else { DrawCtx c = {x + 4, y + 10, LH}; wrap(m.text.c_str(), TEXTW, drawLine, &c); }
-      u8g2.setDrawColor(1);
+  int y0 = 14 - (int)roundf(scrollY), y = y0, n = aiCount();
+  for (int i = 0; i < n; i++) {
+    AiMsg m = aiMsg(i);
+    bool typingNow = reveal && !busy && i == n - 1 && !m.me;
+    int h, w, ex = 0, ey = 0; const char* txt = m.text;
+    if (typingNow) { txt = typed(m.text); if (shownN >= strlen(m.text)) reveal = false; int l, w1; h = block(txt, 0, 0, false, &l, &w1) + 4; w = l == 1 ? min(BW, w1 + 9) : BW; }
+    else { const MInfo& mf = msgInfo(i, m); h = mf.h + 4; w = mf.lines == 1 ? min((int)BW, mf.w1 + 9) : BW; }
+    if (!m.me) answerTop = y - y0;
+    if (y + h > 12 && y < 64) {
+      float a = easeOutCubic(min(1.0f, (now - m.t) / 260.0f));       // нове виїжджає збоку
+      int x = m.me ? 125 - w : 1;
+      if (a >= 1.0f || x + w + (int)((1 - a) * 30) <= 128 || m.me) {
+        if (m.me) { int up = (int)roundf((1 - a) * 12); y += up; u8g2.drawRBox(x, y, w, h, 4); u8g2.setDrawColor(0); block(txt, x + 4, y + 1, true, nullptr, nullptr); u8g2.setDrawColor(1); y -= up; }
+        else {
+          u8g2.drawRFrame(x, y, w, h, 4);
+          block(txt, x + 4, y + 1, true, nullptr, nullptr, &ex, &ey);
+          if (typingNow && ey > 12) u8g2.drawBox(ex + 2, ey - 7, 3, 7);
+        }
+      }
     }
     y += h + 4;
   }
-  if (aiState() == AI_BUSY && y < 64) {                                   // «друкує…» — точки підстрибують
-    u8g2.drawRFrame(2, y, 28, 12, 4);
-    for (int k = 0; k < 3; k++) { int ph = (int)((now / 120 + k * 3) % 9); u8g2.drawDisc(10 + k * 6, y + 6 - (ph < 3 ? 1 : 0), 1); }
+  if (busy) {
+    const char* txt = typed(aiLive());
+    answerTop = y - y0;
+    if (txt[0]) {
+      int l, w1, ex = 0, ey = 0, h = block(txt, 0, 0, false, &l, &w1) + 4, w = l == 1 ? min(BW, w1 + 14) : BW;
+      if (y < 64) { u8g2.drawRFrame(1, y, w, h, 4); block(txt, 5, y + 1, true, nullptr, nullptr, &ex, &ey); if (ey > 12) u8g2.drawBox(min(ex + 2, 1 + BW - 4), ey - 7, 3, 7); }
+      y += h + 4;
+    } else {                                              // думає: логотип «дихає», крапки біжать хвилею
+      if (y < 64) {
+        u8g2.drawRFrame(1, y, 50, 20, 6);
+        u8g2.drawXBM(6, y + 2 + (int)roundf(sinf(now / 260.0f)), 16, 16, bot.logo);
+        for (int k = 0; k < 3; k++) u8g2.drawDisc(30 + k * 7, y + 10 - (int)roundf(max(0.0f, sinf(now / 170.0f - k * 0.9f)) * 3), 1);
+      }
+      y += 24;
+    }
   }
+  contentH = y - y0;
   u8g2.setMaxClipWindow();
-  if (aiState() == AI_ERROR) {
-    u8g2.setDrawColor(0); u8g2.drawBox(0, 53, 128, 11); u8g2.setDrawColor(1);
-    u8g2.drawRFrame(0, 53, 128, 11, 3);
-    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(61, aiError());
+  if (contentH > 50) {                                    // тонка смужка справа: де ми в розмові
+    int bh = max(6, 50 * 50 / contentH), by = 13 + (int)((50 - bh) * constrain(scrollY / max(1, contentH - 50), 0.0f, 1.0f));
+    u8g2.drawVLine(127, by, bh);
   }
-  u8g2.sendBuffer();
+  if (aiState() == AI_ERROR) {                            // помилка з дією, яка її виправляє
+    static uint32_t et = 0; static float ey = 0; if (!et || now - et > 500) ey = 0; et = now; animTo(ey, 1, 0.3f);
+    int yy = 64 - (int)roundf(ey * 24);
+    u8g2.setDrawColor(0); u8g2.drawBox(0, yy - 1, 128, 25); u8g2.setDrawColor(1);
+    u8g2.drawRFrame(0, yy, 128, 26, 5);
+    u8g2.setFont(UI_FONT); uiTextFit(6, yy + 10, aiError(), 116);
+    u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(6, yy + 19, strstr(aiError(), "ey") ? "A: enter the key" : strstr(aiError(), "Wi-Fi") ? "A: open Wi-Fi" : "A: try again");
+  }
 }
 
 // ═══════════════════════════ Вибір асистента ════════════════════════════════
 static void drawPick() {
-  springTo(pickPos, pickVel, (float)pickIdx, 220, 22);
+  springTo(pickPos, pickVel, (float)pickIdx, 220, 24);
   int n = aiBotCount();
-  u8g2.clearBuffer();
   uiHeader("Assistants");
-  for (int pass = 0; pass < 2; pass++)
-    for (int k = -2; k <= 2; k++) {
-      int i = (int)roundf(pickPos) + k; float off = i - pickPos;
-      if (i < 0 || i >= n || fabsf(off) > 1.6f) continue;
-      bool center = fabsf(off) < 0.5f;
-      if ((pass == 0) == center) continue;
-      int cx = 64 + (int)roundf(off * 42), cy = 31 + (int)(fabsf(off) * 2);
-      int sz = center ? 32 : 16;
-      if (cx - sz / 2 - 3 < 0 || cx + sz / 2 + 3 > 127) continue;
-      u8g2.setDrawColor(0); u8g2.drawBox(cx - sz / 2 - 3, cy - sz / 2 - 3, sz + 6, sz + 6); u8g2.setDrawColor(1);
-      if (center) {
-        u8g2.drawRFrame(cx - 19, cy - 18, 38, 36, 5);                                // рамка y 13..48
-        if (i == vs.aiBot) u8g2.drawRFrame(cx - 21, cy - 20, 42, 40, 6);             // поточний — подвійна
-      }
-      logo(aiBot(i).logo, cx, cy, sz);
+  for (int i = 0; i < n; i++) {
+    float off = i - pickPos;
+    if (fabsf(off) > 1.7f) continue;
+    if (fabsf(off) < 0.5f) {
+      int cx = 64 + (int)roundf(off * 44);
+      bigLogo(aiBot(i), cx - 16, 15 + (int)roundf(sinf(millis() / 420.0f)));
+      if (i == vs.aiBot) { u8g2.setDrawColor(0); u8g2.drawDisc(cx + 21, 18, 5); u8g2.setDrawColor(1); u8g2.drawDisc(cx + 21, 18, 4); u8g2.setDrawColor(0); u8g2.drawLine(cx + 19, 18, cx + 20, 19); u8g2.drawLine(cx + 20, 19, cx + 23, 16); u8g2.setDrawColor(1); }   // поточний — галочка
+    } else {
+      int cx = 64 + (int)roundf(off * 44), cy = 31;
+      if (cx >= 8 && cx <= 119) u8g2.drawXBM(cx - 8, cy - 8, 16, 16, aiBot(i).logo);
     }
+  }
+  if (pickIdx > 0) { u8g2.drawLine(1, 31, 4, 28); u8g2.drawLine(1, 31, 4, 34); }
+  if (pickIdx < n - 1) { u8g2.drawLine(126, 31, 123, 28); u8g2.drawLine(126, 31, 123, 34); }
   const AiBot& b = aiBot(pickIdx);
-  // назва виїжджає знизу, як підпис у головному меню
   float lt = easeOutCubic(min(1.0f, (millis() - pickT) / 220.0f));
-  u8g2.setClipWindow(0, 52, 128, 64);
+  u8g2.setClipWindow(0, 48, 128, 64);
   u8g2.setFont(UI_FONT);
-  uiDrawUTF8(64 - uiUTF8Width(b.name) / 2, 61 + (int)roundf((1 - lt) * 8), b.name);
+  uiCenterStr(56 + (int)roundf((1 - lt) * 8), b.name);
   u8g2.setMaxClipWindow();
   u8g2.setFont(u8g2_font_4x6_tf);
-  bool ok = aiHasKey(b.prov);
-  const char* st = ok ? (pickIdx == vs.aiBot ? "in use" : "ready") : "key";
-  u8g2.drawStr(126 - u8g2.getStrWidth(st), 61, st);
-  if (!ok) { int lx = 118 - u8g2.getStrWidth(st); u8g2.drawFrame(lx, 57, 6, 5); u8g2.drawFrame(lx + 1, 54, 4, 4); }   // замочок
-  u8g2.drawStr(2, 61, "v keys");
-  u8g2.sendBuffer();
+  bool ok = aiHasKey(b.prov); char s[40];
+  if (ok) strlcpy(s, aiNeedsKey(b.prov) ? "key saved, ready" : b.by, sizeof s); else snprintf(s, sizeof s, "needs a free %s key", aiProvName(b.prov));
+  uiCenterStr(63, s);
 }
 
 static void runPick() {
@@ -376,32 +418,32 @@ static void runPick() {
   if (keyRepeat(BTN_RIGHT) && pickIdx < n - 1) { pickIdx++; pickT = millis(); audioEvent(SND_NAV); }
   if (keyRepeat(BTN_LEFT) && pickIdx > 0) { pickIdx--; pickT = millis(); audioEvent(SND_NAV); }
   if (keyPressed(BTN_A)) {
-    vs.aiBot = pickIdx; settingsSave(); audioEvent(SND_SELECT);
-    if (!aiHasKey(aiBot(pickIdx).prov) || !aiBot(pickIdx).model[0]) { scr = KEYS; keysL = UiList(); u8g2.startTransition(1); return; }
-    char t[32]; snprintf(t, sizeof t, "%s selected", aiBot(pickIdx).name); uiToast(t);
-    scr = CHAT; u8g2.startTransition(-1); return;
+    const AiBot& b = aiBot(pickIdx);
+    vs.aiBot = pickIdx; settingsSave();
+    if (!aiHasKey(b.prov) || (!b.model[0] && !vs.aiModel[0])) { keysL = UiList(); go(KEYS, 1); return; }
+    char t[32]; snprintf(t, sizeof t, "%s selected", b.name); uiToast(t);
+    go(CHAT, -1); return;
   }
-  if (keyPressed(BTN_DOWN)) { scr = KEYS; keysL = UiList(); u8g2.startTransition(1); audioEvent(SND_SELECT); return; }
-  if (keyPressed(BTN_B) || keyPressed(BTN_UP)) { scr = CHAT; u8g2.startTransition(-1); audioEvent(SND_BACK); return; }
+  if (keyPressed(BTN_DOWN)) { keysL = UiList(); go(KEYS, 1); return; }
+  if (keyPressed(BTN_B) || keyPressed(BTN_UP)) { go(CHAT, -1); return; }
+  u8g2.clearBuffer(); u8g2.setFontMode(1);
   drawPick();
+  u8g2.sendBuffer();
 }
 
 // ═══════════════════════════ Ключі й налаштування ═══════════════════════════
-// рядки: 4 сервіси з ключами, свій сервіс, своя модель, очистити чат
 #define NK 5
-static const AiProv KEY_P[NK] = {AP_POLL, AP_GOOGLE, AP_GROQ, AP_OPENROUTER, AP_MISTRAL};
+static const AiProv KEY_P[NK] = {AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_POLL, AP_OPENROUTER};
+static const char* const KEY_FOR[NK] = {"ChatGPT, Llama, Qwen", "Gemini", "Mistral", "DeepSeek", "for Custom"};
 static void keysItem(int i, int y, bool, void*) {
   const char* name; const char* v; char b[24];
   if (i < NK) {
     name = aiProvName(KEY_P[i]);
-    String k = aiGetKey(KEY_P[i]);
-    if (k.length()) { snprintf(b, sizeof b, "..%s", k.c_str() + max(0, (int)k.length() - 4)); v = b; } else v = "no key";
+    if (aiHasKey(KEY_P[i])) v = "saved"; else v = "add key";
   } else if (i == NK) { name = "Service"; v = aiProvName((AiProv)vs.aiProvider); }
-  else if (i == NK + 1) { name = "Model"; v = vs.aiModel; }
-  else { name = "Clear chat"; v = ""; }
-  int right = 120;
-  if (i != 4) { u8g2.drawLine(117, y + 3, 120, y + 6); u8g2.drawLine(120, y + 6, 117, y + 9); right = 113; }
-  if (*v) right = uiRowValue(y, 12, v, right) - 4;
+  else { name = "Model"; v = vs.aiModel[0] ? vs.aiModel : "not set"; }
+  (void)b;
+  int right = uiRowValue(y, 12, v, 119) - 4;
   uiRowName(y, 12, name, right);
 }
 
@@ -409,45 +451,41 @@ static void runKeys() {
   if (editing) {
     KbResult r = kbRun();
     if (r == KB_DONE) {
-      if (editWhat < NK) aiSetKey(KEY_P[editWhat], textBuf);
-      else if (editWhat == NK + 1) { strlcpy(vs.aiModel, textBuf, sizeof vs.aiModel); settingsSave(); }
-      uiToast("Saved"); editing = false;
-    } else if (r == KB_CANCEL) editing = false;
+      if (editWhat < NK) { char* s = textBuf; while (*s == ' ') s++; int n = strlen(s); while (n && s[n - 1] == ' ') s[--n] = 0; aiSetKey(KEY_P[editWhat], s); uiToast(n ? "Key saved" : "Key removed"); }
+      else { strlcpy(vs.aiModel, textBuf, sizeof vs.aiModel); settingsSave(); uiToast("Saved"); }
+    }
+    if (r != KB_RUNNING) editing = false;
     return;
   }
-  keysL.count = NK + 3; keysL.top = 13; keysL.rowH = 12; keysL.visible = 3;
+  keysL.count = NK + 2; keysL.top = 13; keysL.rowH = 12; keysL.visible = 3;
   uiListInput(keysL);
   int i = keysL.idx;
-  bool a = keyPressed(BTN_A);
-  if (i == NK && (a || keyPressed(BTN_RIGHT) || keyPressed(BTN_LEFT))) { vs.aiProvider = (vs.aiProvider + (keyPressed(BTN_LEFT) ? AP_COUNT - 1 : 1)) % AP_COUNT; settingsSave(); audioEvent(SND_KEY); }
-  else if (a && i < NK) { String k = aiGetKey(KEY_P[i]); strlcpy(textBuf, k.c_str(), sizeof textBuf); editWhat = i; kbOpen(aiProvName(KEY_P[i]), textBuf, sizeof textBuf, false); editing = true; return; }
-  else if (a && i == NK + 1) { strlcpy(textBuf, vs.aiModel, sizeof textBuf); editWhat = NK + 1; kbOpen("Model id", textBuf, sizeof vs.aiModel, false); editing = true; return; }
-  else if (a && i == NK + 2) { aiClear(); scrollY = scrollTarget = 0; uiToast("Chat cleared"); }
-  if (keyPressed(BTN_B)) { scr = PICK; u8g2.startTransition(-1); audioEvent(SND_BACK); return; }
+  bool a = keyPressed(BTN_A) || keyPressed(BTN_RIGHT);
+  if (i == NK && (a || keyPressed(BTN_LEFT))) { vs.aiProvider = (vs.aiProvider + (keyPressed(BTN_LEFT) ? AP_COUNT - 1 : 1)) % AP_COUNT; settingsSave(); audioEvent(SND_KEY); }
+  else if (a && i < NK) { String k = aiGetKey(KEY_P[i]); strlcpy(textBuf, k.c_str(), sizeof textBuf); editWhat = i; char t[24]; snprintf(t, sizeof t, "%s key", aiProvName(KEY_P[i])); kbOpen(t, textBuf, sizeof textBuf); editing = true; return; }
+  else if (a) { strlcpy(textBuf, vs.aiModel, sizeof textBuf); editWhat = NK + 1; kbOpen("Model id", textBuf, sizeof vs.aiModel); editing = true; return; }
+  if (keyPressed(BTN_B)) { go(PICK, -1); return; }
   u8g2.clearBuffer();
-  uiHeader("Keys & settings");
+  uiHeader("Free keys");
   uiListDraw(keysL, keysItem);
-  // підказка внизу: де взяти ключ для вибраного сервісу
-  u8g2.drawHLine(0, 51, 128);
+  // внизу — для кого ключ і де його взяти
+  u8g2.drawHLine(0, 50, 128);
   u8g2.setFont(u8g2_font_4x6_tf);
-  const char* hint = i < NK ? aiProvKeyHint(KEY_P[i]) : i == NK ? "for Custom assistant: </>" : i == NK + 1 ? "model id for Custom assistant" : "delete all messages";
-  char b[48]; snprintf(b, sizeof b, i < NK ? "free key: %s" : "%s", hint);
-  uiCenterStr(60, b);
+  if (i < NK) { uiCenterStr(57, KEY_FOR[i]); uiCenterStr(63, aiProvKeyHint(KEY_P[i])); }
+  else { uiCenterStr(57, "for the Custom assistant"); uiCenterStr(63, i == NK ? "< > change" : "A: type the model id"); }
   u8g2.sendBuffer();
 }
 
-
 // ═══════════════════════════ Розмови ════════════════════════════════════════
-// Кілька розмов: у кожної своя історія й свій асистент. A — відкрити, утримати A — очистити, B — назад.
 static void chatItem(int i, int y, bool, void*) {
-  u8g2.drawXBM(2, y + 1, 16, 16, aiBot(aiChatBot(i)).logo);
-  char n[16]; snprintf(n, sizeof n, "Chat %d", i + 1);
-  u8g2.setFont(UI_FONT); uiDrawUTF8(22, y + 9, n);
-  u8g2.setFont(u8g2_font_4x6_tf);
-  const char* pv = aiChatPreview(i);
-  if (aiChatMsgCount(i)) uiTextFit(22, y + 16, pv, 84); else u8g2.drawStr(22, y + 16, "empty");
-  if (i == aiChatCurrent()) u8g2.drawStr(112, y + 9, "<");
+  bool any = aiChatMsgCount(i);
+  if (any) u8g2.drawXBM(2, y, 16, 16, aiBot(aiChatBot(i)).logo); else { u8g2.drawRFrame(3, y + 1, 14, 14, 4); u8g2.drawHLine(7, y + 8, 6); u8g2.drawVLine(10, y + 5, 6); u8g2.drawPixel(9, y + 8); }
+  u8g2.setFont(UI_FONT);
+  uiTextFit(23, y + (any ? 9 : 12), any ? aiChatPreview(i) : "New chat", 88);
+  if (any) { u8g2.setFont(u8g2_font_4x6_tf); char b[36]; int n = aiChatMsgCount(i); snprintf(b, sizeof b, "%s, %d message%s", aiBot(aiChatBot(i)).name, n, n == 1 ? "" : "s"); u8g2.drawStr(23, y + 16, b); }
+  if (i == aiChatCurrent()) u8g2.drawDisc(116, y + 8, 2);
 }
+static void openChat(int i, int dir) { if (aiChatSwitch(i)) { lastCount = -1; stick = true; ideaL = UiList(); shownN = 0; reveal = false; go(CHAT, dir); } else { uiToast("Wait for the answer"); audioEvent(SND_ERROR); } }
 
 static void runChats() {
   chatsL.count = AI_CHATS; chatsL.top = 12; chatsL.rowH = 17; chatsL.visible = 3; chatsL.wrap = true;
@@ -459,43 +497,90 @@ static void runChats() {
     else uiToast("Wait for the answer");
     keyConsumeAll(); return;
   }
-  if (keyTapped(BTN_A, 400)) {
-    if (aiChatSwitch(chatsL.idx)) { scr = CHAT; lastCount = -1; scrollY = scrollTarget = 0; pickIdx = vs.aiBot; pickPos = pickIdx; u8g2.startTransition(-1); audioEvent(SND_SELECT); }
-    else { uiToast("Wait for the answer"); audioEvent(SND_ERROR); }
-    return;
-  }
-  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { scr = CHAT; u8g2.startTransition(-1); audioEvent(SND_BACK); return; }
+  if (keyTapped(BTN_A, 400)) { openChat(chatsL.idx, 1); return; }
+  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { go(CHAT, -1); return; }
   u8g2.clearBuffer();
   uiHeader("Chats");
   uiListDraw(chatsL, chatItem);
   u8g2.sendBuffer();
 }
 
+// ═══════════════════════════ Меню розмови ═══════════════════════════════════
+static bool runMenu() {                                   // true — екран змінився, кадр уже не потрібен
+  static const char* const LEN[3] = {"Short", "Medium", "Long"};
+  enum { M_WRITE, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_KEYS, M_CLEAR, M_N };
+  UiMenuItem it[M_N] = {{"Write", ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Free keys", ""}, {"Clear chat", ""}};
+  switch (uiMenuRun(it, M_N)) {
+    case M_WRITE: uiMenuClose(); input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return true;
+    case M_NEW: {
+      uiMenuClose(); int k = -1;
+      for (int i = 0; i < AI_CHATS && k < 0; i++) if (!aiChatMsgCount(i)) k = i;
+      if (k < 0) { uiToast("All chats are used"); chatsL = UiList(); go(CHATS, 1); } else openChat(k, 1);
+      return true; }
+    case M_CHATS: uiMenuClose(); chatsL = UiList(); chatsL.idx = chatsL.cur = aiChatCurrent(); go(CHATS, 1); return true;
+    case M_BOT: uiMenuClose(); pickIdx = vs.aiBot; pickPos = pickIdx; pickT = millis(); go(PICK, 1); return true;
+    case M_RETRY: uiMenuClose(); shownN = 0; reveal = false; stick = true; aiRetry(); break;
+    case M_LEN: vs.aiStyle = (vs.aiStyle + 1) % 3; settingsSave(); break;
+    case M_KEYS: uiMenuClose(); keysL = UiList(); go(KEYS, 1); return true;
+    case M_CLEAR: uiMenuClose(); if (aiCount() && uiConfirm("Clear chat?", "All messages here", "will be deleted")) { aiClear(); ideaL = UiList(); scrollY = scrollTarget = 0; uiToast("Chat cleared"); } break;
+  }
+  return false;
+}
+
 // ═══════════════════════════ Вхід ═══════════════════════════════════════════
+static void send(const char* t) { shownN = 0; reveal = false; stick = true; aiAsk(t); }
 void appAiRun() {
-  if (navJustEntered()) { typing = editing = false; scr = CHAT; lastCount = -1; pickIdx = vs.aiBot; pickPos = pickIdx; }
+  if (navJustEntered()) { typing = editing = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose(); }
   if (scr == PICK) { runPick(); return; }
   if (scr == KEYS) { runKeys(); return; }
   if (scr == CHATS) { runChats(); return; }
   if (typing) {
     KbResult r = kbRun();
-    if (r == KB_DONE) { typing = false; if (input[0]) { aiAsk(input); input[0] = 0; } }
-    else if (r == KB_CANCEL) typing = false;
+    if (r == KB_DONE && input[0]) send(input);
+    if (r != KB_RUNNING) { typing = false; u8g2.startTransition(-1); }
     return;
   }
-  // коротке A — написати, довге A — список розмов
-  if (keyHeldMs(BTN_A) > 450) { keyConsume(BTN_A); scr = CHATS; chatsL = UiList(); chatsL.idx = chatsL.cur = aiChatCurrent(); u8g2.startTransition(1); audioEvent(SND_SELECT); return; }
-  if (keyTapped(BTN_A, 450) && aiState() != AI_BUSY) { input[0] = 0; kbOpen("Message", input, sizeof input, false); typing = true; return; }
-  if (keyPressed(BTN_RIGHT)) { scr = PICK; pickIdx = vs.aiBot; pickPos = pickIdx; pickT = millis(); u8g2.startTransition(1); audioEvent(SND_SELECT); return; }
-  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
-  int total = layoutHeight(), maxS = max(0, total - 50);
-  if (aiCount() != lastCount) {
-    if (lastCount >= 0 && aiCount() > lastCount && !aiMsg(aiCount() - 1).me) audioEvent(SND_SUCCESS);
-    lastCount = aiCount(); scrollTarget = maxS;
+  AiState st = aiState();
+  bool busy = st == AI_BUSY, menu = uiMenuActive();
+  if (!menu) {
+    if (busy) {                                           // A або B — зупинити; вихід із програми відповідь не перериває
+      if (keyPressed(BTN_A) || keyPressed(BTN_B)) { aiCancel(); audioEvent(SND_BACK); keyConsumeAll(); }
+      if (keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
+    } else {
+      if (keyPressed(BTN_A)) {
+        audioEvent(SND_SELECT);
+        if (st == AI_ERROR && strstr(aiError(), "ey")) { keysL = UiList(); for (int i = 0; i < NK; i++) if (KEY_P[i] == aiBot(vs.aiBot).prov) keysL.idx = keysL.cur = i; go(KEYS, 1); return; }
+        if (st == AI_ERROR && strstr(aiError(), "Wi-Fi")) { navGo(MODE_WIFI); return; }
+        if (st == AI_ERROR) { shownN = 0; stick = true; aiRetry(); return; }
+        if (!aiCount() && ideaL.idx) { send(IDEA_ASK[ideaL.idx]); return; }
+        input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return;
+      }
+      if (keyPressed(BTN_RIGHT)) uiMenuOpen();
+      if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { atomsFree(); audioEvent(SND_BACK); navBack(); return; }
+    }
   }
-  if (aiState() == AI_BUSY) scrollTarget = maxS;
-  if (keyRepeat(BTN_UP)) scrollTarget = max(0.0f, scrollTarget - 12);
-  if (keyRepeat(BTN_DOWN)) scrollTarget = min((float)maxS, scrollTarget + 12);
-  animTo(scrollY, scrollTarget, 0.35f);
+  // прокрутка: нова відповідь тримається знизу, доки її початок не дійде до верху екрана, — тоді можна спокійно читати
+  int n = aiCount();
+  if (n != lastCount) {
+    if (lastCount >= 0 && n > lastCount && n && !aiMsg(n - 1).me) { audioEvent(SND_SUCCESS); reveal = shownN < strlen(aiMsg(n - 1).text); }
+    else if (lastCount < 0) scrollY = scrollTarget = max(0, contentH - 50);
+    lastCount = n; stick = true;
+  }
+  float maxS = max(0, contentH - 50);
+  if (!menu && (n || busy)) {
+    if (keyRepeat(BTN_UP)) { stick = false; scrollTarget = max(0.0f, scrollTarget - 16); }
+    if (keyRepeat(BTN_DOWN)) { stick = false; scrollTarget += 16; }
+  }
+  if (stick) scrollTarget = (busy || reveal || (n && !aiMsg(n - 1).me)) ? min(maxS, (float)max(0, answerTop - 1)) : maxS;
+  scrollTarget = constrain(scrollTarget, 0.0f, maxS);
+  animTo(scrollY, scrollTarget, 0.3f);
+
+  u8g2.clearBuffer(); u8g2.setFontMode(1);
+  uiHeader(busy ? "A: stop" : aiBot(vs.aiBot).name);
   drawChat();
+#if !HAS_PSRAM
+  atomsFree();
+#endif
+  if (runMenu()) return;
+  u8g2.sendBuffer();
 }

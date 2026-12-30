@@ -1,38 +1,55 @@
-// GameOS — чат зі штучним інтелектом (безкоштовні сервіси)
+// GameOS — чат зі штучним інтелектом
 // ──────────────────────────────────────────────────────────────────────────────
-// Асистенти: ChatGPT, Mistral і DeepSeek — без ключа (через Pollinations);
-// Gemini (Google), Llama (Groq), Qwen (OpenRouter) — з безкоштовним ключем.
-// Ключі: налаштування чату → Keys, або файли /ai/google.key, /ai/groq.key,
-// /ai/openrouter.key, /ai/mistral.key (зручно залити через веб-меню).
-// Запит іде у фоновій задачі: інтерфейс не зависає, поки ШІ «думає».
+// Асистент «Assistant» працює одразу, без ключа й реєстрації (Pollinations, відкрита модель).
+// Решта — з безкоштовним ключем: ChatGPT, Llama і Qwen (один ключ Groq на всіх), Gemini (Google),
+// Mistral, DeepSeek (Pollinations). Ключі: Keys у чаті або файли /ai/<сервіс>.key через веб-меню.
+//
+// Як влаштовано: запит іде у фоновій задачі, відповідь приходить потоком — слова з'являються, щойно
+// ШІ їх написав. Задача складає текст у свій буфер, а в розмову його переносить головний потік
+// (aiLoop): раніше обидва писали в ті самі рядки, і чат падав. Історія лежить у PSRAM.
 #pragma once
 #include <Arduino.h>
+#include "../config.h"
 
 enum AiState : uint8_t { AI_IDLE, AI_BUSY, AI_DONE, AI_ERROR };
-struct AiMsg { bool me; String text; uint32_t t; uint8_t bot; };   // t — коли з'явилось (для анімації)
+struct AiMsg { bool me; uint8_t bot; uint32_t t; const char* text; };   // t — коли з'явилось (для анімації)
 
-enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_COUNT };
-struct AiBot { const char* name; const char* by; const uint8_t* logo; AiProv prov; const char* model; };
+enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_FREE, AP_COUNT };
+struct AiBot { const char* name; const char* by; const uint8_t* logo; const uint8_t* big; AiProv prov; const char* model; };   // logo 16×16, big 32×32
+
+#if HAS_PSRAM
+#define AI_CHATS 8          // розмов
+#define AI_MSGS 40          // повідомлень у кожній
+#define AI_TEXT 3000        // байтів у відповіді
+#else
+#define AI_CHATS 4
+#define AI_MSGS 14
+#define AI_TEXT 1000
+#endif
 
 int aiBotCount();
 const AiBot& aiBot(int i);
 const char* aiProvName(AiProv p);
 const char* aiProvKeyHint(AiProv p);   // де взяти безкоштовний ключ
-bool aiHasKey(AiProv p);
+bool aiNeedsKey(AiProv p);
+bool aiHasKey(AiProv p);               // є ключ або він не потрібен (швидко — з кешу)
 void aiSetKey(AiProv p, const char* key);
 String aiGetKey(AiProv p);
 
 void aiAsk(const char* text);          // додає повідомлення і надсилає розмову поточному асистенту
+void aiRetry();                        // ще раз спитати про останнє повідомлення
+void aiCancel();                       // зупинити відповідь; написане лишається
 AiState aiState();
+const char* aiLive();                  // текст, що пишеться просто зараз ("" — ще думає)
+void aiClean(char* s);                 // прибрати розмітку Markdown (на місці)
 const char* aiError();
 int aiCount();
-const AiMsg& aiMsg(int i);
+AiMsg aiMsg(int i);
 void aiClear();
 
 // Кілька розмов: кожна має свою історію й свого асистента; перемикання неможливе, поки ШІ відповідає
-#define AI_CHATS 4
 int  aiChatCurrent();
 bool aiChatSwitch(int i);              // false — ШІ зараз відповідає
 int  aiChatMsgCount(int i);
-const char* aiChatPreview(int i);      // останнє повідомлення розмови (або "")
+const char* aiChatPreview(int i);      // перше запитання розмови (або "")
 int  aiChatBot(int i);                 // асистент розмови

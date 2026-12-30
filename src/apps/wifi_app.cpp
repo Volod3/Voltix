@@ -37,14 +37,14 @@ static bool focusAvailable(int f) {
   return true;
 }
 
-static void startConnect(const char* ssid, bool askPassIfNeeded) {
+static void startConnect(const char* ssid, bool askPassIfNeeded, bool newPass = false) {
   strlcpy(target, ssid, sizeof target);
   const NetAP* a = nullptr;
   for (int i = 0; i < netScanCount(); i++) if (!strcmp(netScanResult(i)->ssid, ssid)) a = netScanResult(i);
   SavedNet sn;
   bool open = a && a->enc == 0;
   if (open) { netConnect(ssid, ""); go(W_CONNECTING); return; }
-  if (netSavedFind(ssid, sn)) { netConnect(ssid, nullptr); go(W_CONNECTING); return; }
+  if (!newPass && netSavedFind(ssid, sn)) { netConnect(ssid, nullptr); go(W_CONNECTING); return; }
   if (askPassIfNeeded) {
     pass[0] = 0;
     char title[40]; snprintf(title, sizeof title, "Password: %s", ssid);
@@ -156,7 +156,7 @@ static void drawScan() {
   char t[16] = "Scanning";
   int dots = (millis() / 300) % 4;
   for (int i = 0; i < dots; i++) strcat(t, ".");
-  u8g2.drawStr(64, 46, t);
+  u8g2.drawStr(61, 46, t);
   float p = (millis() % 1200) / 1200.0f;
   int seg = 18, w = 58;
   int sx = (int)(easeInOutQuad(p < 0.5f ? p * 2 : 2 - p * 2) * (w - seg));
@@ -172,14 +172,13 @@ static void listItem(int i, int y, bool sel, void*) {
   const NetAP* a = netScanResult(i);
   if (!a) return;
   uiSignal(3, y + 2, a->rssi);
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic);   // назви мереж бувають кирилицею
+  u8g2.setFont(UI_FONT);
   bool cur = netState() == NET_CONNECTED && !strcmp(netSsid(), a->ssid);
-  uiTextFit(18, y + 9, a->ssid, cur ? 76 : 86);
   int rx = 116;
+  uiTextRow(18, y + 9, a->ssid, rx + 4 - (a->enc ? 8 : 0) - (a->saved ? 8 : 0) - (cur ? 20 : 0) - 20, sel);   // стільки, скільки лишають значки праворуч
   if (a->enc) { drawLock(rx, y + 3); rx -= 8; }
   if (a->saved) { u8g2.drawPixel(rx + 2, y + 6); u8g2.drawCircle(rx + 2, y + 6, 2); rx -= 8; }
   if (cur) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(rx - 18, y + 8, "conn"); }
-  (void)sel;
 }
 
 static void drawList() {
@@ -436,7 +435,7 @@ void appWifiRun() {
       if (netState() == NET_CONNECTED) { lastOk = true; audioEvent(SND_SUCCESS); go(W_RESULT); }
       else if (netState() == NET_FAILED) {
         lastOk = false; audioEvent(SND_ERROR);
-        if (netFail() == NETF_WRONG_PASS) netSavedForget(target);   // збережений пароль більше не дійсний
+        // збережений пароль лишаємо: «неправильний пароль» буває і через слабкий сигнал
         go(W_RESULT);
       }
       drawConnecting();
@@ -446,7 +445,7 @@ void appWifiRun() {
         if (millis() - stT > 1800 || keyPressed(BTN_A) || keyPressed(BTN_B)) { statusPage = 0; go(W_STATUS); }
       } else {
         if (keyPressed(BTN_A)) {
-          if (netFail() == NETF_WRONG_PASS) startConnect(target, true);
+          if (netFail() == NETF_WRONG_PASS) startConnect(target, true, true);
           else { netConnect(target, pass[0] ? pass : nullptr); go(W_CONNECTING); }
         }
         if (keyPressed(BTN_B)) go(W_LIST);

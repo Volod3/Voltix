@@ -1,7 +1,7 @@
 // GameOS — диктофон (Tools → Recorder)
 // ──────────────────────────────────────────────────────────────────────────────
 // Мікрофон: аналоговий модуль MAX9814 (найкраще — з автопідсиленням) або MAX4466.
-//   WROOM: OUT → GPIO 36 (VP).  Ultra: OUT → U1 (GPIO 2).  Живлення 3.3 В, GND.
+//   WROOM: OUT → GPIO 36 (VP).  Ultra: OUT → EXP1 (GPIO 18).  Живлення 3.3 В, GND.
 // Запис: 8 кГц, 8 біт, моно WAV у /rec. Звук обробляється й пишеться У ФАЙЛ відразу, шматками
 // по 512 байт, а заголовок WAV оновлюється кожні 2 с — навіть при раптовому вимкненні запис
 // не пропаде (у файлі буде все до останньої секунди).
@@ -19,7 +19,7 @@ static volatile bool recOn = false;
 static File recFile; static uint32_t recBytes = 0, recStart = 0, lastFlush = 0;
 static int32_t dc = 2048 << 8;
 static uint8_t wave[100]; static int waveI = 0;   // пікові рівні останніх ~6 с
-static char names[24][24]; static uint32_t sizes[24]; static int nRec = 0;
+static char names[24][FS_NAME]; static uint32_t sizes[24]; static int nRec = 0;
 static UiList listL;
 static float level = 0;
 static bool closed = false;
@@ -81,7 +81,7 @@ static void scan() {
   // за назвою (rec_01, rec_02 …) — нові внизу
   for (int i = 1; i < nRec; i++)
     for (int j = i; j > 0 && strcmp(names[j], names[j - 1]) < 0; j--) {
-      char t[24]; strlcpy(t, names[j], sizeof t); strlcpy(names[j], names[j - 1], sizeof names[0]); strlcpy(names[j - 1], t, sizeof names[0]);
+      char t[FS_NAME]; strlcpy(t, names[j], sizeof t); strlcpy(names[j], names[j - 1], sizeof names[0]); strlcpy(names[j - 1], t, sizeof names[0]);
       uint32_t s = sizes[j]; sizes[j] = sizes[j - 1]; sizes[j - 1] = s;
     }
 }
@@ -98,7 +98,7 @@ static void stopPlay() {
 static bool startPlay(int i) {
   stopPlay();
   if (audioOutput() == AUDIO_OUT_BUZZER) { outPrev = audioOutput(); audioSetOutput(AUDIO_OUT_BOTH); outTweaked = true; }
-  char p[40]; snprintf(p, sizeof p, "/rec/%s", names[i]);
+  char p[FS_PATH]; snprintf(p, sizeof p, "/rec/%s", names[i]);
   if (!audioPlayWav(p)) { restoreOutput(); return false; }
   playIdx = i;
   return true;
@@ -106,7 +106,7 @@ static bool startPlay(int i) {
 
 // ── Запис ────────────────────────────────────────────────────────────────────
 static void startRec() {
-  if (LittleFS.totalBytes() - LittleFS.usedBytes() < 64 * 1024) { uiToast("Storage full", ICON_MIC); audioEvent(SND_ERROR); return; }
+  if (fsFreeCached() < 64 * 1024) { uiToast("Storage full", ICON_MIC); audioEvent(SND_ERROR); return; }
   stopPlay();
   char p[32]; int k = 1;
   do snprintf(p, sizeof p, "/rec/rec_%02d.wav", k++); while (LittleFS.exists(p) && k < 99);
@@ -128,7 +128,7 @@ static void stopRec(bool full = false) {
   char b[32]; snprintf(b, sizeof b, full ? "Storage full, %lus" : "Saved, %lus", (unsigned long)(recBytes / RATE));
   uiToast(b, ICON_MIC);
   audioEvent(SND_SUCCESS);
-  scan(); listL.idx = nRec;                       // (рядок 0 — «New recording») показуємо щойно записаний
+  fsInvalidate(); scan(); listL.idx = nRec;                       // (рядок 0 — «New recording») показуємо щойно записаний
 }
 
 // Звук → файл: вичитуємо кільцевий буфер шматками і пишемо одразу
@@ -157,7 +157,7 @@ static void recItem(int i, int y, bool, void*) {
     return;
   }
   int k = i - 1;
-  char n[24]; strlcpy(n, names[k], sizeof n); char* d = strstr(n, ".wav"); if (d) *d = 0;
+  char n[FS_NAME]; strlcpy(n, names[k], sizeof n); char* d = strstr(n, ".wav"); if (d) *d = 0;
   if (playIdx == k && audioWavPlaying()) { u8g2.drawBox(4, y + 3, 2, 7); u8g2.drawBox(8, y + 3, 2, 7); }   // «пауза» — зараз грає
   else u8g2.drawTriangle(4, y + 3, 4, y + 9, 9, y + 6);                                                    // «▶»
   char s[12]; uint32_t sec = sizes[k] > 44 ? (sizes[k] - 44) / RATE : 0;
@@ -206,7 +206,7 @@ bool recorderRun() {
   if (onRec && fired) {
     int k = listL.idx - 1;
     if (playIdx == k) stopPlay();
-    char p[40]; snprintf(p, sizeof p, "/rec/%s", names[k]); LittleFS.remove(p);
+    char p[FS_PATH]; snprintf(p, sizeof p, "/rec/%s", names[k]); LittleFS.remove(p);
     audioEvent(SND_BACK); uiToast("Deleted", ICON_MIC); scan(); listL.idx = min(listL.idx, nRec);
     keyConsumeAll(); return true;
   }
@@ -225,6 +225,10 @@ bool recorderRun() {
   u8g2.clearBuffer();
   uiHeader("Recorder");
   uiListDraw(listL, recItem);
+  if (!nRec) {                                                  // підказка, куди паяти мікрофон
+    char b[40]; snprintf(b, sizeof b, HAS_PSRAM ? "mic: OUT to EXP1 (GPIO %d)" : "mic: OUT to GPIO %d", PIN_MIC_DEFAULT);
+    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(44, b); uiCenterStr(53, "MAX9814, power 3.3 V");
+  }
   if (playIdx >= 0 && audioWavPlaying()) {                      // смужка прогресу внизу
     uint32_t len = audioWavLenMs(), pos = audioWavPosMs();
     u8g2.setDrawColor(0); u8g2.drawBox(0, 61, 128, 3); u8g2.setDrawColor(1);
@@ -236,6 +240,8 @@ bool recorderRun() {
 }
 
 bool recorderBusy() { return recOn; }
+// Екран закрили ззовні (веб, USB): дописати файл і повернути вихід звуку
+void recorderStop() { if (recOn) stopRec(); stopPlay(); }
 
 // Старий вхід (режим MODE_RECORDER): диктофон тепер у Tools, але на всяк випадок це працює і так
 void appRecorderRun() {

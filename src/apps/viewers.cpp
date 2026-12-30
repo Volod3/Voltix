@@ -12,8 +12,8 @@
 
 enum VKind : uint8_t { V_NONE, V_IMAGE, V_VIDEO, V_TEXT, V_MUSIC };
 static VKind kind = V_NONE;
-static char path[96];
-static char title[48];
+static char path[FS_PATH];
+static char title[FS_NAME];
 
 static const char* baseName(const char* p) { const char* s = strrchr(p, '/'); return s ? s + 1 : p; }
 static bool hasExt(const char* p, const char* ext) {
@@ -489,7 +489,7 @@ static void runMusic() {
     u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(2, 56, "RTTTL melody");
   }
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(78, 63, playing ? "A pause B back" : "A play  B back");
+  { const char* h = playing ? "A pause B back" : "A play  B back"; u8g2.drawStr(127 - u8g2.getStrWidth(h), 63, h); }
   u8g2.sendBuffer();
 }
 

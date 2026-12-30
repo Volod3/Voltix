@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PORT", 8765))
 
 subprocess.run(["bash", os.path.join(HERE, "build.sh")], check=True)
-L = ctypes.CDLL(os.path.join(HERE, "build", "libgameos.so"))
+L = ctypes.CDLL(os.path.join(HERE, "build", f"libgameos_{os.environ.get('BOARD', 'ultra')}.so"))
 L.emu_start.argtypes = [ctypes.c_char_p, ctypes.c_int]
 L.emu_key.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
 L.emu_frame.argtypes = [ctypes.c_char_p]; L.emu_frame.restype = ctypes.c_uint32

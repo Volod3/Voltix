@@ -7,14 +7,9 @@
 #include <esp_wifi.h>
 #include <esp_task_wdt.h>
 #include <esp_chip_info.h>
-#include <IRrecv.h>
-#include <IRutils.h>
-#include <IRremoteESP8266.h>
 #include <esp_bt.h>
 #include "driver/ledc.h"
 #include <math.h>
-#include "WORLD_IR_CODES.h"
-#include <RF24.h>
 
 // ── Температура чіпа — кешується, оновлюється раз на 10с без delay() ─────────
 static float _chipTempCached = 0.0f;
@@ -28,9 +23,13 @@ static void updateChipTemp() {
   }
 }
 static float readChipTemp() { return _chipTempCached; }
+float chipTemp() { return _chipTempCached; }
 #include "voltix.h"
+#include <esp_system.h>
+#include "system/sleep.h"
 #include "system/blehost.h"
 #include "system/net.h"
+#include "system/board.h"
 
 
 #if CFG_USE_NEOPIXEL
@@ -57,7 +56,7 @@ uint8_t irRxPin = IR_RX_PIN;   // IR receiver пін (def=34, alt=5)
 
 #define NUM_LEDS 1
 #if CFG_USE_NEOPIXEL
-Adafruit_NeoPixel strip(NUM_LEDS, wsPin, NEO_GRB + NEO_KHZ800);
+StatusLed strip(NUM_LEDS, wsPin, NEO_GRB + NEO_KHZ800);
 #endif
 
 uint8_t ledBrightness = 128; // default 50%
@@ -189,6 +188,26 @@ const int ledColorCount = 22;
 // Кожен рахується від часу now, тож не залежить від частоти кадрів. Яскравістю керує
 // strip.setBrightness(ledBrightness) — повзунок у Settings → LED працює на всі ефекти.
 static inline uint8_t _fxHash8(uint32_t x) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x *= 2654435761u; return (uint8_t)(x >> 24); }
+extern int ledColorIndex;
+// Колір ефекту idx у мить now — спільне для меню, інструмента «RGB LED» і екранів без власного кольору
+uint32_t ledFxExtra(int idx, uint32_t now);
+uint32_t ledFx(int idx, uint32_t now) {
+#if CFG_USE_NEOPIXEL
+  auto wave = [now](float ms) { return 0.55f + 0.45f * sinf(now / ms); };
+  switch (idx) {
+    case 0: return strip.gamma32(strip.ColorHSV((uint16_t)(now * 18), 255, (uint8_t)(100 + 80 * fabsf(sinf(now / 1000.0f)))));
+    case 1: { float s = wave(1200); return strip.Color(0, (uint8_t)(20 + s * 80), (uint8_t)(50 + s * 140)); }
+    case 2: { float a = wave(500), b = 0.55f + 0.45f * sinf(now / 270.0f + 1.1f); return strip.Color((uint8_t)(130 + a * 90 + b * 25), (uint8_t)(15 + b * 45), 0); }
+    case 3: { float s = wave(1800); return strip.gamma32(strip.ColorHSV((uint16_t)(38000 + s * 10000), 255, (uint8_t)(50 + s * 150))); }
+    case 4: return strip.Color(0, 0, (uint8_t)(50 + 100 * fabsf(sinf(now / 700.0f))));
+  }
+  if (idx >= 12) return ledFxExtra(idx, now);
+  int br = 40 + (int)(wave(1500) * 140);
+  return strip.Color(ledColorR[idx] * br / 255, ledColorG[idx] * br / 255, ledColorB[idx] * br / 255);
+#else
+  return 0;
+#endif
+}
 uint32_t ledFxExtra(int idx, uint32_t now) {
 #if CFG_USE_NEOPIXEL
   switch (idx) {
@@ -560,9 +579,6 @@ void vibroGame(uint16_t ms) {
 #endif
 }
 
-void servoInit(uint8_t pin);
-void servoWrite(int angle);
-void servoDetach();
 
 void applyMenuLed();
 void applyWebEffect();
@@ -570,6 +586,9 @@ void applyWebEffect();
 static float _batV = 0.0f;
 static unsigned long _batT = 0;
 void batteryInvalidate() { _batV = 0; _batT = 0; }   // після калібрування — переміряти одразу
+#if HAS_INA226
+float readBattery() { powerLoop(); return powerInfo().volts; }   // Ultra: точно, з вимірювача INA226
+#else
 float readBattery() {
  // ESP32 ADC на GPIO35 (BAT_ADC) читає напругу через дільник R1=R2=100kΩ.
  // Vpin = Vbat / 2  →  Vbat = Vpin * 2 * batteryCalibration
@@ -595,8 +614,15 @@ float readBattery() {
  }
  return _batV;
 }
+#endif
 
-void saveSettings() {
+// Зміни накопичуються і йдуть у флеш одним записом (див. settings.cpp) — повзунки не смикають екран
+static bool _eeDirty = false; static uint32_t _eeDirtyT = 0;
+static void saveSettingsNow();
+void saveSettings() { _eeDirty = true; _eeDirtyT = millis(); }
+void eepromSettingsForget() { _eeDirty = false; }
+void eepromSettingsLoop(bool now) { if (_eeDirty && (now || millis() - _eeDirtyT > 900)) { _eeDirty = false; saveSettingsNow(); } }
+static void saveSettingsNow() {
  int dispPct = map(displayBrightness, 50, 255, 1, 100);
  EEPROM.write(0, (uint8_t)constrain(dispPct, 1, 100));
  EEPROM.write(1, vibrationEnabled ? 1 : 0);
@@ -711,16 +737,21 @@ void loadSettings() {
    builtinPin = (bp == 2 || bp == 5 || bp == 15 || bp == 0) ? bp : PIN_BUILTIN_DEFAULT; }
 #endif
  { uint8_t ep = EEPROM.read(10);
+#if defined(BOARD_ULTRA)
+   extraPin = (ep == PIN_EXP1 || ep == PIN_EXP2 || ep == PIN_EXP3 || ep == PIN_EXP4) ? ep : PIN_EXTRA_DEFAULT; }   // лише вільні піни роз'єму
+#else
    extraPin = (ep >= 1 && ep <= 48) ? ep : PIN_EXTRA_DEFAULT; }
+#endif
  { uint8_t sg = EEPROM.read(11);  // ми раніше писали lang=2 сюди, тепер не чіпаємо
    servoGpio = PIN_SERVO_DEFAULT; (void)sg; } // servo завжди default — безпечно
 
  { uint8_t irPinByte = EEPROM.read(12);
-   if (irPinByte == 2 || irPinByte == 5 || irPinByte == 33 || irPinByte == IR_PIN_DEFAULT) irPin = irPinByte;
+   if (HAS_PROMICRO) irPin = IR_PIN_DEFAULT;                  // Ultra: ІЧ припаяно назавжди
+   else if (irPinByte == 2 || irPinByte == 5 || irPinByte == 33 || irPinByte == IR_PIN_DEFAULT) irPin = irPinByte;
    else irPin = IR_PIN_DEFAULT; }
 
  { uint8_t rxb = EEPROM.read(15);
-   irRxPin = (rxb == 5 || rxb == 34 || rxb == IR_RX_PIN) ? rxb : IR_RX_PIN; }
+   irRxPin = HAS_PROMICRO ? IR_RX_PIN : (rxb == 5 || rxb == 34 || rxb == IR_RX_PIN) ? rxb : IR_RX_PIN; }
 
  { uint8_t bv = EEPROM.read(14);
    buzVol = (bv <= 5) ? bv : 3; }
@@ -732,10 +763,17 @@ void loadSettings() {
    ssTimeoutSec = (sto == 0xFF) ? 15 : sto; }
 
  { uint8_t bp = EEPROM.read(18);
+   #if defined(BOARD_ULTRA)
+   buzPin = (bp == PIN_EXP1 || bp == PIN_EXP3 || bp == PIN_EXP4 || bp == PIN_EXP5) ? bp : BUZZER_PIN_DEFAULT; }
+#else
    buzPin = (bp == 0 || bp == 5 || bp == 4 || bp == 15 || bp == 18 || bp == 19 || bp == BUZZER_PIN_DEFAULT) ? bp : BUZZER_PIN_DEFAULT; }
+#endif
 }
 
 int getBatteryPercent() {
+#if HAS_INA226
+ if (powerInfo().percent >= 0) return powerInfo().percent;
+#endif
  float v = readBattery();
  int percent;
  if (v >= 4.20f) percent = 100;
@@ -801,125 +839,28 @@ void drawPageArrows(bool canUp, bool canDown) {
  }
 }
 
+// A+B у грі — вийти в меню. Далі кнопки «з'їдаються», доки їх не відпустять: чекати в циклі не треба
 bool checkExit() {
- if(millis() < exitLockUntil) return false; // ще заблоковано
- if (digitalRead(BTN_A) == LOW && digitalRead(BTN_B) == LOW) {
-  // Flash LED помаранчевим при виході
-  #if CFG_USE_NEOPIXEL
-  if(ledEnabled) { strip.setPixelColor(0,strip.Color(220,80,0)); strip.show(); }
-  #endif
-  // Чекаємо відпускання без delay() — просто скануємо
-  uint32_t waitT = millis();
-  while((digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW) && millis()-waitT < 1000) {}
-  #if CFG_USE_NEOPIXEL
-  strip.setPixelColor(0,0); strip.show();
-  #endif
-  currentMode = MODE_MENU;
-  mainMenuIndex = 0;    mainMenuPos = 0;
-  gamesMenuIndex = 0;   gamesMenuPos = 0;
-  settingsMenuIndex = 0; settingsMenuPos = 0;
-  otherMenuIndex = 0;   otherMenuPos = 0;
-  exitLockUntil = millis() + 500; // блок 500ms — не можна зразу зайти назад
-  return true;
- }
- return false;
+ if (millis() < exitLockUntil || !keyRawDown(BTN_A) || !keyRawDown(BTN_B) || keyIsConsumed(BTN_A)) return false;
+ if (ledEnabled) ledFlash(220, 80, 0, 180);
+ keyConsumeAll(); currentMode = MODE_MENU; exitLockUntil = millis() + 300;
+ return true;
 }
-
 
 // ══════════════════════════════════════════════════════════════════════════════
 
-
-
-
-
-
-
-
-
-
-
 // Ліхтарик — src/apps/flashlight_app.cpp
 void appFlashlightRun();
-static void irReinit(uint8_t pin);
-static void irReceiverStop();
 static void ssResetActivity(); // forward decl — визначена нижче в screensaver секції
 static void ssForceWake();     // forward decl — примусово будить скрінсейвер
-static void irReceiverDestroy();
 bool irPlayFile(const char* path);
-
-static String jsonExtractStr(const String& json, const String& key) {
- String k = "\"" + key + "\"";
- int ki = json.indexOf(k);
- if (ki < 0) return "";
- int ci = json.indexOf(":", ki + k.length());
- if (ci < 0) return "";
- ci++;
- while (ci < (int)json.length() && (json[ci] == ' ' || json[ci] == '\t')) ci++;
- if (ci >= (int)json.length() || json[ci] != '"') {
- String raw = "";
- while (ci < (int)json.length()) {
- char ch = json[ci];
- if (ch == ',' || ch == '}' || ch == ' ' || ch == '\n' || ch == '\r') break;
- raw += ch; ci++;
- }
- return raw;
- }
- ci++; // skip opening quote
- String result = "";
- bool escape = false;
- while (ci < (int)json.length()) {
- char c = json[ci++];
- if (escape) {
- if (c == '"') result += '"';
- else if (c == '\\') result += '\\';
- else if (c == 'n') result += '\n';
- else if (c == 'r') result += '\r';
- else if (c == 't') result += '\t';
- else { result += '\\'; result += c; }
- escape = false;
- } else {
- if (c == '\\') escape = true;
- else if (c == '"') break; // closing quote
- else result += c;
- }
- }
- return result;
-}
-
-static String jsonGet(const String& json, const String& key) {
- String v = jsonExtractStr(json, key);
- return v;
-}
 
 void webBegin();   // src/system/web.cpp — нове веб-меню і API
 void initWebServer() {
- if (!LittleFS.begin(true)) Serial.println("[FS] LittleFS mount failed");
  webBegin();
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-static void tvb_setCarrier(uint32_t freq_hz) {
+static void irCarrier(uint32_t freq_hz) {
  if (freq_hz == 0) return;
  ledc_timer_config_t t = {};
  t.speed_mode = LEDC_LOW_SPEED_MODE;
@@ -930,17 +871,6 @@ static void tvb_setCarrier(uint32_t freq_hz) {
  ledc_timer_config(&t);
 }
 
-static void irReinit(uint8_t pin) {
- ledc_channel_config_t ch = {};
- ch.speed_mode = LEDC_LOW_SPEED_MODE;
- ch.channel = LEDC_CHANNEL_0;
- ch.timer_sel = LEDC_TIMER_0;
- ch.gpio_num = pin;
- ch.duty = 0; ch.hpoint = 0;
- ledc_channel_config(&ch);
- irPin = pin;
- saveSettings();
-}
 
 static inline void irD2Mark() {
  if (builtinPin < 40 && !irD2Locked)
@@ -987,128 +917,13 @@ void irSpace(uint32_t us) {
  }
 }
 
-void tvb_xmitCodeElement(uint16_t ontime, uint16_t offtime, uint8_t PWM_code) {
- if (PWM_code) {
- irMark((uint32_t)ontime * 10);
- } else {
- ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
- ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
- digitalWrite(irPin, HIGH);
- delayMicroseconds((uint32_t)ontime * 10);
- digitalWrite(irPin, LOW);
- }
- irSpace((uint32_t)offtime * 10);
-}
-
-static uint8_t tvb_bitsleft_r = 0;
-static uint8_t tvb_bits_r = 0;
-static PGM_P tvb_code_ptr = nullptr;
-
-static uint8_t tvb_read_bits(uint8_t count) {
- uint8_t tmp = 0;
- for (uint8_t i = 0; i < count; i++) {
- if (tvb_bitsleft_r == 0) {
- tvb_bits_r = pgm_read_byte(tvb_code_ptr++);
- tvb_bitsleft_r = 8;
- }
- tvb_bitsleft_r--;
- tmp |= (((tvb_bits_r >> tvb_bitsleft_r) & 1) << (count - 1 - i));
- }
- return tmp;
-}
-
-static void tvb_sendCode(const IrCode* code) {
- esp_task_wdt_reset();
-
- const uint8_t timer_val = code->timer_val;
- const uint8_t numpairs = code->numpairs;
- const uint8_t bitcompress = code->bitcompression;
-
- uint32_t freq_hz = (timer_val == 0) ? 0
- : (16000000UL / 8UL / ((uint32_t)timer_val + 1));
-
- const uint16_t* time_ptr = code->times;
- tvb_code_ptr = (PGM_P)code->codes;
-
- if (freq_hz > 0) tvb_setCarrier(freq_hz);
-
- tvb_bitsleft_r = 0;
-
- for (uint8_t k = 0; k < numpairs; k++) {
- uint16_t idx = (uint16_t)tvb_read_bits(bitcompress);
- uint16_t ontime = time_ptr[idx * 2];
- uint16_t offtime = time_ptr[idx * 2 + 1];
- tvb_xmitCodeElement(ontime, offtime, (freq_hz != 0));
- if ((k & 7) == 7) esp_task_wdt_reset();
- }
-
- tvb_bitsleft_r = 0;
- irSpace(0);
- if (builtinPin < 40 && !irD2Locked)
- digitalWrite(builtinPin, builtinLedEnabled ? HIGH : LOW);
- esp_task_wdt_reset();
-}
-
-void irSendNEC(uint32_t code) {
- tvb_setCarrier(38000);
- irMark(9000); irSpace(4500);
- for (int i = 0; i < 32; i++) {
-  irMark(560);
-  irSpace((code >> i) & 1 ? 1690 : 560);
- }
- irMark(560); irSpace(8000);
- if(builtinPin<40 && !irD2Locked) digitalWrite(builtinPin, builtinLedEnabled?HIGH:LOW);
-}
-
-static void irSendRC5(uint32_t code, uint8_t bits) {
- tvb_setCarrier(36000);
- for (int i = bits - 1; i >= 0; i--) {
- bool b = (code >> i) & 1;
- if (b) { irMark(889); irSpace(889); }
- else { irSpace(889); irMark(889); }
- }
- irSpace(89000);
- if(builtinPin<40 && !irD2Locked) digitalWrite(builtinPin, builtinLedEnabled?HIGH:LOW);
-}
-static void irSendRC6(uint32_t code, uint8_t bits) {
- tvb_setCarrier(36000);
- irMark(2666); irSpace(889);
- for (int i = bits - 1; i >= 0; i--) {
- bool b = (code >> i) & 1;
- if (b) { irMark(444); irSpace(444); }
- else { irSpace(444); irMark(444); }
- }
- irSpace(89000);
- if(builtinPin<40 && !irD2Locked) digitalWrite(builtinPin, builtinLedEnabled?HIGH:LOW);
-}
-static void irSendSamsung(uint32_t code) {
- tvb_setCarrier(38000);
- irMark(4500); irSpace(4500);
- for (int i = 0; i < 32; i++) {
- irMark(560);
- irSpace((code >> i) & 1 ? 1690 : 560);
- }
- irMark(560); irSpace(40000);
- if(builtinPin<40 && !irD2Locked) digitalWrite(builtinPin, builtinLedEnabled?HIGH:LOW);
-}
-static void irSendSIRC(uint32_t code, uint8_t bits) {
- tvb_setCarrier(40000);
- irMark(2400); irSpace(600);
- for (int i = 0; i < bits; i++) {
- bool b = (code >> i) & 1;
- irMark(b ? 1200 : 600); irSpace(600);
- }
- irSpace(40000);
- if(builtinPin<40 && !irD2Locked) digitalWrite(builtinPin, builtinLedEnabled?HIGH:LOW);
-}
-
 // ── Нові ІЧ-екрани (system/ir.cpp) передають через те саме залізо, що й ТВ-вимикач ─────────────
 // Несуча 36/38/40 кГц — апаратний LEDC (стабільна навіть під Wi-Fi, Bluetooth і звуком), а
 // светодіод D2 повторює кожен імпульс (irMark/irSpace). Раніше ір.cpp модулював програмно —
 // це ламалося, коли паралельно працювали Wi-Fi/BLE/звук, і пульт «не реагував».
 void irTxBegin(uint32_t hz) {
  if (builtinPin < 40 && !irD2Locked && builtinPin != irPin) { ledcDetachPin(builtinPin); pinMode(builtinPin, OUTPUT); digitalWrite(builtinPin, LOW); }
- tvb_setCarrier(hz ? hz : 38000);
+ irCarrier(hz ? hz : 38000);
  ledc_channel_config_t ch = {};
  ch.speed_mode = LEDC_LOW_SPEED_MODE; ch.channel = LEDC_CHANNEL_0; ch.timer_sel = LEDC_TIMER_0;
  ch.gpio_num = irPin; ch.duty = 0; ch.hpoint = 0;
@@ -1122,1728 +937,16 @@ void irTxEnd() {
 // Короткий спалах D2 (приймач: «щось ухопив»)
 void irMirrorD2(bool on) {
  if (builtinPin >= 40 || irD2Locked || builtinPin == irPin) return;
- if (toolMode == TOOL_LED2 || toolMode == TOOL_SERVO || toolMode == TOOL_LED) return;
- if (toolMode == TOOL_GPIO16 && extraPin == builtinPin) return;
+ if (toolMode == TOOL_LED) return;
  ledcDetachPin(builtinPin); pinMode(builtinPin, OUTPUT); digitalWrite(builtinPin, on ? HIGH : LOW);
 }
 
-// ── IR Receiver — один глобальний об'єкт, ніколи не видаляється ─────────────
-// delete під час активного HW-переривання ESP32 = гарантований crash
-// Тому: створюємо один раз, enableIRIn/disableIRIn для start/stop
-static IRrecv irRxObj(IR_RX_PIN, 200, 15, true); // глобальний, фіксований
-static decode_results irResults;
-static bool irReceiverRunning = false;
-static uint8_t irReceiverCurPin = IR_RX_PIN;
-
-static void irReceiverStop() {
- if (irReceiverRunning) {
-  irRxObj.disableIRIn();
-  irReceiverRunning = false;
- }
-}
-
-// "Destroy" = просто stop; pin змінюється наступного разу при Start
-// Реальне пересоздання об'єкту неможливе без reboot — тому просто stop
-static void irReceiverDestroy() {
- irReceiverStop();
- // pin буде оновлено при наступному irReceiverStart якщо irRxPin змінився
- // Фактична зміна піна набуде чинності після наступного enableIRIn
-}
-
-static void irReceiverStart() {
- // Якщо пін змінився — disable, пауза, потім enable з новим піном
- if (irReceiverRunning && irReceiverCurPin != irRxPin) {
-  irRxObj.disableIRIn();
-  irReceiverRunning = false;
-  delay(5);
- }
- if (!irReceiverRunning) {
-  // IRrecv не має setPin — мусимо пересоздати об'єкт тільки якщо пін змінився
-  // Робимо це через placement new — БЕЗ delete (деструктор тут безпечний бо IRIn вимкнений)
-  if (irReceiverCurPin != irRxPin) {
-   irReceiverCurPin = irRxPin;
-   irRxObj.~IRrecv();
-   new (&irRxObj) IRrecv(irRxPin, 200, 15, true);
-  }
-  irRxObj.enableIRIn();
-  irReceiverRunning = true;
- }
-}
-
-
-bool gpio16State = false;
-int servoAngle = 90;
-
-static bool servoInited = false;
-static uint8_t servoPin = 255; // 255 = не ініціалізовано
-
-void servoInit(uint8_t pin) {
- if (servoInited && servoPin == pin) return;
- if (servoInited && servoPin != pin) {
- ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0);
- if (servoPin < 40) pinMode(servoPin, INPUT);
- }
- servoPin = pin;
- servoInited = false;
- 
- ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0);
- 
- pinMode(pin, OUTPUT);
- 
- ledc_timer_config_t t = {};
- t.speed_mode = LEDC_LOW_SPEED_MODE;
- t.timer_num = LEDC_TIMER_1;
- #if defined(BOARD_ULTRA)
- t.duty_resolution = LEDC_TIMER_14_BIT; // на S3 максимум 14 біт
- #else
- t.duty_resolution = LEDC_TIMER_16_BIT; // 65535 steps
- #endif
- t.freq_hz = 50; // 50 Hz = 20ms period
- t.clk_cfg = LEDC_AUTO_CLK;
- esp_err_t err = ledc_timer_config(&t);
- if (err != ESP_OK) return;
- 
- ledc_channel_config_t ch = {};
- ch.speed_mode = LEDC_LOW_SPEED_MODE;
- ch.channel = LEDC_CHANNEL_1;
- ch.timer_sel = LEDC_TIMER_1;
- ch.gpio_num = pin;
- ch.duty = 0;
- ch.hpoint = 0;
- err = ledc_channel_config(&ch);
- if (err != ESP_OK) return;
- 
- servoInited = true;
-}
-
-void servoWrite(int angle) {
- servoInit(servoGpio);
- if (!servoInited) return;
- angle = constrain(angle, 0, 180);
- uint32_t us = (uint32_t)map(angle, 0, 180, 500, 2500);
- #if defined(BOARD_ULTRA)
- uint32_t duty = (uint32_t)(us * 16383UL / 20000UL);
- #else
- uint32_t duty = (uint32_t)(us * 65535UL / 20000UL);
- #endif
- ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty);
- ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
-}
-
-void servoDetach() {
- if (servoInited) {
- ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0);
- servoInited = false;
- servoPin = 255;
- }
-}
-
-static char irFiles[20][32];
-static uint8_t irFileCnt = 0;
-
-// ── IR RX defines ─────────────────────────────────────────────────────────────
-#define IR_RX_MAX_PULSES 200
-
-// Отримати наступний номер для signal*.ir
-static int irCaptureNextIdx() {
- int maxN = 0;
- File root = LittleFS.open("/ir");
- if (!root) { LittleFS.mkdir("/ir"); root = LittleFS.open("/ir"); }
- if (!root) return 1;
- File f = root.openNextFile();
- while (f) {
-  String n = String(f.name());
-  if (n.endsWith(".ir")) {
-   n.replace("signal",""); n.replace(".ir","");
-   int v = n.toInt();
-   if (v > maxN) maxN = v;
-  }
-  f = root.openNextFile();
- }
- root.close();
- return maxN + 1;
-}
-
-// Зберегти RAW сигнал у Flipper Zero форматі з кастомним ім'ям
-static bool irSaveNamed(const decode_results* res, const char* name) {
- LittleFS.mkdir("/ir");
- char path[48]; snprintf(path, sizeof(path), "/ir/%s.ir", name);
- if (LittleFS.exists(path)) {
-  for (int i = 2; i < 100; i++) {
-   snprintf(path, sizeof(path), "/ir/%s_%d.ir", name, i);
-   if (!LittleFS.exists(path)) break;
-  }
- }
- File f = LittleFS.open(path, "w");
- if (!f) return false;
-
- f.println("Filetype: IR signals file");
- f.println("Version: 1");
-
- // Зберігаємо decoded info як коментар — для діагностики
- if (res->decode_type != decode_type_t::UNKNOWN) {
-  String proto = typeToString(res->decode_type, res->repeat);
-  char cmt[48]; snprintf(cmt, sizeof(cmt), "# proto:%s val:0x%08lX",
-   proto.c_str(), (unsigned long)res->value);
-  f.println(cmt);
- }
- f.println("#");
- f.print("name: "); f.println(name);
-
- // Завжди зберігаємо як RAW — точне відтворення 1 в 1
- f.println("type: raw");
- // Частота: IRremoteESP8266 не вимірює несучу — ставимо 38000 (стандарт)
- // Для LED стрічок з нестандартною частотою це не критично —
- // головне точні тайминги, а не несуча (приймачі їх ігнорують)
- f.println("frequency: 38000");
- f.println("duty_cycle: 0.330000");
-
- // resultToRawArray повертає тайминги в мкс, mark/space почергово
- uint16_t len = getCorrectedRawLength(res);
- uint16_t* raw = resultToRawArray(res);
- if (!raw) { f.close(); return false; }
-
- f.print("data:");
- for (uint16_t i = 0; i < len; i++) {
-  f.print(' ');
-  f.print((uint32_t)raw[i]); // uint32 щоб не обрізати великі паузи
- }
- f.println();
- delete[] raw;
- f.close();
- return true;
-}
-
-// Протокол як рядок (коротко)
-static String irProtoShort(const decode_results* res) {
- if (res->decode_type == decode_type_t::UNKNOWN) return "RAW";
- String s = typeToString(res->decode_type, res->repeat);
- if (s.length() > 10) s = s.substring(0, 10);
- return s;
-}
-
-// ── IR RX — ловить сигнал, показує протокол і код ────────────────────────────
-
-ToolMode toolMode = TOOL_MENU;
-
-// ── IR RX — рахує сигнали, при кожному новому показує код ───────────────────
-void drawTvKillerScreen(int idx, int total, bool running, bool paused);
-void drawGpioScreen(int pin, bool high);
-void drawServoScreen(int pin, int angle);
-void drawLedToolScreen(bool on, const char* effect, int idx, int count, const char* d2, int d2idx, int d2count, uint32_t color);
-void drawLedStripCount(int n);
-void drawLedStripFx(const char* fx, int idx, int cnt, int brightPct, int n);
-void drawMelodyScreen(const char* name, int idx, int cnt, bool playing, int vol, float progress);
-
-void handleIrRx() {
- static unsigned long lk = 0;
- static String proto = "", line1 = "", line2 = "", line3 = "";
- static uint16_t sigCount = 0;
- static bool pinSelMode = false;
- static uint8_t rxPinSel = 0; // 0=34, 1=5
- unsigned long now = millis();
-
- // ── вибір піна: LEFT+RIGHT ────────────────────────────────────────────────
- if (btn(BTN_LEFT) && btn(BTN_RIGHT) && now - lk > 300) {
-  pinSelMode = true;
-  rxPinSel = (irRxPin == 34) ? 0 : 1;
-  lk = now;
- }
- if (pinSelMode) {
-  if (btn(BTN_LEFT)  && now - lk > 200) { rxPinSel = (rxPinSel+1)%2; lk = now; }
-  if (btn(BTN_RIGHT) && now - lk > 200) { rxPinSel = (rxPinSel+1)%2; lk = now; }
-  if (btn(BTN_A)     && now - lk > 200) {
-   uint8_t newPin = (rxPinSel == 0) ? 34 : 5;
-   if (newPin != irRxPin) { irRxPin = newPin; irReceiverDestroy(); sigCount = 0; proto=""; line1=""; line2=""; line3=""; }
-   pinSelMode = false; lk = now; delay(150); return;
-  }
-  if (btn(BTN_B) && now - lk > 200) { pinSelMode = false; lk = now; delay(150); return; }
-  // draw pin select
-  u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(20, 8, "IR RX PIN"); u8g2.drawHLine(0, 10, 128);
-  const char* opts[2] = {"GPIO 34", "GPIO 5"};
-  for (uint8_t i = 0; i < 2; i++) {
-   int y = 28 + i*16;
-   if (i == rxPinSel) { u8g2.drawBox(10,y-9,108,11); u8g2.setDrawColor(0); }
-   u8g2.drawStr(14, y, opts[i]);
-   u8g2.setDrawColor(1);
-   if ((i==0 && irRxPin==34)||(i==1 && irRxPin==5)) u8g2.drawStr(90, y, "<cur");
-  }
-  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(0,63,"A:ok  B:cancel  </>:sel");
-  u8g2.sendBuffer(); return;
- }
-
- irReceiverStart();
-
- if (btn(BTN_B) && now - lk > 200) {
-  irReceiverDestroy(); sigCount = 0; proto=""; line1=""; line2=""; line3="";
-  toolMode = TOOL_MENU; lk = now; delay(150); return;
- }
-
- if (irRxObj.decode(&irResults)) {
-  // Ігноруємо repeat-коди (утримання кнопки) і занадто короткі RAW
-  bool isRepeat = irResults.repeat;
-  bool isTooShort = (irResults.decode_type == decode_type_t::UNKNOWN &&
-                     getCorrectedRawLength(&irResults) < 10);
-  if (!isRepeat && !isTooShort) {
-   sigCount++;
-   proto = irProtoShort(&irResults);
-   if (irResults.decode_type != decode_type_t::UNKNOWN) {
-    char v[24]; snprintf(v, sizeof(v), "Val: 0x%08lX", (unsigned long)irResults.value);
-    char a[24]; snprintf(a, sizeof(a), "Adr: 0x%04X",  (unsigned)irResults.address);
-    char c[24]; snprintf(c, sizeof(c), "Cmd: 0x%04X",  (unsigned)irResults.command);
-    line1 = v; line2 = a; line3 = c;
-   } else {
-    uint16_t len = getCorrectedRawLength(&irResults);
-    char b[24]; snprintf(b, sizeof(b), "RAW %u pulses", len);
-    line1 = b; line2 = ""; line3 = "";
-   }
-  }
-  irRxObj.resume();
- }
-
- u8g2.clearBuffer();
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(22, 8, "IR RECEIVER"); u8g2.drawHLine(0, 10, 128);
-
- // рядок пін + лічильник
- char pinBuf[22]; snprintf(pinBuf, sizeof(pinBuf), "Pin:%d  Got:%u", irRxPin, sigCount);
- u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(2, 18, pinBuf);
-
- if (sigCount == 0) {
-  static uint8_t dot = 0; static unsigned long dotT = 0;
-  if (now - dotT > 350) { dot = (dot+1)%4; dotT = now; }
-  char wb[16]; sprintf(wb, "Waiting%.*s", dot, "..."); u8g2.drawStr(18, 36, wb);
- } else {
-  u8g2.setFont(u8g2_font_6x10_tf); u8g2.drawStr(4, 30, proto.c_str());
-  u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(2, 40, line1.c_str());
-  if (line2.length()) u8g2.drawStr(2, 49, line2.c_str());
-  if (line3.length()) u8g2.drawStr(2, 58, line3.c_str());
- }
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(2, 63, "B:back  L+R:pin");
- drawBattery(); u8g2.sendBuffer();
-}
-
-// ── IR COPY — ловить один сигнал, зберігає у Flipper Zero форматі /ir/<name>.ir
-void handleIrCopy() {
- // Стани: 0=чекаємо 1=зловили(Catched!) 2=вводимо ім'я 3=збережено/помилка
- static uint8_t  st    = 0;
- static bool     saveOk = false;
- static char     nm[24] = "";
- static uint8_t  nmLen  = 0;
- static char     curCh  = 'a';
- static String   proto  = "", info = "";
- static unsigned long lk = 0;
- static unsigned long navLk = 0;
- static bool pinSelMode = false;
- static uint8_t rxPinSel = 0;
- unsigned long now = millis();
-
- // ── вибір піна: LEFT+RIGHT (тільки зі стану 0) ───────────────────────────
- if (st == 0 && !pinSelMode && btn(BTN_LEFT) && btn(BTN_RIGHT) && now - lk > 300) {
-  pinSelMode = true; rxPinSel = (irRxPin == 34) ? 0 : 1; lk = now;
- }
- if (pinSelMode) {
-  if (btn(BTN_LEFT)  && now - lk > 200) { rxPinSel = (rxPinSel+1)%2; lk = now; }
-  if (btn(BTN_RIGHT) && now - lk > 200) { rxPinSel = (rxPinSel+1)%2; lk = now; }
-  if (btn(BTN_A)     && now - lk > 200) {
-   uint8_t newPin = (rxPinSel == 0) ? 34 : 5;
-   if (newPin != irRxPin) { irRxPin = newPin; irReceiverDestroy(); }
-   pinSelMode = false; lk = now; delay(150); return;
-  }
-  if (btn(BTN_B) && now - lk > 200) { pinSelMode = false; lk = now; delay(150); return; }
-  u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(20, 8, "IR RX PIN"); u8g2.drawHLine(0, 10, 128);
-  const char* opts[2] = {"GPIO 34", "GPIO 5"};
-  for (uint8_t i = 0; i < 2; i++) {
-   int y = 28 + i*16;
-   if (i == rxPinSel) { u8g2.drawBox(10,y-9,108,11); u8g2.setDrawColor(0); }
-   u8g2.drawStr(14, y, opts[i]);
-   u8g2.setDrawColor(1);
-   if ((i==0&&irRxPin==34)||(i==1&&irRxPin==5)) u8g2.drawStr(90, y, "<cur");
-  }
-  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(0,63,"A:ok  B:cancel  </>:sel");
-  u8g2.sendBuffer(); return;
- }
-
- irReceiverStart();
-
- // B = вихід або скасування введення
- if (btn(BTN_B) && now - lk > 200) {
-  if (st == 2) { st = 1; lk = now; delay(120); return; }
-  st = 0; irReceiverDestroy();
-  toolMode = TOOL_MENU; lk = now; delay(150); return;
- }
-
- u8g2.clearBuffer();
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(37, 8, "IR COPY"); u8g2.drawHLine(0, 10, 128);
-
- // ── State 0: чекаємо сигнал ──────────────────────────────────────────────
- if (st == 0) {
-  static uint8_t dot = 0; static unsigned long dotT = 0;
-  if (now - dotT > 350) { dot = (dot+1)%4; dotT = now; }
-  char wb[20]; sprintf(wb, "Waiting%.*s", dot, "..."); u8g2.drawStr(18, 28, wb);
-  char pb[16]; snprintf(pb, sizeof(pb), "Pin: GPIO %d", irRxPin);
-  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(18, 40, pb);
-  u8g2.drawStr(0, 63, "B:back  L+R:pin");
-  u8g2.sendBuffer();
-
-  if (irRxObj.decode(&irResults)) {
-   // Ігноруємо repeat та noise (занадто короткий RAW)
-   bool isRepeat = irResults.repeat;
-   uint16_t rawLen = getCorrectedRawLength(&irResults);
-   bool isTooShort = (irResults.decode_type == decode_type_t::UNKNOWN && rawLen < 10);
-   if (isRepeat || isTooShort) { irRxObj.resume(); return; }
-
-   proto = irProtoShort(&irResults);
-   if (irResults.decode_type != decode_type_t::UNKNOWN) {
-    char v[32]; snprintf(v, sizeof(v), "0x%08lX", (unsigned long)irResults.value);
-    info = v;
-   } else {
-    char b[24]; snprintf(b, sizeof(b), "%u pulses", rawLen);
-    info = b;
-   }
-   // авто-ім'я
-   int ni = irCaptureNextIdx();
-   snprintf(nm, sizeof(nm), "signal%d", ni);
-   nmLen = strlen(nm); curCh = nm[nmLen-1];
-   st = 1; lk = millis();
-  }
-  return;
- }
-
- // ── State 1: зловили — показуємо код і "Catched!" ─────────────────────────
- if (st == 1) {
-  u8g2.setFont(u8g2_font_6x10_tf); u8g2.drawStr(4, 22, "Catched!");
-  u8g2.setFont(u8g2_font_5x7_tf);  u8g2.drawStr(4, 34, proto.c_str());
-  u8g2.setFont(u8g2_font_4x6_tf);  u8g2.drawStr(4, 44, info.c_str());
-  u8g2.drawStr(4, 54, "A:save  B:back");
-  u8g2.drawStr(4, 63, "UP:try again");
-  u8g2.sendBuffer();
-  if (btn(BTN_A)  && now - lk > 250) { st = 2; lk = now; delay(100); return; }
-  if (btn(BTN_UP) && now - lk > 250) { st = 0; irRxObj.resume(); lk = now; delay(100); return; }
-  return;
- }
-
- // ── State 2: введення імені ───────────────────────────────────────────────
- if (st == 2) {
-  u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(14, 20, "File name:");
-  u8g2.drawRFrame(4, 24, 120, 14, 2);
-  char disp[26]; snprintf(disp, sizeof(disp), "%s_", nm); u8g2.drawStr(8, 34, disp);
-  u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(2, 50, "UP/DN:char  RT:add  LT:del");
-  u8g2.drawStr(2, 60, "A:save  B:cancel");
-  u8g2.sendBuffer();
-
-  if (btn(BTN_UP) && now - navLk > 130) {
-   if      (curCh=='z') curCh='0'; else if (curCh=='9') curCh='A';
-   else if (curCh=='Z') curCh='a'; else curCh++;
-   if (nmLen > 0) { nm[nmLen-1] = curCh; nm[nmLen] = 0; }
-   navLk = now;
-  }
-  if (btn(BTN_DOWN) && now - navLk > 130) {
-   if      (curCh=='a') curCh='Z'; else if (curCh=='A') curCh='9';
-   else if (curCh=='0') curCh='z'; else curCh--;
-   if (nmLen > 0) { nm[nmLen-1] = curCh; nm[nmLen] = 0; }
-   navLk = now;
-  }
-  if (btn(BTN_RIGHT) && now - navLk > 180) {
-   if (nmLen < 22) { nm[nmLen++] = 'a'; nm[nmLen] = 0; curCh = 'a'; }
-   navLk = now;
-  }
-  if (btn(BTN_LEFT) && now - navLk > 180) {
-   if (nmLen > 1) { nmLen--; nm[nmLen] = 0; curCh = nm[nmLen-1]; }
-   navLk = now;
-  }
-  if (btn(BTN_A) && now - lk > 300) {
-   saveOk = irSaveNamed(&irResults, nm);
-   irReceiverStop(); st = 3; lk = now; delay(100);
-  }
-  return;
- }
-
- // ── State 3: результат ────────────────────────────────────────────────────
- if (st == 3) {
-  u8g2.setFont(u8g2_font_5x7_tf);
-  u8g2.drawStr(saveOk ? 28 : 14, 28, saveOk ? "Saved!" : "Save error!");
-  u8g2.setFont(u8g2_font_4x6_tf);
-  if (saveOk) { char nb[32]; snprintf(nb,sizeof(nb),"/ir/%s.ir",nm); u8g2.drawStr(4,42,nb); }
-  u8g2.sendBuffer();
-  if (now - lk > 2500 || (btn(BTN_A) && now - lk > 400)) {
-   st = 0; irReceiverDestroy(); lk = now;
-  }
- }
-}
-
-void irBuildFileList() {
- irFileCnt = 0;
- LittleFS.mkdir("/ir");
- File root = LittleFS.open("/ir");
- if (!root) return;
- File f = root.openNextFile();
- while (f && irFileCnt < 20) {
-  String n = String(f.name());
-  if (n.endsWith(".ir") || n.endsWith(".IR")) {
-   n.toCharArray(irFiles[irFileCnt++], 32);
-  }
-  f = root.openNextFile();
- }
- root.close();
-}
-
-
-int toolsMenuIdx = 0;
-float toolsMenuPos = 0;
-
-static int toolsSection = -1; // -1 = рівень1, 0=IR, 1=OTHER, 2=NRF24(входимо напряму), 3=IR RX підменю
-static int toolsSec1Idx = 0; // курсор рівня 1
-static float toolsSec1Pos = 0.0f;
-
-static int toolsSub0Idx = 0; // курсор підменю IR
-static float toolsSub0Pos = 0.0f;
-static int toolsSub1Idx = 0; // курсор підменю OTHER
-static float toolsSub1Pos = 0.0f;
-static int toolsIrRxIdx = 0; // курсор підменю IR RX
-static float toolsIrRxPos = 0.0f;
-
-void drawToolsMenu() {
- u8g2.clearBuffer(); u8g2.setFont(u8g2_font_5x7_tf);
-
- if(toolsSection == -1) {
- u8g2.drawStr(47, 8, "TOOLS");
- u8g2.drawHLine(0, 10, 128);
-
- const char* secs[] = {"IR", "OTHER", "NRF24"};
- toolsSec1Pos += (toolsSec1Idx - toolsSec1Pos) * 0.3f;
- for(int i = 0; i < 3; i++) {
- int y = 26 + i * 15;
- u8g2.drawStr(18, y, secs[i]);
- }
- int cy = 26 + (int)(toolsSec1Pos * 15);
- u8g2.drawRFrame(7, cy - 8, 110, 11, 3);
-
- } else if(toolsSection == 0) {
- u8g2.drawStr(54, 8, "IR");
- u8g2.drawHLine(0, 10, 128);
-
- const char* items[] = {"TV KILLER", "IR TEST", "IR FILES", "IR RX"};
- const int IR_CNT = 4;
- toolsSub0Pos += (toolsSub0Idx - toolsSub0Pos) * 0.3f;
- static float sub0PageOff = 0;
- int sub0Page = (toolsSub0Idx / 4) * 4;
- sub0PageOff += (sub0Page - sub0PageOff) * 0.25f;
- u8g2.setClipWindow(0, 11, 127, 63);
- for(int i = 0; i < IR_CNT; i++) {
-  int y = 24 + (int)((i - sub0PageOff) * 12.0f);
-  if(y < 11 || y > 63) continue;
-  u8g2.drawStr(18, y, items[i]);
- }
- int cy = 24 + (int)((toolsSub0Pos - sub0PageOff) * 12.0f);
- u8g2.drawRFrame(7, cy - 8, 110, 11, 3);
- u8g2.setMaxClipWindow();
-
- } else if(toolsSection == 3) {
- // IR RX підменю
- u8g2.drawStr(43, 8, "IR RX");
- u8g2.drawHLine(0, 10, 128);
-
- const char* rxItems[] = {"IR COPY", "IR RX TEST"};
- const int RX_CNT = 2;
- toolsIrRxPos += (toolsIrRxIdx - toolsIrRxPos) * 0.3f;
- u8g2.setClipWindow(0, 11, 127, 63);
- for(int i = 0; i < RX_CNT; i++) {
-  int y = 28 + i * 16;
-  u8g2.drawStr(18, y, rxItems[i]);
- }
- int rcy = 28 + (int)(toolsIrRxPos * 16.0f);
- u8g2.drawRFrame(7, rcy - 8, 110, 11, 3);
- u8g2.setMaxClipWindow();
-
- } else if(toolsSection == 1) {
- u8g2.drawStr(43, 8, "OTHER");
- u8g2.drawHLine(0, 10, 128);
-
- const char* items[] = {"GPIO", "SERVO", "LED", "LED STRIP", "BUZZER"};
- const int CNT = 5;
- const int PER_PAGE = 4;
- toolsSub1Pos += (toolsSub1Idx - toolsSub1Pos) * 0.25f;
- static float t1PageOff = 0;
- int t1Page = (toolsSub1Idx / 4) * 4;
- t1PageOff += (t1Page - t1PageOff) * 0.18f;
- u8g2.setClipWindow(0, 11, 127, 63);
- for(int i = 0; i < CNT; i++) {
-  int y = 22 + (int)((i - t1PageOff) * 13.0f);
-  if(y < 11 || y > 63) continue;
-  u8g2.drawStr(18, y, items[i]);
- }
- int cy = 22 + (int)((toolsSub1Pos - t1PageOff) * 13.0f);
- u8g2.drawRFrame(7, cy - 8, 110, 11, 3);
- u8g2.setMaxClipWindow();
- u8g2.setFont(u8g2_font_4x6_tf);
- }
-
- drawBattery();
- u8g2.sendBuffer();
-}
-
-void handleToolsMenu() {
- unsigned long now = millis();
-
- if(toolsSection == -1) {
- if(btn(BTN_UP) && now-lastMenuPress>MENU_DEBOUNCE) { toolsSec1Idx=(toolsSec1Idx-1+3)%3; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_DOWN) && now-lastMenuPress>MENU_DEBOUNCE) { toolsSec1Idx=(toolsSec1Idx+1)%3; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_A) && now-lastMenuPress>200) {
-  if(toolsSec1Idx == 2) { toolMode = TOOL_NRF24; }
-  else { toolsSection = toolsSec1Idx; }
-  menuSelectBeep(); vibroMenu(30); lastMenuPress=now; delay(150);
- }
- if(btn(BTN_B) && now-lastMenuPress>150) {
-  currentMode=MODE_OTHER; toolMode=TOOL_MENU;
-  toolsSection=-1; otherMenuIndex=8; otherMenuPos=8;
-  menuBackBeep(); vibroMenu(20); lastMenuPress=now; delay(100);
- }
-
- } else if(toolsSection == 0) {
- const int IR_CNT = 4;
- if(btn(BTN_UP) && now-lastMenuPress>MENU_DEBOUNCE) { toolsSub0Idx=(toolsSub0Idx-1+IR_CNT)%IR_CNT; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_DOWN) && now-lastMenuPress>MENU_DEBOUNCE) { toolsSub0Idx=(toolsSub0Idx+1)%IR_CNT; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_A) && now-lastMenuPress>200) {
-  if (toolsSub0Idx==0) toolMode=TOOL_TV_KILLER;
-  else if(toolsSub0Idx==1) toolMode=TOOL_IR_BLINK;
-  else if(toolsSub0Idx==2) { irBuildFileList(); toolMode=TOOL_IR_FILES; }
-  else if(toolsSub0Idx==3) { toolsSection=3; toolsIrRxIdx=0; toolsIrRxPos=0; }
-  menuSelectBeep(); vibroMenu(30); lastMenuPress=now; delay(150);
- }
- if(btn(BTN_B) && now-lastMenuPress>150) {
-  toolsSection=-1; menuBackBeep(); vibroMenu(20); lastMenuPress=now; delay(300);
- }
-
- } else if(toolsSection == 3) {
- const int RX_CNT = 2;
- if(btn(BTN_UP) && now-lastMenuPress>MENU_DEBOUNCE) { toolsIrRxIdx=(toolsIrRxIdx-1+RX_CNT)%RX_CNT; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_DOWN) && now-lastMenuPress>MENU_DEBOUNCE) { toolsIrRxIdx=(toolsIrRxIdx+1)%RX_CNT; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_A) && now-lastMenuPress>200) {
-  menuSelectBeep();
-  unsigned long devT = millis();
-  while(millis()-devT < 2500) {
-   u8g2.clearBuffer();
-   u8g2.setFont(u8g2_font_5x7_tf);
-   const char* title = (toolsIrRxIdx==0) ? "IR COPY" : "IR RX TEST";
-   int tw = u8g2.getStrWidth(title);
-   u8g2.drawStr((128-tw)/2, 8, title);
-   u8g2.drawHLine(0, 10, 128);
-   u8g2.setFont(u8g2_font_4x6_tf);
-   const char* l1 = "In development...";
-   const char* l2 = "Coming soon";
-   u8g2.drawStr((128-u8g2.getStrWidth(l1))/2, 33, l1);
-   u8g2.drawStr((128-u8g2.getStrWidth(l2))/2, 43, l2);
-   drawBattery(); u8g2.sendBuffer();
-   esp_task_wdt_reset(); delay(20);
-   if(btn(BTN_B)||btn(BTN_A)) break;
-  }
-  lastMenuPress=millis();
- }
- if(btn(BTN_B) && now-lastMenuPress>150) {
-  toolsSection=0; menuBackBeep(); vibroMenu(20); lastMenuPress=now; delay(200);
- }
-
- } else if(toolsSection == 1) {
- if(btn(BTN_UP) && now-lastMenuPress>MENU_DEBOUNCE) { toolsSub1Idx=(toolsSub1Idx-1+5)%5; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_DOWN) && now-lastMenuPress>MENU_DEBOUNCE) { toolsSub1Idx=(toolsSub1Idx+1)%5; menuNavBeep(); vibroMenu(15); lastMenuPress=now; }
- if(btn(BTN_A) && now-lastMenuPress>200) {
-  if (toolsSub1Idx==0) toolMode=TOOL_GPIO16;
-  else if(toolsSub1Idx==1) toolMode=TOOL_SERVO;
-  else if(toolsSub1Idx==2) toolMode=TOOL_LED;
-  else if(toolsSub1Idx==3) toolMode=TOOL_LED2;
-  else if(toolsSub1Idx==4) toolMode=TOOL_BUZZER;
-  menuSelectBeep(); vibroMenu(30); lastMenuPress=now; delay(150);
- }
- if(btn(BTN_B) && now-lastMenuPress>150) {
-  toolsSection=-1; menuBackBeep(); vibroMenu(20); lastMenuPress=now; delay(300);
- }
- }
-
- drawToolsMenu();
-}
-
-static bool handleIrPinSelect(ToolMode returnMode); // forward declaration
-void handleTvKiller() {
- esp_task_wdt_reset();
- servoDetach();
- static uint16_t codeIdx = 0;
- static bool paused = false;
- static bool running = false;
- static unsigned long bHoldStart = 0;
- static unsigned long lastDraw = 0;
-
- static bool prevLedEnabled = true;
- static bool prevBuiltinLed = true;
-
- unsigned long now = millis();
-
- if (!running && btn(BTN_LEFT) && btn(BTN_RIGHT)) {
- handleIrPinSelect(TOOL_TV_KILLER);
- delay(200); return;
- }
-
- static unsigned long lastAPress = 0;
- if (btn(BTN_A) && now - lastAPress > 300) {
- if (!running) {
- running = true; paused = false; codeIdx = 0;
- prevLedEnabled = ledEnabled;
- prevBuiltinLed = builtinLedEnabled;
- } else {
- paused = !paused;
- if (!paused) { // другий раз A = стоп
- running = false; irSpace(0);
- ledEnabled = prevLedEnabled;
- builtinLedEnabled = prevBuiltinLed;
- resetLed();
- }
- }
- lastAPress = now;
- }
-
- if (btn(BTN_B) && now - bHoldStart > 400) {
- irSpace(0);
- toolMode = TOOL_MENU;
- ledEnabled = prevLedEnabled;
- builtinLedEnabled = prevBuiltinLed;
- resetLed();
- codeIdx = 0; paused = false; running = false;
- bHoldStart = now; delay(400); return;
- }
-
-#if CFG_USE_NEOPIXEL
- if (running && !paused) {
- ledEffectCyan();
- } else if (running && paused) {
- ledEffectPulse(43690); // синій пульс на паузі
- }
-#endif
-
- if (now - lastDraw > 40) {
- lastDraw = now;
- drawTvKillerScreen(codeIdx, (int)num_EUcodes + (int)num_NAcodes, running, paused);
- }
-
- if (running && !paused) {
- int total = (int)num_EUcodes + (int)num_NAcodes;
- if (codeIdx < total) {
- const IrCode* code;
- if (codeIdx < (int)num_EUcodes) {
- code = EUpowerCodes[codeIdx];
- } else {
- code = NApowerCodes[codeIdx - num_EUcodes];
- }
- tvb_sendCode(code);
- codeIdx++;
- unsigned long pauseT = millis();
- while (millis() - pauseT < 40) {
- ledEffectCyan();
- yield();
- }
- } else {
- running = false;
- ledEnabled = prevLedEnabled;
- builtinLedEnabled = prevBuiltinLed;
- codeIdx = 0;
- for (int f = 0; f < 8; f++) {
-#if CFG_USE_NEOPIXEL
- setLed(0, 150, 200); delay(30);
- setLed(0, 0, 0);
-#endif
- esp_task_wdt_reset();
- delay(180);
- }
- resetLed();
- }
- }
-}
-
-static const uint8_t IR_PIN_OPTIONS[] = {33, 2, 5};
-static const uint8_t IR_PIN_OPT_COUNT = 3;
-
-static bool handleIrPinSelect(ToolMode returnMode) {
- if (!(btn(BTN_LEFT) && btn(BTN_RIGHT))) return false;
-
- static unsigned long lk = 0;
- uint8_t sel = 0;
- for (uint8_t i = 0; i < IR_PIN_OPT_COUNT; i++)
- if (IR_PIN_OPTIONS[i] == irPin) { sel = i; break; }
-
- delay(200); // debounce входу
- while (true) {
- unsigned long now = millis();
- if (btn(BTN_LEFT) && now - lk > 200) { sel = (sel + IR_PIN_OPT_COUNT - 1) % IR_PIN_OPT_COUNT; lk = now; }
- if (btn(BTN_RIGHT) && now - lk > 200) { sel = (sel + 1) % IR_PIN_OPT_COUNT; lk = now; }
- if (btn(BTN_A) && now - lk > 200) {
- irReinit(IR_PIN_OPTIONS[sel]);
- delay(150); return true;
- }
- if (btn(BTN_B) && now - lk > 200) { delay(150); return true; }
-
- u8g2.clearBuffer();
- u8g2.drawBox(0,0,128,10); u8g2.setDrawColor(0);
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(15,8,"IR PIN SELECT");
- u8g2.setDrawColor(1);
-
- u8g2.setFont(u8g2_font_6x10_tf);
- for (uint8_t i = 0; i < IR_PIN_OPT_COUNT; i++) {
- char buf[10]; sprintf(buf, "GPIO %d", IR_PIN_OPTIONS[i]);
- int y = 25 + i * 14;
- if (i == sel) {
- u8g2.drawBox(10, y-9, 108, 12);
- u8g2.setDrawColor(0);
- }
- u8g2.drawStr(14, y, buf);
- u8g2.setDrawColor(1);
- if (IR_PIN_OPTIONS[i] == irPin) u8g2.drawStr(90, y, "<cur");
- }
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(0,63,"A:ok B:cancel </>:sel");
- u8g2.sendBuffer();
- delay(10);
- }
- return true;
-}
-
-void handleIrBlink() {
- static unsigned long lk = 0;
- static bool irOn = false;      // постійний режим
- static bool prevIrOn = false;
- unsigned long now = millis();
-
- // LEFT+RIGHT — вибір піна (як у TV KILLER)
- if (btn(BTN_LEFT) && btn(BTN_RIGHT) && now - lk > 300) {
-  if(irOn) { ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,0); ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0); irOn=false; }
-  handleIrPinSelect(TOOL_IR_BLINK);
-  lk = now; delay(200); return;
- }
-
- // B — вихід
- if (btn(BTN_B) && now - lk > 150) {
-  if(irOn) { ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,0); ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0); irOn=false; }
-  toolMode = TOOL_MENU; lk = now; delay(150); return;
- }
-
- // UP/DOWN — увімкнути/вимкнути постійне ІЧ
- if ((btn(BTN_UP) || btn(BTN_DOWN)) && now - lk > 200) {
-  irOn = !irOn;
-  irReinit(irPin);
-  tvb_setCarrier(38000);
-  if(irOn) {
-   ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,341);
-   ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0);
-  } else {
-   ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,0);
-   ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0);
-  }
-  lk = now;
- }
-
- // A — 5 коротких спалахів (38кГц)
- if (btn(BTN_A) && now - lk > 300) {
-  if(irOn) { ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,0); ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0); irOn=false; }
-  irReinit(irPin);
-  tvb_setCarrier(38000);
-  for(int b = 0; b < 5; b++) {
-   ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,341);
-   ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0);
-   delay(80);
-   ledc_set_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0,0);
-   ledc_update_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_0);
-   delay(80);
-  }
-  lk = now;
- }
-
- // ── Draw ──────────────────────────────────────────────────────
- u8g2.clearBuffer();
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(30, 8, "IR TEST TX");
- u8g2.drawHLine(0, 10, 128);
- u8g2.setFont(u8g2_font_4x6_tf);
- char pinBuf[20]; sprintf(pinBuf, "Pin: GPIO%d  38kHz", irPin);
- u8g2.drawStr(2, 22, pinBuf);
- // Статус постійного режиму
- if(irOn) {
-  u8g2.drawStr(2, 33, "Mode: CONTINUOUS ON");
-  // Мигаючий індикатор
-  if((now/300)%2) u8g2.drawBox(112,26,8,8);
- } else {
-  u8g2.drawStr(2, 33, "Mode: OFF");
- }
- u8g2.drawStr(2, 50, "A:blink x5");
- u8g2.drawStr(2, 58, "^v:continuous  B:back");
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(90, 58, "L+R:pin");
- drawBattery();
- u8g2.sendBuffer();
-}
-void handleIrFiles() {
- static unsigned long lk = 0;
- unsigned long now = millis();
-
- // ── Заглушка: In development ──────────────────────────────────────────────
- u8g2.clearBuffer();
- u8g2.setFont(u8g2_font_5x7_tf);
- const char* title = "IR FILES";
- int tw = u8g2.getStrWidth(title);
- u8g2.drawStr((128-tw)/2, 8, title);
- u8g2.drawHLine(0, 10, 128);
- u8g2.setFont(u8g2_font_4x6_tf);
- const char* l1 = "In development...";
- const char* l2 = "Coming soon";
- int w1 = u8g2.getStrWidth(l1);
- int w2 = u8g2.getStrWidth(l2);
- u8g2.drawStr((128-w1)/2, 33, l1);
- u8g2.drawStr((128-w2)/2, 43, l2);
- u8g2.drawStr(2, 63, "B: back");
- drawBattery(); u8g2.sendBuffer();
-
- if (btn(BTN_B) && now - lk > 150) { toolMode = TOOL_MENU; lk = now; delay(120); }
-}
-
-
-void handleGpio16Tool() {
- static unsigned long lk = 0;
- unsigned long now = millis();
-
- static const uint8_t GPIO_PINS[] = {2, 5};
- #define TOOLS_GPIO_PIN_COUNT 2
- static int gpioSelIdx = 1; // default: 5
-
- // Якщо вибраний пін = D2 → блокуємо ефект D2
- if (extraPin == builtinPin) irD2Locked = true;
- else irD2Locked = false;
-
- if(btn(BTN_LEFT) && now-lk > 200) {
- gpio16State = false; digitalWrite(extraPin, LOW);
- gpioSelIdx = (gpioSelIdx - 1 + TOOLS_GPIO_PIN_COUNT) % TOOLS_GPIO_PIN_COUNT;
- extraPin = GPIO_PINS[gpioSelIdx];
- if (extraPin == builtinPin) irD2Locked = true; else irD2Locked = false;
- pinMode(extraPin, OUTPUT); digitalWrite(extraPin, LOW);
- lk = now;
- }
- if(btn(BTN_RIGHT) && now-lk > 200) {
- gpio16State = false; digitalWrite(extraPin, LOW);
- gpioSelIdx = (gpioSelIdx + 1) % TOOLS_GPIO_PIN_COUNT;
- extraPin = GPIO_PINS[gpioSelIdx];
- if (extraPin == builtinPin) irD2Locked = true; else irD2Locked = false;
- pinMode(extraPin, OUTPUT); digitalWrite(extraPin, LOW);
- lk = now;
- }
- if(btn(BTN_A) && now-lk > 200) {
- gpio16State = !gpio16State;
- digitalWrite(extraPin, gpio16State ? HIGH : LOW);
- lk = now;
- }
- if(btn(BTN_B) && now-lk > 150) {
- gpio16State = false; digitalWrite(extraPin, LOW);
- irD2Locked = false; // звільняємо пін
- toolMode = TOOL_MENU; lk = now; delay(400); return;
- }
-
- drawGpioScreen(extraPin, gpio16State);
-}
-
-void handleServoTool() {
- static unsigned long lk=0; unsigned long now=millis();
- static bool servoToolInited = false;
-
- if (!servoToolInited) {
- if (servoGpio == builtinPin && builtinPin < 40) {
- digitalWrite(builtinPin, LOW);
- pinMode(builtinPin, INPUT);
- }
- servoInit(servoGpio);
- servoWrite(servoAngle);
- servoToolInited = true;
- irD2Locked = true;
- }
-
- if(btn(BTN_LEFT)&&now-lk>80){ servoAngle=max(0,servoAngle-5); servoWrite(servoAngle); lk=now; }
- if(btn(BTN_RIGHT)&&now-lk>80){ servoAngle=min(180,servoAngle+5); servoWrite(servoAngle); lk=now; }
- if(btn(BTN_UP)&&now-lk>80){ servoAngle=min(180,servoAngle+1); servoWrite(servoAngle); lk=now; }
- if(btn(BTN_DOWN)&&now-lk>80){ servoAngle=max(0,servoAngle-1); servoWrite(servoAngle); lk=now; }
- if(btn(BTN_A)&&now-lk>200){ servoAngle=90; servoWrite(90); lk=now; }
- if(btn(BTN_B)&&now-lk>150){
- servoDetach(); // відключаємо PWM при виході — пін мовчить
- servoToolInited = false; irD2Locked = false; // скидаємо щоб наступного разу re-init
- if (servoGpio == builtinPin && builtinPin < 40) {
- pinMode(builtinPin, OUTPUT);
- digitalWrite(builtinPin, builtinLedEnabled ? HIGH : LOW);
- }
- toolMode=TOOL_MENU; lk=now; delay(400); return;
- }
- drawServoScreen(servoGpio, servoAngle);
-}
-
-void handleLedTool() {
- static unsigned long lk = 0;
- unsigned long now = millis();
-
- static float wsFade = -1.0f; // -1 = не ініціалізовано
- static float wsTarget = 0.0f;
- static unsigned long wsFadeT = 0;
- if(wsFade < 0) { wsFade = ledEnabled ? (float)ledBrightness : 0.0f; wsTarget = wsFade; }
-
- uint8_t &d2Effect = d2EffectGlobal; // використовуємо глобальний стан
- const uint8_t D2_FX_COUNT = 8;
- static const char* D2_FX_NAMES[] = {"OFF","ON","BREATHE","BLINK","PULSE","SOS","HEART","FADE"};
- static unsigned long d2T = 0;
- static float d2Br = 0.0f;
- static uint8_t d2Phase = 0;
- static bool d2Inited = false;
-
- if(!d2Inited && builtinPin<40) {
- ledcSetup(3, 1000, 8);
- ledcAttachPin(builtinPin, 3);
- ledcWrite(3, builtinLedEnabled ? 255 : 0);
- d2Br = builtinLedEnabled ? 255.0f : 0.0f;
- d2Inited = true;
- }
-
- if(btn(BTN_LEFT) && now-lk>180) {
- ledColorIndex=(ledColorIndex-1+ledColorCount)%ledColorCount;
- wsTarget = ledEnabled ? (float)ledBrightness : 0.0f;
- userLedLocked = true; // тримати цей ефект скрізь
- saveSettings(); lk=now;
- }
- if(btn(BTN_RIGHT) && now-lk>180) {
- ledColorIndex=(ledColorIndex+1)%ledColorCount;
- wsTarget = ledEnabled ? (float)ledBrightness : 0.0f;
- userLedLocked = true; // тримати цей ефект скрізь
- saveSettings(); lk=now;
- }
- if(btn(BTN_A) && now-lk>200) {
- ledEnabled=!ledEnabled;
- wsTarget = ledEnabled ? (float)ledBrightness : 0.0f;
- saveSettings(); lk=now;
- }
- if(btn(BTN_UP) && now-lk>200) {
- d2Effect=(d2Effect+1)%D2_FX_COUNT;
- lk=now;
- }
- if(btn(BTN_DOWN) && now-lk>200) {
- d2Effect=(d2Effect-1+D2_FX_COUNT)%D2_FX_COUNT;
- lk=now;
- }
- if(btn(BTN_B) && now-lk>150) {
- d2Inited=false;
- // Відпускаємо LEDC — applyBuiltinLed() продовжить керувати D2 за d2EffectGlobal
- if(builtinPin<40) { ledcDetachPin(builtinPin); }
- strip.setBrightness(ledBrightness); strip.show();
- saveSettings();
- toolMode=TOOL_MENU; lk=now; delay(400); return;
- }
-
-#if CFG_USE_NEOPIXEL
- if(now - wsFadeT >= 10) {
- wsFadeT = now;
- float step = 12.0f;
- if(wsFade < wsTarget) wsFade = min(wsTarget, wsFade+step);
- else if(wsFade > wsTarget) wsFade = max(wsTarget, wsFade-step);
- strip.setBrightness((uint8_t)wsFade);
- }
- if(ledEnabled || wsFade > 0) {
- uint32_t t = millis();
- uint32_t c = 0;
- switch(ledColorIndex) {
- case 0: { // RAINBOW
- uint16_t h=(uint16_t)(t*4);
- c=strip.gamma32(strip.ColorHSV(h,255,255)); break; }
- case 1: { // OCEAN — хвиля блакитно-синіх відтінків
- float s=0.5f+0.5f*sinf(t/800.0f);
- uint8_t b=(uint8_t)(80+s*175);
- uint8_t g=(uint8_t)(s*120);
- c=strip.Color(0,g,b); break; }
- case 2: { // FIRE — мерехтіння помаранчево-червоного
- uint8_t r=200+random(55); uint8_t g2=random(80);
- c=strip.Color(r,g2,0); break; }
- case 3: { // AURORA — зелено-фіолетове дихання
- float s=0.5f+0.5f*sinf(t/1200.0f);
- uint16_t h=(uint16_t)(38000+s*10000);
- c=strip.gamma32(strip.ColorHSV(h,255,(uint8_t)(80+s*175))); break; }
- case 4: { // PULSE — синє пульсування
- float s=0.5f+0.5f*sinf(t/500.0f);
- c=strip.Color(0,0,(uint8_t)(s*255)); break; }
- default: {
- if (ledColorIndex >= 12) { c = ledFxExtra(ledColorIndex, t); break; }
- int i=ledColorIndex-5; if(i<0)i=0;
- const uint8_t rs[]={255,0,0,255,0,255,255};
- const uint8_t gs[]={0,255,0,255,255,0,255};
- const uint8_t bs[]={0,0,255,0,255,255,255};
- c=strip.Color(rs[i%7],gs[i%7],bs[i%7]); break; }
- }
- strip.setPixelColor(0,c); strip.show();
- }
-#endif
-
- if(builtinPin<40) {
- switch(d2Effect) {
- case 0: ledcWrite(3,0); break; // OFF
- case 1: ledcWrite(3,255); break; // ON
- case 2: { // BREATHE — синус 0..255 за ~2с
- uint8_t br=(uint8_t)(127+127*sinf(now/1000.0f));
- ledcWrite(3,br); break; }
- case 3: { // BLINK 2Гц
- ledcWrite(3,(now/250)%2 ? 255:0); break; }
- case 4: { // PULSE FAST — синус за 0.4с
- uint8_t br=(uint8_t)(127+127*sinf(now/200.0f));
- ledcWrite(3,br); break; }
- case 5: { // SOS (· · · — — — · · ·)
- static const uint8_t sosPat[]={1,0,1,0,1,0,0,1,1,0,1,1,0,1,1,0,0,1,0,1,0,1,0,0,0};
- uint8_t idx=(now/150)%25;
- ledcWrite(3, sosPat[idx]?255:0); break; }
- case 6: { // HEARTBEAT
- uint32_t tp=now%1000;
- bool on=(tp<80)||(tp>180&&tp<260);
- ledcWrite(3, on?255:0); break; }
- case 7: { // FADE SLOW — крупний синус за 4с
- uint8_t br=(uint8_t)(127+127*sinf(now/2000.0f));
- ledcWrite(3,br); break; }
- }
- }
-
- drawLedToolScreen(ledEnabled, ledColorNames[ledColorIndex % ledColorCount], ledColorIndex, ledColorCount, D2_FX_NAMES[d2Effect], d2Effect, D2_FX_COUNT, 0);
-}
-#define LED2_PIN PIN_LED2_STRIP
-#define LED2_MAX 60 // максимум пікселів
-
-static Adafruit_NeoPixel strip2(1, LED2_PIN, NEO_GRB + NEO_KHZ800);
-static uint8_t led2Count = 1; // скільки пікселів (1..60)
-static uint8_t led2Effect = 0; // поточний ефект
-static bool led2Inited = false;
-static bool led2CountSel = true; // true = вибір кількості, false = вибір ефекту/робота
-
-static const char* LED2_FX_NAMES[] = {
-  "RAINBOW","FIRE","OCEAN","POLICE","METEOR","XMAS",
-  "TWINKLE","PULSE BLU","LAVA","DISCO","ICE","STROBE",
-  "THEATER","COLOR WIPE","BOUNCER","SPECTRUM"
-};
-static const uint8_t LED2_FX_COUNT = 16;
-
-static void led2Fill(uint32_t c) {
- for (uint8_t i = 0; i < led2Count; i++) strip2.setPixelColor(i, c);
- strip2.show();
-}
-
-static void led2RenderFx() {
- static unsigned long t = 0;
- static uint16_t hue = 0;
- static uint8_t pos = 0;
- static uint8_t wipeIdx = 0;
- static int8_t bounceDir = 1;
- static uint8_t bouncePos = 0;
- unsigned long now = millis();
-
- switch (led2Effect) {
-
- case 0: // RAINBOW — кожен піксель зі зсувом hue
- if (now - t < 8) return; t = now;
- hue += 512;
- for (uint8_t i = 0; i < led2Count; i++) {
- uint16_t h = hue + (uint16_t)(i * (65536 / (int)max((int)led2Count, 1)));
- strip2.setPixelColor(i, strip2.gamma32(strip2.ColorHSV(h, 255, 220)));
- }
- strip2.show();
- break;
-
- case 1: // FIRE
- if (now - t < 60) return; t = now;
- for (uint8_t i = 0; i < led2Count; i++) {
- uint8_t r = 180 + random(75), g = random(50);
- strip2.setPixelColor(i, strip2.Color(r, g, 0));
- }
- strip2.show();
- break;
-
- case 2: // OCEAN
- if (now - t < 20) return; t = now;
- hue += 200;
- for (uint8_t i = 0; i < led2Count; i++) {
- uint16_t h = (uint16_t)(22000 + hue + i * 400);
- uint8_t br = (uint8_t)(80 + 80 * sinf((now / 600.0f) + i * 0.8f));
- strip2.setPixelColor(i, strip2.gamma32(strip2.ColorHSV(h, 255, br)));
- }
- strip2.show();
- break;
-
- case 3: // POLICE
- if (now - t < 250) return; t = now;
- pos = !pos;
- for (uint8_t i = 0; i < led2Count; i++) {
- bool left = (i < led2Count / 2);
- if (pos) strip2.setPixelColor(i, left ? strip2.Color(0,0,200) : 0);
- else strip2.setPixelColor(i, left ? 0 : strip2.Color(200,0,0));
- }
- strip2.show();
- break;
-
- case 4: // METEOR
- if (now - t < 40) return; t = now;
- for (uint8_t i = 0; i < led2Count; i++) {
- uint32_t c = strip2.getPixelColor(i);
- uint8_t r = (c>>16)&0xFF, g=(c>>8)&0xFF, b=c&0xFF;
- strip2.setPixelColor(i, strip2.Color(r/2, g/2, b/2));
- }
- if (pos < led2Count) strip2.setPixelColor(pos, strip2.Color(255,220,100));
- if (pos > 0) strip2.setPixelColor(pos-1, strip2.Color(180,120,40));
- pos = (pos + 1) % (led2Count + 4);
- strip2.show();
- break;
-
- case 5: // XMAS
- if (now - t < 400) return; t = now;
- for (uint8_t i = 0; i < led2Count; i++) {
- bool even = (i + pos) % 2;
- strip2.setPixelColor(i, even ? strip2.Color(0,180,0) : strip2.Color(180,0,0));
- }
- pos = !pos;
- strip2.show();
- break;
-
- case 6: // TWINKLE
- if (now - t < 80) return; t = now;
- strip2.setPixelColor(random(led2Count),
- strip2.gamma32(strip2.ColorHSV(random(65536), 200, random(100,255))));
- for (uint8_t i = 0; i < led2Count; i++) {
- uint32_t c = strip2.getPixelColor(i);
- uint8_t r=(c>>16)&0xFF, g=(c>>8)&0xFF, b=c&0xFF;
- if(r>8) r-=8; else r=0;
- if(g>8) g-=8; else g=0;
- if(b>8) b-=8; else b=0;
- strip2.setPixelColor(i, strip2.Color(r,g,b));
- }
- strip2.show();
- break;
-
- case 7: // PULSE BLUE
- if (now - t < 12) return; t = now;
- { uint8_t br = (uint8_t)(100 + 130 * sinf(now / 400.0f));
- led2Fill(strip2.gamma32(strip2.ColorHSV(43690, 255, br))); }
- break;
-
- case 8: // LAVA
- if (now - t < 90) return; t = now;
- for (uint8_t i = 0; i < led2Count; i++)
- strip2.setPixelColor(i, strip2.Color(160+random(95), random(40), 0));
- strip2.show();
- break;
-
- case 9: // DISCO
- if (now - t < 120) return; t = now;
- for (uint8_t i = 0; i < led2Count; i++)
- strip2.setPixelColor(i, strip2.gamma32(strip2.ColorHSV(random(65536),255,200)));
- strip2.show();
- break;
-
- case 10: // ICE
- if (now - t < 20) return; t = now;
- hue += 150;
- for (uint8_t i = 0; i < led2Count; i++) {
- uint16_t h = (uint16_t)(36000 + (hue % 13000) + i * 300);
- uint8_t br = (uint8_t)(80 + 100 * sinf((now/400.0f) + i * 0.6f));
- strip2.setPixelColor(i, strip2.gamma32(strip2.ColorHSV(h, 255, br)));
- }
- strip2.show();
- break;
-
- case 11: // STROBE
- if (now - t < 60) return; t = now;
- pos = !pos;
- led2Fill(pos ? strip2.Color(255,255,255) : 0);
- break;
-
- case 12: // THEATER CHASE
- if (now - t < 100) return; t = now;
- for (uint8_t i = 0; i < led2Count; i++) {
- bool on = ((i + pos) % 3 == 0);
- strip2.setPixelColor(i, on ? strip2.gamma32(strip2.ColorHSV(hue,255,200)) : 0);
- }
- pos = (pos + 1) % 3;
- hue += 2000;
- strip2.show();
- break;
-
- case 13: // COLOR WIPE
- if (now - t < 50) return; t = now;
- strip2.setPixelColor(wipeIdx, strip2.gamma32(strip2.ColorHSV(hue, 255, 200)));
- strip2.show();
- wipeIdx++;
- if (wipeIdx >= led2Count) { wipeIdx = 0; hue += 8000; led2Fill(0); }
- break;
-
- case 14: // BOUNCER
- if (now - t < 30) return; t = now;
- led2Fill(0);
- strip2.setPixelColor(bouncePos, strip2.gamma32(strip2.ColorHSV(hue, 255, 255)));
- if (bouncePos > 0) strip2.setPixelColor(bouncePos-1, strip2.gamma32(strip2.ColorHSV(hue+8000,255,120)));
- strip2.show();
- bouncePos += bounceDir;
- if (bouncePos >= led2Count-1 || bouncePos == 0) { bounceDir = -bounceDir; hue += 5000; }
- break;
-
- case 15: // SPECTRUM — кожен піксель своя частота синуса
- if (now - t < 15) return; t = now;
- for (uint8_t i = 0; i < led2Count; i++) {
- float phase = (now / (200.0f + i * 30.0f)) + i * 0.7f;
- uint8_t br = (uint8_t)(110 + 110 * sinf(phase));
- uint16_t h = (uint16_t)((hue + i * (65536 / (int)max((int)led2Count, 1))));
- strip2.setPixelColor(i, strip2.gamma32(strip2.ColorHSV(h, 255, br)));
- }
- hue += 300;
- strip2.show();
- break;
- }
-}
-
-void handleLed2Tool() {
- static unsigned long lk = 0;
- unsigned long now = millis();
-
- if (!led2Inited) {
- if (builtinPin == LED2_PIN) {
- digitalWrite(builtinPin, LOW);
- pinMode(builtinPin, INPUT); // відпускаємо пін
- }
- strip2.updateLength(led2Count);
- strip2.setPin(LED2_PIN);
- strip2.begin();
- strip2.setBrightness(200);
- strip2.clear(); strip2.show();
- led2Inited = true;
- irD2Locked = true;
- led2CountSel = true;
- }
-
- if (led2CountSel) {
- if (btn(BTN_LEFT) && now-lk>150) { if(led2Count>1) led2Count--; strip2.updateLength(led2Count); lk=now; }
- if (btn(BTN_RIGHT) && now-lk>150) { if(led2Count<LED2_MAX) led2Count++; strip2.updateLength(led2Count); lk=now; }
- if (btn(BTN_DOWN) && now-lk>150) { if(led2Count>1) led2Count=max(1,led2Count-10); strip2.updateLength(led2Count); lk=now; }
- if (btn(BTN_UP) && now-lk>150) { led2Count=min(LED2_MAX,led2Count+10); strip2.updateLength(led2Count); lk=now; }
- if (btn(BTN_A) && now-lk>200) { led2CountSel=false; lk=now; }
- if (btn(BTN_B) && now-lk>200) {
- strip2.clear(); strip2.show(); led2Inited=false; irD2Locked=false;
- if (builtinPin == LED2_PIN) { pinMode(builtinPin, OUTPUT); if(builtinPin<40) digitalWrite(builtinPin, builtinLedEnabled ? HIGH : LOW); }
- toolMode=TOOL_MENU; lk=now; delay(400); return;
- }
-
- drawLedStripCount(led2Count);
- return;
- }
-
- if (btn(BTN_LEFT) && now-lk>200) { led2Effect=(led2Effect+LED2_FX_COUNT-1)%LED2_FX_COUNT; strip2.clear(); strip2.show(); lk=now; }
- if (btn(BTN_RIGHT) && now-lk>200) { led2Effect=(led2Effect+1)%LED2_FX_COUNT; strip2.clear(); strip2.show(); lk=now; }
- if (btn(BTN_UP) && now-lk>200) { // яскравість +
- uint8_t br=strip2.getBrightness(); strip2.setBrightness(min(255,br+25)); lk=now; }
- if (btn(BTN_DOWN) && now-lk>200) { // яскравість -
- uint8_t br=strip2.getBrightness(); strip2.setBrightness(max(10,br-25)); lk=now; }
- if (btn(BTN_A) && now-lk>300) { led2CountSel=true; strip2.clear(); strip2.show(); lk=now; } // назад до вибору кількості
- if (btn(BTN_B) && now-lk>200) {
- strip2.clear(); strip2.show(); led2Inited=false; irD2Locked=false;
- if (builtinPin == LED2_PIN) { pinMode(builtinPin, OUTPUT); if(builtinPin<40) digitalWrite(builtinPin, builtinLedEnabled ? HIGH : LOW); }
- toolMode=TOOL_MENU; lk=now; delay(400); return;
- }
-
- led2RenderFx();
- drawLedStripFx(LED2_FX_NAMES[led2Effect], led2Effect, LED2_FX_COUNT, strip2.getBrightness() * 100 / 255, led2Count);
-}
-
-
-// NRF24 spectrum: 126 каналів (2400–2525 МГц), скануємо через RF24
-#define NRF_CHANNELS 126
-static float nrfBars[NRF_CHANNELS] = {0};
-static RF24* nrfRadio = nullptr;
-static bool nrfReady = false;
-
-// nrfInit для spectrum
-static RF24  jamRadioObj(PIN_NRF_CE, PIN_NRF_CSN);
-static bool  jamRadioReady = false;
-
-// ── Статус ініціалізації модулів (заповнюється в setup()) ────────────────────
+// Інструменти для заліза — src/apps/hw_tools.cpp
+// ── Стан модулів для діагностики в Serial (заповнює setup()) ──
 static bool  diagOledOk  = false;  // OLED дисплей
 static bool  diagLfsOk   = false;  // LittleFS файлова система
 static bool  diagIrOk    = false;  // IR LEDC канал
 static bool  diagNeoOk   = false;  // WS2812 NeoPixel
-
-static bool nrfInit() {
- if(!jamRadioReady) return false;
- if(nrfRadio && nrfRadio != &jamRadioObj) { delete nrfRadio; }
- nrfRadio = &jamRadioObj;
- jamRadioObj.setAutoAck(false);
- jamRadioObj.disableCRC();
- jamRadioObj.setDataRate(RF24_2MBPS);
- jamRadioObj.setPALevel(RF24_PA_MIN);
- jamRadioObj.startListening();
- return true;
-}
-
-static void nrfScanOnce() {
- if(!nrfRadio) return;
- for(int ch = 0; ch < NRF_CHANNELS; ch++) {
-  nrfRadio->setChannel(ch);
-  delayMicroseconds(130);
-  bool rpd = nrfRadio->testRPD();
-  if(rpd) nrfBars[ch] = 1.0f;
- }
-}
-
-// ── NRF24 підменю ────────────────────────────────────────────────────────────
-static int nrfMenuIdx = 0;
-static float nrfMenuPos = 0;
-
-void handleNrf24Tool() {
- static unsigned long lk = 0;
- static bool inited = false;
- unsigned long now = millis();
-
- // Перевірка модуля при першому вході
- if(!inited) {
-  if(!jamRadioReady) {
-   u8g2.clearBuffer();
-   u8g2.setFont(u8g2_font_5x7_tf);
-   u8g2.drawStr(38, 8, "NRF24");
-   u8g2.drawHLine(0, 10, 128);
-   u8g2.setFont(u8g2_font_6x10_tf);
-   u8g2.drawStr(22, 32, "NOT FOUND");
-   u8g2.setFont(u8g2_font_4x6_tf);
-   u8g2.drawStr(10, 46, "Check wiring/SPI");
-   drawBattery(); u8g2.sendBuffer();
-   delay(2000); toolMode = TOOL_MENU; return;
-  }
-  inited = true; nrfReady = true;
- }
-
- // Меню: тільки SPECTRUM
- const char* items[] = {"SPECTRUM"};
- const int CNT = 1;
-
- if(btn(BTN_UP) && now-lk > MENU_DEBOUNCE) { nrfMenuIdx=(nrfMenuIdx-1+CNT)%CNT; lk=now; }
- if(btn(BTN_DOWN) && now-lk > MENU_DEBOUNCE) { nrfMenuIdx=(nrfMenuIdx+1)%CNT; lk=now; }
- if(btn(BTN_A) && now-lk > 200) {
-  if(nrfMenuIdx == 0) { toolMode = TOOL_NRF24_SPECTRUM; }
-  lk=now;
- }
- if(btn(BTN_B) && now-lk > 150) {
-  inited = false; nrfReady = false;
-  toolMode = TOOL_MENU; lk=now; return;
- }
-
- nrfMenuPos += (nrfMenuIdx - nrfMenuPos) * 0.25f;
-
- u8g2.clearBuffer();
- u8g2.setFont(u8g2_font_5x7_tf);
- u8g2.drawStr(38, 8, "NRF24");
- u8g2.drawHLine(0, 10, 128);
-
- for(int i = 0; i < CNT; i++) {
-  int y = 20 + i * 13;
-  u8g2.drawStr(18, y, items[i]);
- }
- int cy = 20 + (int)(nrfMenuPos * 13);
- u8g2.drawRFrame(7, cy - 8, 110, 11, 3);
-
- drawBattery();
- u8g2.sendBuffer();
-}
-
-void handleNrf24Spectrum() {
- static unsigned long lk = 0;
- static bool inited = false;
- // 42 групи по 3 канали = 126 каналів. Кожна група = 3px бар + 0px gap → 42*3=126px
- // Але з gap: 42 * (2bar + 1gap) = 126px — ідеально!
- static float bars[42] = {0};   // згруповані бари
- static float peaks[42] = {0};  // пікові мітки
- static unsigned long peakT[42] = {0};
- unsigned long now = millis();
-
- if(!inited) {
-  nrfReady = nrfInit();
-  inited = true;
-  if(!nrfReady) { toolMode = TOOL_NRF24; inited = false; return; }
-  memset(bars, 0, sizeof(bars));
-  memset(peaks, 0, sizeof(peaks));
- }
-
- if(btn(BTN_B) && now-lk > 300) {
-  if(nrfRadio) { nrfRadio->stopListening(); nrfRadio = nullptr; }
-  inited = false; nrfReady = false;
-  toolMode = TOOL_NRF24; lk=now; delay(300); return;
- }
-
- // Скануємо і групуємо по 3 канали
- if(nrfRadio) {
-  for(int g = 0; g < 42; g++) {
-   float maxV = 0;
-   for(int c = 0; c < 3; c++) {
-    int ch = g * 3 + c;
-    nrfRadio->setChannel(ch);
-    delayMicroseconds(130);
-    if(nrfRadio->testRPD()) maxV = 1.0f;
-   }
-   if(maxV > bars[g]) bars[g] = maxV;
-  }
- }
-
- // Плавне спадання + піки
- for(int g = 0; g < 42; g++) {
-  if(bars[g] > peaks[g]) { peaks[g] = bars[g]; peakT[g] = now; }
-  if(now - peakT[g] > 600) peaks[g] *= 0.88f;
-  bars[g] *= 0.78f;
- }
-
- // ── Малювання ────────────────────────────────────────────────────────────
- const int GY_BOT = 54;  // базова лінія
- const int GH = 41;      // висота графіка (y=13..54)
- const int BAR_W = 2;    // ширина бара
- const int GAP = 1;      // проміжок між барами
- const int STEP = BAR_W + GAP; // 3px на групу
-
- u8g2.clearBuffer();
-
- // Заголовок
- uiHeader("2.4 GHz scan");
-
- // Бари
- for(int g = 0; g < 42; g++) {
-  int x = g * STEP;
-  int h = (int)(bars[g] * GH);
-  if(h < 1 && peaks[g] < 0.05f) continue;
-
-  // Бар — заповнений прямокутник
-  if(h > 0) {
-   // Нижня частина (щільна)
-   int solidH = min(h, GH/3);
-   u8g2.drawBox(x, GY_BOT - solidH, BAR_W, solidH);
-   // Верхня частина — пунктир через 1px для ефекту градієнта
-   for(int py = GY_BOT - h; py < GY_BOT - solidH; py += 2) {
-    u8g2.drawHLine(x, py, BAR_W);
-   }
-  }
-
-  // Пікова крапка
-  if(peaks[g] > 0.05f) {
-   int py = GY_BOT - (int)(peaks[g] * GH) - 1;
-   if(py >= 11 && py <= GY_BOT) {
-    u8g2.drawHLine(x, py, BAR_W);
-   }
-  }
- }
-
- // Базова лінія
- u8g2.drawHLine(0, GY_BOT, 128);
-
- // Мітки частот
- // g=0 → 2400, g=17 → 2450 (50/3≈17), g=33 → 2500 (100/3≈33)
- u8g2.drawVLine(0,  GY_BOT, 3);
- u8g2.drawVLine(50, GY_BOT, 3); // ~2450 МГц
- u8g2.drawVLine(99, GY_BOT, 3); // ~2500 МГц
-
- u8g2.setFont(u8g2_font_4x6_tf);
- u8g2.drawStr(1,  63, "2.4");
- u8g2.drawStr(44, 63, "2.45");
- u8g2.drawStr(97, 63, "2.5");
- u8g2.drawStr(112, 63, "GHz");
- drawBattery();
- u8g2.sendBuffer();
-}
-
-#define BUZZER_PIN buzPin  // використовує глобальну змінну buzPin
-#define BUZZER_CH 2
-struct BzN{uint16_t f,ms;};
-struct BzM{const char*n;const BzN*d;uint16_t l;};
-#define BZN(f,m) {f,m}
-#define BL(a) (sizeof(a)/sizeof(a[0]))
-
-static const BzN mTetris[]={
- BZN(659,112),BZN(0,8),BZN(494,56),BZN(0,8),BZN(523,56),BZN(0,8),BZN(587,112),BZN(0,8),BZN(523,56),BZN(0,8),BZN(494,56),BZN(0,8),
- BZN(440,112),BZN(0,8),BZN(440,56),BZN(0,8),BZN(523,56),BZN(0,8),BZN(659,112),BZN(0,8),BZN(587,56),BZN(0,8),BZN(523,56),BZN(0,8),
- BZN(494,168),BZN(0,8),BZN(523,56),BZN(0,8),BZN(587,112),BZN(0,8),BZN(659,112),BZN(0,8),
- BZN(523,112),BZN(0,8),BZN(440,112),BZN(0,8),BZN(440,168),BZN(0,56),
- BZN(587,112),BZN(0,8),BZN(698,56),BZN(0,8),BZN(880,112),BZN(0,8),BZN(784,56),BZN(0,8),BZN(698,56),BZN(0,8),
- BZN(659,168),BZN(0,8),BZN(523,56),BZN(0,8),BZN(659,112),BZN(0,8),BZN(587,56),BZN(0,8),BZN(523,56),BZN(0,8),
- BZN(494,168),BZN(0,8),BZN(523,56),BZN(0,8),BZN(587,112),BZN(0,8),BZN(659,112),BZN(0,8),
- BZN(523,112),BZN(0,8),BZN(440,112),BZN(0,8),BZN(440,168),BZN(0,56),
- BZN(330,112),BZN(0,8),BZN(294,56),BZN(0,8),BZN(330,56),BZN(0,8),BZN(392,112),BZN(0,8),BZN(494,112),BZN(0,8),BZN(523,112),BZN(0,8),
- BZN(494,112),BZN(0,8),BZN(392,112),BZN(0,8),BZN(330,168),BZN(0,56),
- BZN(262,112),BZN(0,8),BZN(262,56),BZN(0,8),BZN(330,56),BZN(0,8),BZN(440,112),BZN(0,8),BZN(415,112),BZN(0,8),BZN(392,112),BZN(0,8),
- BZN(330,168),BZN(0,8),BZN(523,56),BZN(0,8),BZN(659,112),BZN(0,8),BZN(587,56),BZN(0,8),BZN(523,56),BZN(0,8),
- BZN(494,168),BZN(0,8),BZN(523,56),BZN(0,8),BZN(587,112),BZN(0,8),BZN(659,112),BZN(0,8),
- BZN(523,112),BZN(0,8),BZN(440,112),BZN(0,8),BZN(440,224),BZN(0,56)
-};
-static const BzN mMario[]={
- BZN(659,100),BZN(659,100),BZN(0,100),BZN(659,100),BZN(0,100),BZN(523,100),BZN(659,100),BZN(0,100),
- BZN(784,100),BZN(0,300),BZN(392,100),BZN(0,300),
- BZN(523,100),BZN(0,200),BZN(392,100),BZN(0,200),BZN(330,100),BZN(0,200),
- BZN(440,100),BZN(0,100),BZN(494,100),BZN(0,100),BZN(466,100),BZN(440,100),BZN(0,100),
- BZN(392,100),BZN(659,100),BZN(784,100),BZN(880,100),BZN(698,100),BZN(784,100),
- BZN(0,100),BZN(659,100),BZN(523,100),BZN(587,100),BZN(494,100),BZN(0,200),
- BZN(784,100),BZN(0,300),BZN(392,100),BZN(0,300),
- BZN(523,100),BZN(0,200),BZN(392,100),BZN(0,200),BZN(330,100),BZN(0,200),
- BZN(440,100),BZN(0,100),BZN(494,100),BZN(0,100),BZN(466,100),BZN(440,100),BZN(0,100),
- BZN(392,100),BZN(659,100),BZN(784,100),BZN(880,100),BZN(698,100),BZN(784,100),
- BZN(0,100),BZN(659,100),BZN(523,100),BZN(587,100),BZN(494,100),BZN(0,300)
-};
-static const BzN mNokia[]={
- BZN(1319,125),BZN(1175,125),BZN(740,250),BZN(831,250),BZN(1109,125),BZN(988,125),BZN(587,250),BZN(659,250),
- BZN(988,125),BZN(880,125),BZN(554,250),BZN(659,250),BZN(880,500),BZN(0,125),
- BZN(1319,125),BZN(1175,125),BZN(740,250),BZN(831,250),BZN(1109,125),BZN(988,125),BZN(587,250),BZN(659,250),
- BZN(988,125),BZN(880,125),BZN(1109,125),BZN(988,125),BZN(880,500),BZN(0,250)
-};
-static const BzN mPacman[]={
- BZN(494,71),BZN(988,143),BZN(494,71),BZN(988,143),BZN(494,71),BZN(988,143),
- BZN(784,143),BZN(831,143),BZN(880,143),BZN(932,71),BZN(988,71),BZN(1047,286),
- BZN(988,71),BZN(932,71),BZN(880,143),BZN(831,143),BZN(784,143),BZN(740,143),BZN(698,143),BZN(740,143),
- BZN(0,71),BZN(523,71),BZN(0,71),BZN(523,71),BZN(0,71),BZN(523,71),BZN(494,286),BZN(0,71),
- BZN(740,143),BZN(784,143),BZN(831,143),BZN(880,286),BZN(831,143),BZN(784,143),
- BZN(740,143),BZN(698,143),BZN(659,143),BZN(698,143),BZN(740,286),BZN(0,143),
- BZN(494,71),BZN(988,143),BZN(494,71),BZN(988,143),BZN(494,71),BZN(988,286),
- BZN(0,71),BZN(523,71),BZN(0,71),BZN(523,71),BZN(0,71),BZN(523,71),BZN(494,286),BZN(0,143)
-};
-static const BzN mDoom[]={
- // "At Doom's Gate" (E1M1) — Bobby Prince, 1993, id Software / Doom OST
- // Головний риф — перша фраза (E pentatonic minor)
- BZN(220,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(175,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(262,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(196,56),BZN(0,8),BZN(175,56),BZN(0,8),
- BZN(156,225),BZN(0,56),
- // друга фраза
- BZN(220,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(175,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(294,56),BZN(0,8),BZN(262,56),BZN(0,8),BZN(247,56),BZN(0,8),BZN(220,56),BZN(0,8),
- BZN(196,225),BZN(0,56),
- // третя фраза (підйом)
- BZN(220,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(175,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(330,56),BZN(0,8),BZN(294,56),BZN(0,8),BZN(262,56),BZN(0,8),BZN(247,56),BZN(0,8),
- BZN(220,225),BZN(0,56),
- // четверта фраза (спад)
- BZN(220,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(175,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(220,113),BZN(0,8),
- BZN(262,56),BZN(0,8),BZN(247,56),BZN(0,8),BZN(220,56),BZN(0,8),BZN(196,56),BZN(0,8),
- BZN(175,338),BZN(0,112)
-};
-static const BzN mBadApple[]={
- BZN(494,150),BZN(0,30),BZN(523,150),BZN(0,30),BZN(587,150),BZN(0,30),BZN(659,300),BZN(0,60),
- BZN(659,150),BZN(0,30),BZN(698,150),BZN(0,30),BZN(659,300),BZN(0,60),
- BZN(587,150),BZN(0,30),BZN(523,150),BZN(0,30),BZN(494,300),BZN(0,60),
- BZN(440,300),BZN(0,60),BZN(494,300),BZN(0,120),
- BZN(494,150),BZN(0,30),BZN(523,150),BZN(0,30),BZN(587,150),BZN(0,30),BZN(659,300),BZN(0,60),
- BZN(659,150),BZN(0,30),BZN(698,150),BZN(0,30),BZN(784,300),BZN(0,60),
- BZN(740,150),BZN(0,30),BZN(698,150),BZN(0,30),BZN(659,300),BZN(0,60),
- BZN(587,300),BZN(0,60),BZN(523,300),BZN(0,120),
- BZN(880,150),BZN(0,30),BZN(784,150),BZN(0,30),BZN(698,150),BZN(0,30),BZN(659,300),BZN(0,60),
- BZN(587,150),BZN(0,30),BZN(523,150),BZN(0,30),BZN(494,300),BZN(0,60),
- BZN(440,300),BZN(0,60),BZN(494,150),BZN(0,30),BZN(523,150),BZN(0,30),BZN(587,300),BZN(0,120)
-};
-static const BzN mCS2[]={
- BZN(440,120),BZN(0,30),BZN(494,120),BZN(0,30),BZN(523,240),BZN(0,60),
- BZN(440,120),BZN(0,30),BZN(415,120),BZN(0,30),BZN(440,360),BZN(0,90),
- BZN(392,120),BZN(0,30),BZN(440,120),BZN(0,30),BZN(494,240),BZN(0,60),
- BZN(392,120),BZN(0,30),BZN(370,120),BZN(0,30),BZN(392,360),BZN(0,90),
- BZN(349,120),BZN(0,30),BZN(392,120),BZN(0,30),BZN(440,240),BZN(0,60),
- BZN(349,120),BZN(0,30),BZN(330,120),BZN(0,30),BZN(349,360),BZN(0,90),
- BZN(330,120),BZN(0,30),BZN(349,120),BZN(0,30),BZN(392,120),BZN(0,30),BZN(440,120),BZN(0,30),
- BZN(494,240),BZN(0,60),BZN(440,120),BZN(0,30),BZN(392,240),BZN(0,120),
- BZN(440,120),BZN(0,30),BZN(494,120),BZN(0,30),BZN(523,240),BZN(0,60),
- BZN(587,120),BZN(0,30),BZN(659,120),BZN(0,30),BZN(587,120),BZN(0,30),BZN(523,360),BZN(0,90),
- BZN(494,120),BZN(0,30),BZN(523,120),BZN(0,30),BZN(587,240),BZN(0,60),
- BZN(659,120),BZN(0,30),BZN(698,120),BZN(0,30),BZN(659,120),BZN(0,30),BZN(587,240),BZN(0,60),
- BZN(523,120),BZN(0,30),BZN(494,120),BZN(0,30),BZN(523,480),BZN(0,200)
-};
-static const BzN mGetLucky[]={
- BZN(740,150),BZN(831,150),BZN(880,150),BZN(0,75),BZN(880,75),BZN(740,150),BZN(831,150),BZN(740,150),BZN(0,300),
- BZN(587,150),BZN(659,150),BZN(740,150),BZN(0,75),BZN(740,75),BZN(587,150),BZN(659,150),BZN(587,150),BZN(0,300),
- BZN(494,150),BZN(587,150),BZN(659,150),BZN(0,75),BZN(659,75),BZN(494,150),BZN(587,150),BZN(494,150),BZN(0,300),
- BZN(440,150),BZN(494,150),BZN(587,150),BZN(659,300),BZN(587,150),BZN(494,150),BZN(440,300),BZN(0,200),
- BZN(740,100),BZN(880,100),BZN(740,100),BZN(831,100),BZN(740,200),BZN(0,100),
- BZN(740,100),BZN(880,100),BZN(740,100),BZN(831,100),BZN(988,200),BZN(0,100),
- BZN(740,100),BZN(880,100),BZN(740,100),BZN(831,100),BZN(740,200),BZN(587,200),BZN(0,200),
- BZN(740,150),BZN(831,150),BZN(880,150),BZN(0,75),BZN(880,75),BZN(740,150),BZN(831,150),BZN(740,150),BZN(0,300),
- BZN(587,150),BZN(659,150),BZN(740,150),BZN(0,75),BZN(740,75),BZN(587,150),BZN(659,150),BZN(587,150),BZN(0,300),
- BZN(494,150),BZN(587,150),BZN(659,300),BZN(587,150),BZN(494,150),BZN(440,300),BZN(0,200),
- BZN(880,150),BZN(988,150),BZN(880,150),BZN(831,150),BZN(740,300),BZN(0,200)
-};
-
-static const BzM melodies[]={
- {"TETRIS",mTetris,BL(mTetris)},{"MARIO",mMario,BL(mMario)},
- {"NOKIA",mNokia,BL(mNokia)},{"PACMAN",mPacman,BL(mPacman)},
- {"DOOM",mDoom,BL(mDoom)},{"BAD APPLE",mBadApple,BL(mBadApple)},
- {"CS2",mCS2,BL(mCS2)},{"GET LUCKY",mGetLucky,BL(mGetLucky)},
-};
-#define MELODY_COUNT 8
-
-static uint8_t buzMelIdx=0;
-// buzVol — оголошено глобально вгорі файлу
-static bool buzPlaying=false;
-static uint16_t buzNoteIdx=0;
-static unsigned long buzNoteT=0;
-
-// нота тягнеться, поки не прийде наступна — через аудіосистему (буззер і AUX)
-static void buzTone(uint16_t freq){ audioHold(buzVol ? freq : 0); }
-static void buzStop(){ audioHold(0); }
-
-void handleBuzzerTool(){
- static unsigned long lk=0;
- unsigned long now=millis();
- if(btn(BTN_LEFT)&&now-lk>180){if(buzPlaying){buzStop();buzPlaying=false;buzNoteIdx=0;}buzMelIdx=(buzMelIdx-1+MELODY_COUNT)%MELODY_COUNT;lk=now;}
- if(btn(BTN_RIGHT)&&now-lk>180){if(buzPlaying){buzStop();buzPlaying=false;buzNoteIdx=0;}buzMelIdx=(buzMelIdx+1)%MELODY_COUNT;lk=now;}
- if(btn(BTN_UP)&&now-lk>150){buzVol=min(5,buzVol+1);lk=now;}
- if(btn(BTN_DOWN)&&now-lk>150){buzVol=max(0,buzVol-1);lk=now;}
- if(btn(BTN_A)&&now-lk>200){
-  if(buzPlaying){buzStop();buzPlaying=false;buzNoteIdx=0;}
-  else{buzPlaying=true;buzNoteIdx=0;buzNoteT=now;buzTone(melodies[buzMelIdx].d[0].f);}
-  lk=now;
- }
- if(btn(BTN_B)&&now-lk>150){buzStop();buzPlaying=false;buzNoteIdx=0;toolMode=TOOL_MENU;lk=now;delay(400);return;}
- if(buzPlaying){
-  const BzM&m=melodies[buzMelIdx];
-  if(now-buzNoteT>=m.d[buzNoteIdx].ms){buzNoteIdx=(buzNoteIdx+1)%m.l;buzNoteT=now;buzTone(m.d[buzNoteIdx].f);}
- }
- drawMelodyScreen(melodies[buzMelIdx].n, buzMelIdx, MELODY_COUNT, buzPlaying, buzVol, buzPlaying ? (float)buzNoteIdx / melodies[buzMelIdx].l : 0);
-}
-
-void handleTools();
-// Новий список інструментів (apps/tools_app.cpp) запускає старі екрани через ці дві функції
-void legacyToolStart(int m) {
- toolMode = (ToolMode)m;
- if (toolMode == TOOL_TV_KILLER || toolMode == TOOL_IR_BLINK) irReinit(irPin);   // ІЧ знову через LEDC
-}
-bool legacyToolRun() {
- handleTools();
- if (toolMode == TOOL_MENU) { audioReclaimPins(); return false; }
- return true;
-}
-
-void handleTools() {
- switch(toolMode) {
-
- case TOOL_MENU: handleToolsMenu(); break;
- case TOOL_TV_KILLER: handleTvKiller(); break;
- case TOOL_IR_BLINK: handleIrBlink(); break;
- case TOOL_IR_FILES: handleIrFiles(); break;
- case TOOL_IR_RX:   handleIrRx();   break;
- case TOOL_IR_COPY: handleIrCopy(); break;
- case TOOL_GPIO16: handleGpio16Tool(); break;
- case TOOL_NRF24: handleNrf24Tool(); break;
- case TOOL_NRF24_SPECTRUM: handleNrf24Spectrum(); break;
- case TOOL_SERVO: handleServoTool(); break;
- case TOOL_LED: handleLedTool(); break;
- case TOOL_LED2: handleLed2Tool(); break;
- case TOOL_BUZZER: handleBuzzerTool(); break;
- }
-}
-
-
-
-
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SCREENSAVER — DVD bounce + плавне затемнення
@@ -2880,41 +983,50 @@ static void ssForceWake() {
 void sysWake() { ssForceWake(); }   // веб-пульт і повідомлення будять екран
 
 // Перевіряємо чи будь-яка кнопка натиснута
-static bool ssAnyButton() {
-  return (digitalRead(BTN_UP)==LOW || digitalRead(BTN_DOWN)==LOW ||
-          digitalRead(BTN_LEFT)==LOW || digitalRead(BTN_RIGHT)==LOW ||
-          digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW);
+static bool ssAnyButton() {   // фізичні кнопки, веб-пульт, Bluetooth- і USB-клавіатура
+  static const uint8_t K[] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B};
+  for (uint8_t k : K) if (keyRawDown(k)) return true;
+  return false;
 }
 
+bool modeIsGame() { return currentMode==MODE_SNAKE || currentMode==MODE_PONG || currentMode==MODE_SPACE || currentMode==MODE_ARKANOID || currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY || currentMode==MODE_ARDUBOY; }
 // Повертає таймаут: в іграх ЗАВЖДИ вимкнено, в меню/apps — SS_TIMEOUT_MENU_CFG
 static unsigned long ssGetTimeout() {
-  bool inGame = (currentMode==MODE_SNAKE || currentMode==MODE_PONG ||
-                 currentMode==MODE_SPACE || currentMode==MODE_ARKANOID ||
-                 currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY || currentMode==MODE_ARDUBOY);
-  if (inGame) return 0xFFFFFFFFUL; // в іграх скрінсейвер ніколи не активується
+  if (modeIsGame()) return 0xFFFFFFFFUL; // в іграх скрінсейвер ніколи не активується
 
   uint8_t sec = ssTimeoutSec;
   if (sec == 0) return 0xFFFFFFFFUL;
   return (unsigned long)sec * 1000UL;
 }
 
-// Малює DVD-скрінсейвер (один кадр)
+// Один кадр заставки: логотип відбивається від країв, крізь екран летять зорі. Рух — за часом, 60 кадрів/с
 static void ssDraw() {
-  unsigned long now = millis();
-  if (now - ssLastFrame < 33) return; // ~30fps
+  uint32_t now = millis();
+  if (now - ssLastFrame < 16) return;
+  float dt = min(0.1f, (now - ssLastFrame) / 1000.0f);
   ssLastFrame = now;
-  if (vs.ssStyle == 1) { u8g2.clearBuffer(); u8g2.sendBuffer(); return; }   // «чорний екран»
+  u8g2.clearBuffer();
+  if (vs.ssStyle == 1) { u8g2.sendBuffer(); return; }                      // «чорний екран»
+  struct Star { float x, y, z; };
+  static Star st[26]; static bool made = false;
+  for (Star& p : st) {
+    if (!made || p.z <= 0.06f) { p.x = random(-100, 101) / 100.0f; p.y = random(-100, 101) / 100.0f; p.z = made ? 1.0f : random(10, 101) / 100.0f; }
+    float oz = p.z; p.z -= 0.22f * dt;
+    int x = 64 + (int)(p.x * 14 / p.z), y = 32 + (int)(p.y * 9 / p.z);
+    if (p.z < 0.06f || x < 0 || x > 127 || y < 0 || y > 63) { p.z = 0; continue; }
+    if (oz < 0.3f) u8g2.drawLine(64 + (int)(p.x * 14 / (oz + 0.02f)), 32 + (int)(p.y * 9 / (oz + 0.02f)), x, y); else u8g2.drawPixel(x, y);
+  }
+  made = true;
   u8g2.setFont(u8g2_font_ncenB10_tf);
-  int TW = u8g2.getStrWidth("GameOS");
-  const int TH = 10;
-  ssBallX += ssBallDX;
-  ssBallY += ssBallDY;
+  const int TW = u8g2.getStrWidth("GameOS"), TH = 10;
+  ssBallX += ssBallDX * 22 * dt; ssBallY += ssBallDY * 22 * dt;            // 22 пкс/с по діагоналі
   if (ssBallX < 0)        { ssBallX = 0;        ssBallDX =  fabsf(ssBallDX); }
   if (ssBallX > 128 - TW) { ssBallX = 128 - TW; ssBallDX = -fabsf(ssBallDX); }
-  if (ssBallY < 8)         { ssBallY = 8;         ssBallDY =  fabsf(ssBallDY); }
-  if (ssBallY > 64 - TH)  { ssBallY = 64 - TH;  ssBallDY = -fabsf(ssBallDY); }
-  u8g2.clearBuffer();
-  u8g2.drawStr((int)ssBallX, (int)ssBallY + TH, "GameOS");
+  if (ssBallY < 2)        { ssBallY = 2;        ssBallDY =  fabsf(ssBallDY); }
+  if (ssBallY > 62 - TH)  { ssBallY = 62 - TH;  ssBallDY = -fabsf(ssBallDY); }
+  int x = (int)ssBallX, y = (int)ssBallY;
+  u8g2.setDrawColor(0); u8g2.drawBox(x - 2, y - 1, TW + 4, TH + 3); u8g2.setDrawColor(1);
+  u8g2.drawStr(x, y + TH, "GameOS");
   u8g2.sendBuffer();
 }
 
@@ -2949,10 +1061,14 @@ static void ssTvOff() {
   }
 }
 
+void sysScreenOffAnim() { u8g2.setContrast(displayBrightness); ssTvOff(); u8g2.clearBuffer(); u8g2.sendBuffer(); }
+
 // Головна функція скрінсейвера — викликається на початку loop()
 // Повертає true якщо скрінсейвер активний (треба пропустити решту loop)
+static bool ssSwallow = false;
 static bool ssHandle() {
   unsigned long now = millis();
+  if (ssSwallow) { if (ssAnyButton()) keyConsumeAll(); else ssSwallow = false; }
   unsigned long timeout = ssGetTimeout();
 
   // timeout = 0xFFFFFFFF → заблоковано (гра активна, не пауза) → скидаємо і виходимо
@@ -3001,10 +1117,8 @@ static bool ssHandle() {
       u8g2.setContrast(displayBrightness);
       if (invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію
       uiRevealStart();  // екран «вмикається» з лінії посередині
-      unsigned long wt = millis();
-      while (ssAnyButton() && millis() - wt < 800) { esp_task_wdt_reset(); delay(5); }
-      delay(80);
-      ssLastActivity = millis();
+      ssSwallow = true;   // кнопка, що розбудила екран, більше нічого не робить, але й нікого не чекає
+      keyConsumeAll();
       return false;
     }
   } else {
@@ -3013,7 +1127,7 @@ static bool ssHandle() {
 
   ssDraw();
   esp_task_wdt_reset();
-  delay(10);
+  { uint32_t el = millis() - ssLastFrame; delay(el < 16 ? 16 - el : 1); }
 
   // Перевіряємо чи активність була скинута ззовні (напр. веб-запитом)
   if (millis() - ssLastActivity < 500) {
@@ -3120,6 +1234,10 @@ static void _serSection(const char* title) {
   Serial.println(SER_RST);
 }
 
+#if !defined(BOARD_ULTRA)   // Ultra: замість стіни тексту при старті — команди tools/usb.py
+#if CFG_USE_NRF24
+extern bool nrfPresent;
+#endif
 static void serialDiagnostics() {
   delay(80);
   Serial.print("\033[2J\033[H");
@@ -3293,7 +1411,7 @@ static void serialDiagnostics() {
 
   // ── nRF24 Radio ────────────────────────────────────────────────────────────
 #if CFG_USE_NRF24
-  if (jamRadioReady) {
+  if (nrfPresent) {
     snprintf(val, sizeof(val), "CE=GPIO%d  CSN=GPIO%d  SPI OK", PIN_NRF_CE, PIN_NRF_CSN);
     _modOk("nRF24L01", val);
   } else {
@@ -3357,7 +1475,7 @@ static void serialDiagnostics() {
   if (!diagIrOk)      _issues++;
 #endif
 #if CFG_USE_NRF24
-  if (!jamRadioReady) _issues++;
+  if (!nrfPresent) _issues++;
 #endif
 
   if (_issues == 0) {
@@ -3377,10 +1495,20 @@ static void serialDiagnostics() {
   }
   Serial.println();
 }
+#endif
 
+void usbConsoleBegin(); void usbConsoleLoop(); void usbFrameStat(float ms);
+static void diskAsk();
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+SET_LOOP_TASK_STACK_SIZE(14 * 1024);   // запас стеку для програм: пам'яті тут досить, а переповнення стеку — це раптовий перезапуск
+#endif
 void setup() {
- Serial.begin(115200);
+ sleepBoot();
+ boardEarly();
+ usbConsoleBegin();
+#if !defined(BOARD_ULTRA)
  delay(100); // мінімум щоб USB-serial міст піднявся
+#endif
  Serial.println("[GameOS] Boot start");
  pinMode(BTN_UP, INPUT_PULLUP);
  pinMode(BTN_DOWN, INPUT_PULLUP);
@@ -3390,7 +1518,9 @@ void setup() {
  pinMode(BTN_B, INPUT_PULLUP);
 
  analogSetAttenuation(ADC_11db); // дозволяє вимірювати до ~3.3В на піні
+#if !HAS_INA226
  analogSetPinAttenuation(BAT_ADC, ADC_11db);
+#endif
 
  // Перше читання температури при старті
  _chipTempCached = temperatureRead();
@@ -3399,6 +1529,7 @@ void setup() {
  EEPROM.begin(512);
  loadSettings();
  settingsLoad();
+ esp_register_shutdown_handler([] { settingsFlush(); eepromSettingsLoop(true); });   // перезапуск не губить останні зміни
  audioSetPins(buzPin, vs.auxPin);
  audioSetOutput((AudioOut)vs.audioOut);
  audioLoadTheme(vs.theme);
@@ -3407,11 +1538,11 @@ void setup() {
 
  // nRF24 треба ініціалізувати ДО serialDiagnostics() — щоб показати статус
  #if CFG_USE_NRF24
- jamRadioReady = jamRadioObj.begin();
+ { extern void hwToolsBegin(); hwToolsBegin(); }
  #endif
 
  // ── LittleFS — ініціалізуємо ДО serialDiagnostics() ────────────────────────
- diagLfsOk = LittleFS.begin(true);
+ diagLfsOk = boardDiskBegin();
  crashCheckOnBoot();   // попередній запуск упав? — запис у /logs/crash.log
 
  // ── OLED дисплей ─────────────────────────────────────────────────────────────
@@ -3420,6 +1551,7 @@ void setup() {
  u8g2.enableUTF8Print();
  bootRecoveryCheck();   // утримати B при увімкненні — меню відновлення
  bootBiosCheck();       // утримати ← і → — BIOS
+ diskAsk();             // на зовнішньому чипі чужі дані — спитати, чи форматувати
 
  // ── NeoPixel ─────────────────────────────────────────────────────────────────
 #if CFG_USE_NEOPIXEL
@@ -3432,8 +1564,6 @@ void setup() {
 #endif
 
  // ── IR LEDC ───────────────────────────────────────────────────────────────────
- pinMode(extraPin, OUTPUT);
- digitalWrite(extraPin, LOW);
 
  ledc_timer_config_t irTimer = {};
  irTimer.speed_mode = LEDC_LOW_SPEED_MODE;
@@ -3454,13 +1584,16 @@ void setup() {
  if(builtinPin<40) pinMode(builtinPin, OUTPUT);
  if(builtinPin<40) digitalWrite(builtinPin, builtinLedEnabled ? HIGH : LOW);
 
+#if !defined(BOARD_ULTRA)
  serialDiagnostics(); // ── Красива діагностика в Serial Monitor ──
+#endif
  u8g2.setContrast(displayBrightness);
  if(invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію після перезавантаження
  
  initWebServer();
  { extern void usbHostBegin(); if (vs.usbHost && !bootSafeMode) usbHostBegin(); }   // Ultra: USB-клавіатура
  if (!bootSafeMode) netBegin(); else audioSetVolume(0);   // безпечний режим: без мережі і звуку
+ { extern void btBoot(); if (!bootSafeMode) btBoot(); }
  
  gameSpaceInit();
  bootIntro();
@@ -3468,6 +1601,15 @@ void setup() {
  crashShowToast();
  { static const GameMode SS[3] = {MODE_MENU, MODE_GAMES, MODE_OTHER}; if (!bootSafeMode) currentMode = SS[vs.startScreen % 3]; }   // екран після запуску (Settings → System)
  ssLastActivity = millis(); // починаємо відлік після інтро
+}
+
+// Зовнішній чип читається, але там не наша файлова система: чужих даних мовчки не стираємо
+static void diskAsk() {
+ if (boardDiskState() != DISK_FOREIGN) return;
+ if (uiConfirm("Format disk?", "16 MB chip has other data", "A: erase it   B: not now")) {
+  uiMessage("Formatting...", "about 10 seconds", nullptr, 50);
+  uiToast(boardDiskFormatExternal() ? "Disk is ready" : "Disk error", ICON_FOLDER);
+ }
 }
 
 // ── WOW LED system — унікальний ефект для кожного режиму ────────────────────
@@ -3478,13 +1620,8 @@ void setup() {
 static void applyBuiltinLed() {
   if (builtinPin >= 40) return;
   if (currentMode == MODE_FLASHLIGHT) return; // ліхтарик сам керує D2
-  if (toolMode == TOOL_LED || toolMode == TOOL_LED2 || toolMode == TOOL_SERVO) return;
-  if (irD2Locked) return;
-  // Якщо інший інструмент використовує той самий пін — не чіпаємо
-  if (toolMode == TOOL_GPIO16 && extraPin == builtinPin) return;
-  if (toolMode == TOOL_TV_KILLER || toolMode == TOOL_IR_BLINK || toolMode == TOOL_IR_FILES) {
-    if (irPin == builtinPin) return; // IR використовує D2 як індикатор
-  }
+  if (irD2Locked) return;          // пін зайняли серво, стрічка або GPIO
+  if (toolMode == TOOL_TV && irPin == builtinPin) return;   // ІЧ використовує D2
 
   // Скрінсейвер активний → D2 вимкнути
   if (ssActive) {
@@ -3537,7 +1674,7 @@ void applyMenuLed() {
 #if !CFG_USE_NEOPIXEL
  return;
 #endif
- if(toolMode == TOOL_LED || toolMode == TOOL_GPIO16 || toolMode == TOOL_LED2 || toolMode == TOOL_SERVO) return;
+ if (toolMode == TOOL_LED || (toolMode == TOOL_TV && currentMode == MODE_TOOLS)) return;
 
  // LED ефект з tools (webLedMode==99) — активний тільки в меню/apps, не в іграх
  bool _inGame = (currentMode==MODE_SNAKE || currentMode==MODE_PONG ||
@@ -3688,45 +1825,10 @@ void applyMenuLed() {
    c=strip.Color(0,(uint8_t)(20+t*60),(uint8_t)(60+t*170)); break; }
 
   // ── Default: режим з ledColorIndex ──────────────────────────────────────
-  default: {
-   switch(ledColorIndex) {
-    case 0: { static uint16_t rh=0; rh+=300;
-     c=strip.gamma32(strip.ColorHSV(rh,255,(uint8_t)(60+80*fabsf(sinf(now/1000.0f))+40))); break; }
-    case 1: { s=0.55f+0.45f*sinf(now/1200.0f);
-     c=strip.Color(0,(uint8_t)(20+s*80),(uint8_t)(50+s*140)); break; }
-    case 2: { // fire — smooth без random
-     float _f1=0.55f+0.45f*sinf(now/500.0f); float _f2=0.55f+0.45f*sinf(now/270.0f+1.1f);
-     c=strip.Color((uint8_t)(130+_f1*90+_f2*25),(uint8_t)(15+_f2*45),0); break; }
-    case 3: { s=0.55f+0.45f*sinf(now/1800.0f); h=(uint16_t)(38000+s*10000);
-     c=strip.gamma32(strip.ColorHSV(h,255,(uint8_t)(50+s*150))); break; }
-    case 4: { c=strip.Color(0,0,(uint8_t)(30+100*fabsf(sinf(now/700.0f))+20)); break; }
-    default: { if (ledColorIndex >= 12) { c = ledFxExtra(ledColorIndex, now); break; }
-     s=0.55f+0.45f*sinf(now/1500.0f); uint8_t br=(uint8_t)(40+s*140);
-     r=(uint8_t)(ledColorR[ledColorIndex]*br/255);
-     g=(uint8_t)(ledColorG[ledColorIndex]*br/255);
-     b=(uint8_t)(ledColorB[ledColorIndex]*br/255);
-     c=strip.Color(r,g,b); break; }
-   } break; }
+  default: c = ledFx(ledColorIndex, now); break;
  }
  // userLedLocked: якщо switch по режиму не виставив колір — рендеримо ledColorIndex
- if (_forceColor && c == 0) {
-  switch(ledColorIndex) {
-   case 0: { static uint16_t _frh=0; _frh+=300;
-    c=strip.gamma32(strip.ColorHSV(_frh,255,(uint8_t)(80+80*fabsf(sinf(now/1000.0f))))); break; }
-   case 1: { float _fs=0.55f+0.45f*sinf(now/1200.0f);
-    c=strip.Color(0,(uint8_t)(20+_fs*80),(uint8_t)(50+_fs*140)); break; }
-   case 2: { float _f1=0.55f+0.45f*sinf(now/500.0f),_f2=0.55f+0.45f*sinf(now/270.0f+1.1f);
-    c=strip.Color((uint8_t)(130+_f1*90+_f2*25),(uint8_t)(15+_f2*45),0); break; }
-   case 3: { float _fs=0.55f+0.45f*sinf(now/1800.0f);
-    c=strip.gamma32(strip.ColorHSV((uint16_t)(38000+_fs*10000),255,(uint8_t)(50+_fs*150))); break; }
-   case 4: { c=strip.Color(0,0,(uint8_t)(30+100*fabsf(sinf(now/700.0f)))); break; }
-   default: { if (ledColorIndex >= 12) { c = ledFxExtra(ledColorIndex, now); break; }
-    float _fs=0.55f+0.45f*sinf(now/1500.0f); uint8_t _br=(uint8_t)(40+_fs*140);
-    c=strip.Color((uint8_t)(ledColorR[ledColorIndex]*_br/255),
-                  (uint8_t)(ledColorG[ledColorIndex]*_br/255),
-                  (uint8_t)(ledColorB[ledColorIndex]*_br/255)); break; }
-  }
- }
+ if (_forceColor && c == 0) c = ledFx(ledColorIndex, now);
  strip.setPixelColor(0,c); strip.show();
 }
 
@@ -3834,35 +1936,42 @@ void appSettingsRun();
 void appCalculatorRun(); void appTimerRun(); void appStopwatchRun(); void appBatteryRun();
 void timerService(); void batteryService();
 
+// Усе, що має жити завжди: мережа, Bluetooth, живлення, збереження. Викликається і з вікон,
+// які чекають на відповідь (uiConfirm, uiMessage), — веб-пульт і клавіатура там теж працюють.
+void systemLoop() {
+ netLoop();          // Wi-Fi, точка доступу, веб-сервер
+ bhLoop();           // Bluetooth-клавіатура / миша → кнопки
+ powerLoop();
+ settingsLoop();
+ usbConsoleLoop();   // керування з ПК по USB
+ esp_task_wdt_reset();
+}
+
 void loop() {
+ UiGuard guard;
+ uint32_t frameUs = micros();
  uiFrameBegin();
  crashTrack();
  navUpdate();
 
- netLoop();   // Wi-Fi, точка доступу, веб-сервер
- bhLoop();    // Bluetooth-клавіатура / миша → кнопки
+ systemLoop();
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
+{ extern void arduboyService(); arduboyService(); }
  timerService();     // таймер іде у фоні і сам відкриває сигнал
  batteryService();   // історія напруги для екрана батареї
  updateChipTemp(); // оновлює кеш температури раз на 10с, без delay()
 
  // ── Скрінсейвер ───────────────────────────────────────────────────────────
  if (ssAnyButton()) ssResetActivity();
+ powerSaveLoop(millis() - ssLastActivity);
  bool _ssActive = ssHandle();
  if (webMsgActive) {
- bool anyBtn = (digitalRead(BTN_UP)==LOW || digitalRead(BTN_DOWN)==LOW ||
- digitalRead(BTN_LEFT)==LOW || digitalRead(BTN_RIGHT)==LOW ||
- digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW);
- if (anyBtn) {
- delay(50);
- bool confirm = (digitalRead(BTN_UP)==LOW || digitalRead(BTN_DOWN)==LOW ||
- digitalRead(BTN_LEFT)==LOW || digitalRead(BTN_RIGHT)==LOW ||
- digitalRead(BTN_A)==LOW || digitalRead(BTN_B)==LOW);
- if (confirm) { webMsgActive = false; delay(200); }
- }
+ if (ssAnyButton()) { webMsgActive = false; keyConsumeAll(); }
  esp_task_wdt_reset(); delay(10); return;
  }
+
+ { extern void toolsLeave(); static bool inTools = false; bool t = currentMode == MODE_TOOLS; if (inTools && !t) toolsLeave(); inTools = t; }   // інструмент закрили ззовні (веб, USB) — звільнити піни
 
  if (launcherScreenOff()) { frameLimiter(); return; }   // «Screen off» зі шторки
  if (!_ssActive) {
@@ -3991,7 +2100,7 @@ void loop() {
  break;
 #if CFG_USE_TOOLS
  case MODE_TOOLS:
- if(toolMode != TOOL_LED && toolMode != TOOL_LED2) applyMenuLed();
+ applyMenuLed();
  appToolsRun();
  break;
 #endif
@@ -4002,7 +2111,7 @@ void loop() {
  strip.show();
 #endif
  applyBuiltinLed(); // D2 строго за builtinLedEnabled — завжди
- esp_task_wdt_reset();
- // Pong, Space, Arkanoid рахують фізику «на кадр» — тримаємо їм звичний темп ~30 к/с
- frameLimiter(currentMode==MODE_SPACE || currentMode==MODE_ARKANOID);   // Pong має власний фіксований крок
+ usbFrameStat((micros() - frameUs) / 1000.0f);
+ // Ці ігри рахують рух «на кадр», тож крок задає обмежувач. Pong і Hopper мають власний фіксований крок
+ frameLimiter(currentMode==MODE_SPACE || currentMode==MODE_FLAPPY || currentMode==MODE_SNAKE);   // Pong має власний фіксований крок
 }

@@ -125,27 +125,46 @@ static int mIdx = 0;
 static float mPos = 0, mVel = 0;
 static int labelPrev = 0, labelDir = 1; static uint32_t labelT = 0, selT = 0;
 
-// Іконка: scale 1 — оригінал (сусіди), 2 — рівно вдвічі (кожен піксель 2×2, без «рваних» країв)
-static void drawItemIcon(int i, int cx, int cy, int scale, float t) {
+// Іконка довільного розміру: малюнок один раз згладжено збільшується вчетверо (Scale2x двічі — діагоналі
+// стають рівними, а не сходинками), далі з нього береться будь-який масштаб. Тому центральна іконка плавно росте.
+struct BigIcon { int w = 0, h = 0; uint8_t px[4 * 24 * 4 * 16 / 8]; bool at(int x, int y) const { return x >= 0 && y >= 0 && x < w && y < h && px[(y * w + x) >> 3] >> ((y * w + x) & 7) & 1; } };
+static void scale2x(const BigIcon& s, BigIcon& d) {
+  d.w = s.w * 2; d.h = s.h * 2; memset(d.px, 0, sizeof d.px);
+  auto put = [&](int x, int y, bool v) { if (v) d.px[(y * d.w + x) >> 3] |= 1 << ((y * d.w + x) & 7); };
+  for (int y = 0; y < s.h; y++) for (int x = 0; x < s.w; x++) {
+    bool p = s.at(x, y), u = s.at(x, y - 1), r = s.at(x + 1, y), l = s.at(x - 1, y), n = s.at(x, y + 1);
+    bool a = p, b = p, c = p, e = p;
+    if (u != n && l != r) { if (l == u) a = l; if (u == r) b = r; if (l == n) c = l; if (n == r) e = r; }
+    put(2 * x, 2 * y, a); put(2 * x + 1, 2 * y, b); put(2 * x, 2 * y + 1, c); put(2 * x + 1, 2 * y + 1, e);
+  }
+}
+static const BigIcon& bigIcon(int i) {
+  static BigIcon big[2];
+  if (!big[i].w) {
+    const uint8_t* b = i == 0 ? GOS_GAMEPAD : GOS_GEAR; int w = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, st = (w + 7) / 8;
+    static_assert(GOS_GAMEPAD_W <= 24 && GOS_GEAR_W <= 24, "BigIcon.px розрахований на ширину до 24");
+    static BigIcon one, two; one.w = w; one.h = 16; memset(one.px, 0, sizeof one.px);
+    for (int y = 0; y < 16; y++) for (int x = 0; x < w; x++) if (b[y * st + x / 8] >> (x & 7) & 1) one.px[(y * w + x) >> 3] |= 1 << ((y * w + x) & 7);
+    scale2x(one, two); scale2x(two, big[i]);
+  }
+  return big[i];
+}
+static inline void menuPixel(int x, int y) { if (x >= 0 && x < 128 && y >= 0 && y < 64) u8g2.drawPixel(x, y); }
+static void drawItemIcon(int i, int cx, int cy, float scale, float t) {
   if (i == 2) {                                         // Other: три крапки, по черзі підстрибують
-    int r = scale == 2 ? 4 : 2, sp = scale == 2 ? 13 : 6;
+    float r = 2 * scale + 0.4f, sp = 6.5f * scale;
     for (int k = 0; k < 3; k++) {
-      int dy = (t > 0 && sinf(t * 5 - k * 0.9f) > 0.75f) ? -2 : 0;
-      u8g2.drawDisc(cx + (k - 1) * sp, cy + dy, r);
+      int dx = cx + (int)roundf((k - 1) * sp), dy = cy; if (t > 0) dy -= (int)roundf(max(0.0f, sinf(t * 5 - k * 0.9f) - 0.5f) * 5);
+      for (int y = -5; y <= 5; y++) for (int x = -5; x <= 5; x++) if (x * x + y * y <= r * r) menuPixel(dx + x, dy + y);
     }
     return;
   }
-  const uint8_t* b = i == 0 ? GOS_GAMEPAD : GOS_GEAR;
-  int w = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, h = 16, st = (w + 7) / 8;
-  int ox = cx - w * scale / 2, oy = cy - h * scale / 2;
-  if (i == 0 && t > 0) oy -= (int)roundf(fabsf(sinf(t * 4)) * 1.2f);   // геймпад ледь підстрибує
-  for (int y = 0; y < h; y++)
-    for (int x = 0; x < w; x++)
-      if (b[y * st + x / 8] >> (x & 7) & 1) {
-        if (scale == 1) u8g2.drawPixel(ox + x, oy + y); else u8g2.drawBox(ox + x * 2, oy + y * 2, 2, 2);
-      }
+  const BigIcon& b = bigIcon(i);
+  if (i == 0 && t > 0) cy -= (int)roundf(fabsf(sinf(t * 4)) * 1.2f);   // геймпад ледь підстрибує
+  int w = (int)roundf(b.w / 4 * scale), h = (int)roundf(b.h / 4 * scale); float k = 4 / scale;
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (b.at((int)((x + 0.5f) * k), (int)((y + 0.5f) * k))) menuPixel(cx - w / 2 + x, cy - h / 2 + y);
 }
-static int iconW(int i, int scale) { if (i == 2) return scale == 2 ? 34 : 16; return (i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W) * scale; }
+static float iconW(int i, float scale) { return i == 2 ? 17 * scale : (i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W) * scale; }
 
 static float frameW = 58, frameWV = 0, frameH = 38, frameHV = 0;
 static void drawMainBody(int oy) {
@@ -166,11 +185,14 @@ static void drawMainBody(int oy) {
       if ((pass == 0) == center) continue;
       int ii = ((i % MAIN_N) + MAIN_N) % MAIN_N;
       int cx = CX + (int)roundf(off * STEP), cy = CY + (int)roundf(fabsf(off) * 3);
-      int sc = center ? 2 : 1;
-      int hw = iconW(ii, sc) / 2 + 2;
-      if (cx - hw < 1 || cx + hw > 126) continue;      // не за край (U8g2 не любить x<0)
+      float sc = 1 + easeInOutQuad(max(0.0f, 1 - fabsf(off)));       // 1 — збоку, 2 — у центрі; росте плавно
+      int hw = (int)(iconW(ii, sc) / 2) + 2, hh = (int)(8 * sc) + 2;
       // чорна «підкладка»: метеори пролітають позаду іконок
-      u8g2.setDrawColor(0); u8g2.drawBox(cx - hw, cy - (center ? 18 : 10), hw * 2, center ? 36 : 20); u8g2.setDrawColor(1);
+      u8g2.setDrawColor(0); { int x0 = max(0, cx - hw), x1 = min(128, cx + hw); if (x1 > x0) u8g2.drawBox(x0, cy - hh, x1 - x0, hh * 2); }
+      if (center) {                                    // навколо рамки чисто: зоря впритул до неї виглядала брудом
+        int fw = (int)roundf(frameW) + 6; u8g2.drawBox(cx - fw / 2, 11 + oy, fw, 42);
+      }
+      u8g2.setDrawColor(1);
       drawItemIcon(ii, cx, cy, sc, center ? t : 0);
       if (center) {
         int fw = (int)roundf(frameW), fh = (int)roundf(frameH);
@@ -321,7 +343,7 @@ static const ListItem GAMES[] = {
   {"Snake", ICON_SNAKE, MODE_SNAKE, "classic"},
   {"Pong", ICON_PONG, MODE_PONG, "bot, online"},
   {"Invaders", ICON_INVADER, MODE_SPACE, "shooter"},
-  {"Arkanoid", ICON_ARKANOID, MODE_ARKANOID, "15 levels"},
+  {"Arkanoid", ICON_ARKANOID, MODE_ARKANOID, "20 levels"},
   {"Hopper", ICON_HOPPER, MODE_HOPPER, "3D hop"},
   {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "tap tap"},
 };

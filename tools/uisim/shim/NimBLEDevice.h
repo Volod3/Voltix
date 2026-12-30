@@ -1,5 +1,6 @@
 // uisim/emulator — заглушка NimBLE: «хост» підключається через emuBleConnected
 #pragma once
+#include <vector>
 #include "Arduino.h"
 #include <string>
 typedef int esp_power_level_t;
@@ -16,6 +17,7 @@ class NimBLEService { public: NimBLEUUID getUUID() { return NimBLEUUID(0x1812); 
 class NimBLEServer {
  public: NimBLEServerCallbacks* cb = nullptr; bool was = false;
   void setCallbacks(NimBLEServerCallbacks* c) { cb = c; }
+  std::vector<uint16_t> getPeerDevices() { return {}; } int disconnect(uint16_t) { return 0; }
   void poll() { if (emuBleConnected != was) { was = emuBleConnected; ble_gap_conn_desc d{}; if (was) cb->onConnect(this, &d); else cb->onDisconnect(this); } }
 };
 class NimBLEAdvertisedDevice { public: NimBLEAddress getAddress() { return NimBLEAddress(); } int getRSSI() { return -60; } bool haveName() { return true; } std::string getName() { return "Galaxy Buds"; } };
