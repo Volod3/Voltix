@@ -70,7 +70,7 @@ static void coreInfo(File& f) {
 
 const char* modeName(int m) {
   static const char* const N[] = {"Main menu", "Games", "Settings", "Other", "Snake", "Pong", "Space", "Arkanoid", "Hopper", "Flappy",
-    "Calculator", "Timer", "Stopwatch", "Battery", "Flashlight", "Files", "Files", "Connect", "About", "-", "Wi-Fi", "Tools", "Internet", "Bluetooth", "Arduboy", "AI chat", "Dictaphone", "Notes", "QR codes", "Dice", "Morse", "My apps", "USB to PC", "Tanks", "Music", "Terminal", "Toys"};
+    "Calculator", "Timer", "Stopwatch", "Battery", "Flashlight", "Files", "Files", "Connect", "About", "-", "Wi-Fi", "Tools", "Internet", "Bluetooth", "Arduboy", "AI chat", "Dictaphone", "Notes", "QR codes", "Dice", "Morse", "My apps", "USB to PC", "Tanks", "Music", "Terminal", "Toys", "Blocks", "2048"};
   return (m >= 0 && m < (int)(sizeof N / sizeof N[0])) ? N[m] : "?";
 }
 

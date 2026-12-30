@@ -25,6 +25,7 @@ static const bool uiWanted = false;
 struct UiGuard { UiGuard() { uiLock(); } ~UiGuard() { uiUnlock(); } };
 
 // ── Час кадру і анімації ─────────────────────────────────────────────────────
+void  jankMark(const char* what);    // усе від попередньої позначки до цієї — робота «what»; nullptr — просто почати відлік
 void  uiFrameBegin();               // на початку loop(): рахує dt
 float uiDt();                       // секунди з попереднього кадру (≤0.1)
 float animK(float k);               // коефіцієнт згладжування k@30к/с → під поточний dt

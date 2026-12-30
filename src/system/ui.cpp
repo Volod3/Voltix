@@ -523,7 +523,9 @@ void uiSpinner(int cx, int cy, int r) {
 void uiCenterFit(int cx, int y, const char* s, int maxW) { int w = uiUTF8Width(s); if (w > maxW) uiTextFit(cx - maxW / 2, y, s, maxW); else uiDrawUTF8(cx - w / 2, y, s); }
 void uiCenterStr(int y, const char* s) { uiCenterFit(64, y, s, 128); }
 
+static int rowCut = 0;                             // ліворуч від списку стоїть лічильник кадрів: рядкам на стільки тісніше
 void uiTextFit(int x, int y, const char* s, int maxW) {
+  maxW -= rowCut;
   if (maxW <= 0) return;
   if (uiUTF8Width(s) <= maxW) { uiDrawUTF8(x, y, s); return; }
   char b[96]; strlcpy(b, s, sizeof(b));
@@ -546,14 +548,15 @@ int uiPageX(int page, float pos) {
   return (int)roundf((page - pos) * 128);
 }
 // Вибраний рядок із довгою назвою: пауза → плавно до кінця → пауза → плавно назад
+static bool menuDraw = false;                      // список у бічній панелі: до кутка не дістає
 static int clipT = 0, clipB = 64;                  // межі списку, що малюється зараз
 void uiTextRow(int x, int y, const char* s, int maxW, bool sel) {
   static uint32_t t0 = 0; static uint32_t key = 0;
   int w = uiUTF8Width(s);
-  if (!sel || w <= maxW || vs.animSpeed == 3) { uiTextFit(x, y, s, maxW); return; }
+  if (!sel || w <= maxW - rowCut || vs.animSpeed == 3) { uiTextFit(x, y, s, maxW); return; }
   uint32_t h = 2166136261u; for (const char* p = s; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
   if (h != key) { key = h; t0 = millis(); }
-  int extra = w - maxW; uint32_t go = extra * 28, pause = 900, e = (millis() - t0) % (2 * (go + pause));
+  maxW -= rowCut; int extra = w - maxW; uint32_t go = extra * 28, pause = 900, e = (millis() - t0) % (2 * (go + pause));
   float k = e < pause ? 0 : e < pause + go ? (float)(e - pause) / go : e < 2 * pause + go ? 1 : 1 - (float)(e - 2 * pause - go) / go;
   u8g2.setClipWindow(x, clipT, x + maxW, clipB);
   uiDrawUTF8(x - (int)roundf(extra * easeInOutQuad(k)), y, s);
@@ -570,11 +573,12 @@ bool uiListInput(UiList& l) {
   return false;
 }
 
-// Рядок списку, що дістає до лівого нижнього кутка, посувається вправо на dx: до першого широкого проміжку (перед числом чи перемикачем)
-static void rowAside(int y0, int y1, int dx) {
+// Увесь список стоїть на dx правіше (там лічильник кадрів): рядок посувається до першого широкого проміжку, числа й перемикачі праворуч — на місці
+static const int FPS_W = 12;                      // місце лічильника кадрів у кутку
+static void rowAside(int y0, int y1, int dx, int right) {
   y0 = max(y0, clipT); if (dx <= 0 || y1 < y0) return; uint8_t* b = u8g2.getBufferPtr(); uint8_t m[8]; for (int p = 0; p < 8; p++) { m[p] = 0; for (int r = 0; r < 8; r++) if (p * 8 + r >= y0 && p * 8 + r <= y1) m[p] |= 1 << r; }
   int end = 0, gap = 0; for (int x = 0; x < 122 && gap < dx + 3; x++) { uint8_t v = 0; for (int p = y0 >> 3; p <= y1 >> 3; p++) v |= b[p * 128 + x] & m[p]; if (v) { gap = 0; end = x + 1; } else gap++; }
-  if (gap < dx + 3) return;
+  if (gap < dx + 3) end = right - dx;
   for (int p = y0 >> 3; p <= y1 >> 3; p++) { uint8_t* r = b + p * 128; for (int x = end + dx - 1; x >= 0; x--) r[x] = (r[x] & ~m[p]) | (x >= dx ? r[x - dx] & m[p] : 0); }
 }
 
@@ -605,6 +609,7 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   bool outline = vs.cursorStyle == 1;           // Settings → Display → Cursor style
   int first = max(0, (int)floorf(l.scroll));
   // 1) усі рядки малюються однаково (білим по чорному) — ніяких «вибраних» кольорів посеред руху
+  const int dx = vs.showFps && l.top + areaH > 58 && !menuDraw && !kbShown() ? FPS_W : 0; rowCut = dx ? dx + 4 : 0;
   for (int i = first; i < l.count && i <= first + vis; i++) {
     int y = l.top + (int)roundf((i - l.scroll) * l.rowH);
     if (y >= l.top + areaH || y + l.rowH <= l.top) continue;
@@ -612,13 +617,14 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
     u8g2.setDrawColor(1);
     drawItem(i, y, sel, ctx);
     u8g2.setDrawColor(1);
-    if (vs.showFps && y + l.rowH > 58) rowAside(y, min(63, y + l.rowH - 1), (int)roundf(14 * min(1.0f, (y + l.rowH - 58) / 5.0f)));      // унизу ліворуч — лічильник кадрів
   }
+  rowCut = 0;      // посуваємо, коли намальовано вже все: значок, що підстрибує, залазить і на сусідній рядок
+  if (dx) for (int i = first; i < l.count && i <= first + vis; i++) { int y = l.top + (int)roundf((i - l.scroll) * l.rowH); if (y < l.top + areaH && y + l.rowH > l.top) rowAside(y, min(63, y + l.rowH - 1), dx, right); }
   // 2) курсор — XOR поверх рядків: інвертує рівно те, що під ним (значок, текст, перемикач),
   //    тому між рядками, під час руху і біля значків нічого не «з'їжджає» і не зникає
   u8g2.setDrawColor(2);
-  if (outline) u8g2.drawRFrame(0, cy, right, l.rowH, 3);
-  else uiXorBox(0, cy, right, l.rowH, 2);
+  if (outline) u8g2.drawRFrame(dx, cy, right - dx, l.rowH, 3);
+  else uiXorBox(dx, cy, right - dx, l.rowH, 2);
   u8g2.setDrawColor(1);
   // поява: рядки «відкриваються» зліва направо один за одним
   if (!l.t0 || navJustEntered()) l.t0 = millis();
@@ -815,7 +821,7 @@ static void drawFps() {
   static const uint8_t D[10][5] = {{7,5,5,5,7},{2,3,2,2,7},{7,4,7,1,7},{7,4,6,4,7},{5,5,7,4,4},{7,1,7,4,7},{7,1,7,5,7},{7,4,4,2,2},{7,5,7,5,7},{7,5,7,4,7}};
   if (kbShown()) return;                                      // на клавіатурі в цьому кутку клавіша
   uint8_t* row = u8g2.getBufferPtr() + 7 * 128; memcpy(fpsRow, row, 128); fpsDrawn = true;      // нижні 8 рядків: біт 0 — рядок 56, біт 7 — рядок 63
-  char b[6]; int n = snprintf(b, sizeof b, "%u", min(999u, (unsigned)u8g2.fps())); const int W = 14;
+  char b[6]; int n = snprintf(b, sizeof b, "%u", min(999u, (unsigned)u8g2.fps())); const int W = FPS_W;
   bool mayMove = !modeIsGame() && currentMode != MODE_APPS && currentMode != MODE_ARDUBOY;
 #if HAS_PSRAM
   if (currentMode == MODE_TOYS) mayMove = false;
@@ -839,9 +845,25 @@ static void drawFps() {
 }
 void uiOverlayUndo() { if (fpsDrawn) { memcpy(u8g2.getBufferPtr() + 7 * 128, fpsRow, 128); fpsDrawn = false; } }
 
+// Підключили кабель: знизу виїжджає картка, батарея наливається до свого відсотка, по ній біжать хвилі
+static uint32_t chT = 0; void uiChargeShow() { if (vs.animSpeed != 3) chT = uiStamp(); }
+static void drawCharge() {
+  if (!chT) return; const uint32_t e = millis() - chT; if (e > 2500) { chT = 0; return; }
+  const float t = e < 340 ? easeOutBack(e / 340.0f) : e > 2200 ? 1 - easeInOutQuad((e - 2200) / 300.0f) : 1; const int w = 92, h = 28, x = (128 - w) / 2, y = 64 - (int)roundf(min(1.08f, t) * (h + 4)); if (y > 63) return;
+  auto cut = [&](int bx, int by, int bw, int bh) { if (by < 64) u8g2.drawBox(bx, by, bw, min(bh, 64 - by)); };
+  u8g2.setDrawColor(0); cut(x - 2, y - 2, w + 4, h + 6); u8g2.setDrawColor(1); u8g2.setClipWindow(0, 0, 128, 64); u8g2.drawRFrame(x, y, w, h, 5); u8g2.drawRFrame(x + 1, y + 1, w - 2, h - 2, 4);
+  const int bx = x + 8, by = y + 7, bw = 36, bh = 14, pct = getBatteryPercent(); u8g2.drawRFrame(bx, by, bw, bh, 3); u8g2.drawBox(bx + bw, by + 4, 2, 6);
+  const float k = easeOutCubic(constrain((e - 250.0f) / 900.0f, 0.0f, 1.0f)); const int fw = (int)((bw - 4) * k * pct / 100);
+  for (int r = 0; r < bh - 4; r++) { const int ww = constrain(fw + (pct < 97 ? (int)roundf(sinf(e / 110.0f + r * 0.8f) * 1.4f) : 0), 0, bw - 4); if (ww) u8g2.drawHLine(bx + 2, by + 2 + r, ww); }
+  u8g2.setDrawColor(2); static const uint16_t B[10] = {0x30, 0x38, 0x1c, 0x0e, 0x7f, 0x7f, 0x38, 0x1c, 0x0e, 0x06}; if ((e / 260) % 4 || e > 1300) for (int r = 0; r < 10; r++) for (int c = 0; c < 7; c++) if (B[r] >> c & 1) u8g2.drawPixel(bx + 14 + c, by + 2 + r); u8g2.setDrawColor(1);
+  for (int q = 0; q < 3; q++) { const float p = fmodf(e / 700.0f + q / 3.0f, 1.0f); u8g2.drawBox(x + 2 + (int)(p * 5), by + 3 + q * 4, 2, 1); }      // заряд тече з кабелю
+  char b[8]; snprintf(b, sizeof b, "%d%%", (int)roundf(pct * k)); u8g2.setFontMode(1); u8g2.setFont(u8g2_font_7x13B_tf); u8g2.drawStr(x + 52, y + 15, b); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x + 52, y + 23, powerInfo().state == PWR_PLUGGED ? "on cable" : "charging"); u8g2.setMaxClipWindow();
+}
+
 void uiOverlay() {
   uint32_t now = millis();
   if (vs.showFps) drawFps();                                 // під усім іншим: вікна й шторки лягають поверх
+  drawCharge();
   if (toastDur) {
     uint32_t e = now - toastStart;
     if (e >= toastDur + 220) toastDur = 0;
@@ -983,7 +1005,7 @@ int uiMenuRun(const UiMenuItem* it, int n) {
   // панель малюємо на місці (x = 40) у чистому буфері й зсуваємо вправо на px - 40
   memset(b, 0, 1024);
   u8g2.setFont(u8g2_font_5x7_tf); u8g2.setDrawColor(1); u8g2.drawStr(45, 9, mn.title ? mn.title : "Menu"); u8g2.drawHLine(42, 11, 86);
-  uiListDraw(mn.l, menuRow, (void*)it);
+  menuDraw = true; uiListDraw(mn.l, menuRow, (void*)it); menuDraw = false;
   int sh = px - 40;
   for (int pg = 0; pg < 8; pg++) {
     uint8_t* row = b + pg * 128;

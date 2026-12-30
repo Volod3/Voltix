@@ -30,6 +30,11 @@ static float frameMaxMs = 0, frameSumMs = 0; static uint32_t frameN = 0, slowN =
 // Викликає loop(): скільки триває корисна робота кадру (без очікування)
 void usbFrameStat(float ms) { frameSumMs += ms; frameN++; if (ms > frameMaxMs) frameMaxMs = ms; if (ms > 25) slowN++; }
 
+// Самописець пригальмовувань: що саме затримало кадр довше ніж на 30 мс (команда jank)
+static struct { uint32_t at; uint16_t ms; uint8_t mode; const char* what; } jk[32]; static uint32_t jkN = 0, jkT = 0;
+void jankMark(const char* what) { uint32_t n = micros(); if (what && n - jkT > (*what == 'w' ? 50000 : 30000)) jk[jkN++ % 32] = {millis(), (uint16_t)min(65535u, (unsigned)((n - jkT) / 1000)), (uint8_t)currentMode, what}; jkT = n; }
+static void jankShow() { for (uint32_t i = jkN > 32 ? jkN - 32 : 0; i < jkN; i++) { auto& j = jk[i % 32]; Serial.printf("%u.%03u s  %4u ms  %s: %s\n", (unsigned)(j.at / 1000), (unsigned)(j.at % 1000), j.ms, modeName((GameMode)j.mode), j.what); } jkN = 0; }
+
 static int keyPin(const char* n) {
   static const char* const N[] = {"up", "down", "left", "right", "a", "b"};
   static const uint8_t P[] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B};
@@ -159,7 +164,7 @@ static void run(char* s) {
   } else if (!strcmp(s, "ap")) { if (atoi(arg)) netApStart(); else netApStop();
   } else if (!strcmp(s, "type")) { kbInputText(arg); }
   else if (!strcmp(s, "shot")) hexOut(u8g2.lastFrame(), 1024);
-  else if (!strcmp(s, "mode")) { if (*arg) { int m = atoi(arg); if (!isdigit(*arg)) { m = -1; for (int i = 0; i < MODE_COUNT; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; } if (m >= 0 && m < MODE_COUNT) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
+  else if (!strcmp(s, "mode")) { if (*arg) { int m = isdigit(*arg) ? atoi(arg) : -1; for (int i = 0; i < MODE_COUNT; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; if (m >= 0 && m < MODE_COUNT) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
   else if (!strcmp(s, "sh") || !strncmp(s, "sh-", 3) || !strncmp(s, "ai-", 3) || !strcmp(s, "info")) {
     String r = pcCommand((String(s) + " " + arg).c_str());
     for (int i = 0; i < (int)r.length(); i += 200) { for (uint32_t t = millis(); Serial.availableForWrite() < 220 && millis() - t < 200;) delay(1); Serial.print(r.substring(i, i + 200)); }
@@ -167,6 +172,8 @@ static void run(char* s) {
   }
   else if (!strcmp(s, "home")) { extern void launcherReset(), toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }
   else if (!strcmp(s, "mem")) mem();
+  else if (!strcmp(s, "jank")) jankShow();
+  else if (!strcmp(s, "eco")) { extern int powerForce; powerForce = *arg ? atoi(arg) : -1; Serial.printf("cpu %u MHz\n", (unsigned)getCpuFrequencyMhz()); }
   else if (!strcmp(s, "apps")) { for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }
   else if (!strcmp(s, "cp") || !strcmp(s, "mv")) copyFile(arg, *s == 'm');
   else if (!strcmp(s, "pwr")) { const PowerInfo& p = powerInfo(); Serial.printf("meter %d, %.3f V, %.1f mA (avg %.1f), state %d, %d%%, %d min, cap %u mAh\n", p.meter, p.volts, p.mA, p.mAavg, p.state, p.percent, p.minutes, vs.batCap); }
@@ -204,4 +211,5 @@ void usbConsoleLoop() {
 void usbConsoleBegin() { Serial.begin(115200); }
 void usbConsoleLoop() {}
 void usbFrameStat(float) {}
+void jankMark(const char*) {}
 #endif

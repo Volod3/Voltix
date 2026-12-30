@@ -166,7 +166,24 @@ static void liveAdd(const char* s) {
 }
 static void failMsg(const char* e) { strlcpy(err, e, sizeof err); workFail = true; }
 
-const char* aiLive() { return st == AI_BUSY && live ? live : ""; }
+// Слабкі моделі помітно розумніші, якщо спершу міркують уголос. Людині ці міркування не показуємо: <think> … </think>
+static const char* afterThink(const char* s) {
+  if (strncmp(s, "<think>", 7)) return *s == '<' && !strncmp("<think>", s, strlen(s)) ? "" : s;      // тег ще не дійшов цілком
+  const char* e = strstr(s, "</think>"); if (!e) return ""; e += 8; while (isspace((uint8_t)*e)) e++; return e;
+}
+// Безкоштовний сервіс вирізає теги <think>, тож там роздуми від відповіді відділяє рядок «===» (не плутати з «=======» у правках коду)
+static bool twoParts = false;
+static const char* partTwo(const char* s) {
+  for (const char* p = s; (p = strstr(p, "===")); p += strspn(p, "=")) if ((p == s || p[-1] == '\n') && p[3] != '=') { p += 3; while (isspace((uint8_t)*p)) p++; return p; }
+  return nullptr;
+}
+static void dropThink(char* s) {
+  if (twoParts) if (const char* a = partTwo(s)) { if (*a) memmove(s, a, strlen(a) + 1); else if (char* e = strstr(s, "===")) *e = 0; return; }
+  if (strncmp(s, "<think>", 7)) return; const char* a = afterThink(s);
+  if (!*a) { a = s + 7; for (const char* p = a; (p = strstr(p, "\n\n")); p += 2) if (p[2]) a = p + 2; if (const char* e = strstr(a, "</think>")) *(char*)e = 0; }      // обірвалось на думці — лишаємо останній абзац
+  memmove(s, a, strlen(a) + 1);
+}
+const char* aiLive() { if (st != AI_BUSY || !live) return ""; if (twoParts) { const char* a = partTwo(live); return a ? a : ""; } return afterThink(live); }
 void aiCancel() { if (st == AI_BUSY) stopReq = true; }
 
 // ШІ любить розмітку Markdown — на маленькому екрані зірочки й решітки лише заважають
@@ -331,6 +348,7 @@ bool aiAskFix(const char* path, const char* error) {
 }
 
 static void finish() {                                   // головний потік: задача завершилась
+  if (live) dropThink(live);
   if (live) takeActions(live);
   if (live) aiClean(live);
   bool have = live && live[0];
@@ -429,8 +447,16 @@ static int tokensFor(AiProv p) { return p == AP_CLAUDE || p == AP_GOOGLE ? 16000
 // Зразок за жанром: лише коли просять щось створити. Слова шукаємо від початку слова, великі літери — і кирилиця теж — без різниці
 static bool hasWord(const char* t, const char* w, size_t n) { for (const char* p = t; (p = strchr(p, *w)); p++) if (!strncmp(p, w, n) && (p == t || !((uint8_t)p[-1] >= 0x80 || isalnum((uint8_t)p[-1])))) return true; return false; }
 static bool anyWord(const char* t, const char* list) { while (*list) { size_t n = strcspn(list, " "); if (hasWord(t, list, n)) return true; list += n; while (*list == ' ') list++; } return false; }
+static void lowerUa(const char* q, char (&t)[400]) {
+  size_t n = 0; for (; *q && n < sizeof t - 2; q++) { uint8_t a = *q, b = q[1]; if (a == 0xD0 && b) { if (b >= 0x90 && b <= 0x9F) b += 0x20; else if (b >= 0xA0 && b <= 0xAF) { a = 0xD1; b -= 0x20; } else if (b >= 0x80 && b <= 0x8F) { a = 0xD1; b += 0x10; } t[n++] = a; t[n++] = b; q++; } else t[n++] = tolower(a); } t[n] = 0;
+}
+// Просте запитання чи щось про приставку й програми? Довга довідка про програми на звичайних запитаннях збиває слабку модель
+static bool aboutConsole(const char* q) {
+  char t[400]; lowerUa(q, t);
+  return anyWord(t, "гру гра ігр игр game app програм додат зроб сдела напиш створ make creat writ build code код намал малюн картин draw pictur paint мелод музик music melod tune song пісн склад файл file тек folder папк диск disk пам memor батар batter wifi wi-fi вайф bluetooth блют увімк вимк включ виключ turn відкр open запуст run видал delet remov перевір check стан status термінал terminal команд command приставк console яскрав гучн volume змін change edit виправ fix додай знайд find");
+}
 static const char* sampleFor(const char* q) {
-  char t[400]; size_t n = 0; for (; *q && n < sizeof t - 2; q++) { uint8_t a = *q, b = q[1]; if (a == 0xD0 && b) { if (b >= 0x90 && b <= 0x9F) b += 0x20; else if (b >= 0xA0 && b <= 0xAF) { a = 0xD1; b -= 0x20; } else if (b >= 0x80 && b <= 0x8F) { a = 0xD1; b += 0x10; } t[n++] = a; t[n++] = b; q++; } else t[n++] = tolower(a); } t[n] = 0;
+  char t[400]; lowerUa(q, t);
   if (!anyWord(t, "гру гра ігр игр game app програм додат зроб сдела напиш створ make creat writ build code")) return nullptr;
   for (const AiSample& s : AI_SAMPLES) if (anyWord(t, s.words)) return s.code; return nullptr;
 }
@@ -448,7 +474,11 @@ static bool buildBody(Job& j) {
   if (netTimeValid()) { time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); static const char* const WD[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};   // strftime() важить 3 КБ швидкої пам'яті
     snprintf(b, sizeof b, " Now it is %s, %d-%02d-%02d %02d:%02d.", WD[tm.tm_wday % 7], tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min); sys += b; }
 #if HAS_PSRAM
-  if (agent) { sys += AI_GUIDE; if (j.prov != AP_FREE) sys += "You may write up to 220 lines if the task needs it. Make it look polished: animations, sound, a title and a game over screen.\n"; }
+  const bool think = j.prov == AP_FREE && agent && nMsg && at(curChat, nMsg - 1).me && !fixing() && !appCode && !aboutConsole(at(curChat, nMsg - 1).text);
+  if (agent && (!think || curFile())) { sys += AI_GUIDE;       // розмова про програму: довідка потрібна, але подумати все одно варто
+    if (j.prov != AP_FREE) sys += "You may write up to 220 lines if the task needs it. Make it look polished: animations, sound, a title and a game over screen.\n"; }
+  twoParts = think;
+  if (think) sys += " Work in two parts. Part 1: solve the question step by step in the user's language, at most 100 words, check numbers and look for a trap. Then write a line with only ===. Part 2, after that line: only the final answer for the user, short. The length limit applies to part 2.";
 #endif
 #if HAS_PSRAM
   if (agent && !cl && nMsg && at(curChat, nMsg - 1).me && !fixing()) if (const char* ex = sampleFor(at(curChat, nMsg - 1).text)) { sys += "Here is a complete tested app of the kind the user asks for. Start from it: keep its working mechanics, controls and speeds, change the theme and add what the user wants, give it another name and an icon of 16 rows.\n```lua\n"; sys += ex; sys += "\n```\n"; }
@@ -732,6 +762,7 @@ static void askNow() {
   if (strstr(q, "melody")) { strcpy(fake, "Лови мелодію.\n```music Happy\nHappy:d=8,o=5,b=150:c,e,g,c6,g,e,4c,d,f,a,d6,a,f,4d,e,g,b,e6,b,g,4e,c6,b,a,g,f,e,d,2c\n```"); return; }
   if (strstr(q, "tested it")) { strcpy(fake, "OK"); return; }
   if (strstr(q, "buggy") || strstr(q, "catch")) { strcpy(fake, "Зараз напишу гру.\n```lua\n--[[ GameOS app\nname = Catch\n]]\nlocal px, bx, by, n = 50, 64, 14, 0\nfunction update(dt)\n  if key(\"left\") then px = px - 90 * dt end\n  if key(\"right\") then px = px + 90 * dt end\n  px = math.max(0, math.min(100, px))\n  by = by + speed * dt\n  if by > 56 then\n    if bx > px and bx < px + 28 then n = n + 1; burst(bx, 56, 12); tone(900, 40) end\n    by = 14; bx = 10 + (bx * 7) % 108\n  end\n  if pressed(\"b\") then exit() end\nend\nfunction draw()\n  header(\"Catch\")\n  text(3, 22, n)\n  circle(bx, by, 4, true)\n  box(px, 59, 28, 4)\nend\n```"); return; }
+  twoParts = strstr(q, "think demo"); if (twoParts) { strcpy(fake, "Марія має 3 братів і 2 сестер. Брат бачить Марію та двох її сестер: 3.\n===\nТри: сама Марія і дві її сестри."); return; }
   if (strstr(q, "[pic")) { strcpy(fake, "Бачу головне меню приставки: у рамці геймпад, ліворуч три крапки, праворуч шестерня."); return; }
   if (strstr(q, "$ mkdir")) { strcpy(fake, "Готово, теку створено."); return; }
   if (strstr(q, "folder")) { strcpy(fake, "Створю теку.\n$ mkdir /notes/ai"); return; }

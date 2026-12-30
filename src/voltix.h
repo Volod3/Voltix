@@ -49,6 +49,7 @@ enum GameMode {
  , MODE_MUSIC
  , MODE_TERMINAL
  , MODE_TOYS
+ , MODE_BLOCKS, MODE_2048
  , MODE_COUNT
 };
 

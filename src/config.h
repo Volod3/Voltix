@@ -146,7 +146,7 @@ static_assert(pincheck::allowed(pincheck::N), "Використано забор
 
 // ── Версія системи ───────────────────────────────────────────────────────────
 #define VOLTIX_NAME    "GameOS"   // назва системи; пристрій/проєкт — Voltix
-#define VOLTIX_VERSION "5.4.1"
+#define VOLTIX_VERSION "5"
 
 // ── Карта EEPROM (512 байт) ──────────────────────────────────────────────────
 //   0..19   налаштування системи (vmain.cpp: saveSettings/loadSettings)
@@ -158,6 +158,7 @@ static_assert(pincheck::allowed(pincheck::N), "Використано забор
 //   74..76  рекорд Arkanoid                    (games/arkanoid.cpp, ARK_HS_ADDR)
 //   77..91  рекорди Snake: 3 режими × 5 байтів  (games/snake.cpp, HS_ADDR)
 //   92..96  рекорд Space                       (games/space.cpp, HS_ADDR)
+//   480..489 рекорди Blocks і 2048              (games/blocks.cpp, games/g2048.cpp)
 //   100..   налаштування Voltix 4 (system/settings)
 #define FLAPPY_EEPROM_ADDR 56
 

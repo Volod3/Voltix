@@ -1,7 +1,7 @@
 // Voltix — екран акумулятора
 // Акумулятор з «рідиною» і обличчям: настрій залежить від заряду, при зарядці — блискавка.
-// Праворуч: відсоток, напруга, прогноз часу, графік напруги за останню годину.
-// ←/→ — сторінки: стан, цифри, графік напруги, на Ultra ще й графік струму. B — назад.
+// Праворуч: відсоток, навантаження, прогноз часу. З головного меню виїжджає знизу (↓), ↑ або B — сховати.
+// A — економія. ←/→ — сторінки: стан, споживання за хвилину (Ultra), цифри, напруга й струм за годину.
 #include "../voltix.h"
 #include "../system/board.h"
 #include "../system/net.h"
@@ -14,6 +14,36 @@ static uint32_t histT = 0;
 static float fillAnim = -1;
 static float amps[120];            // струм у ті самі миті, мА (лише з вимірювачем)
 static int page = 0; static float pageX = 0, pageV = 0;
+static bool fromMenu = false; void batteryFromMenu() { fromMenu = true; }
+void navSlide(int8_t d);
+
+#if HAS_INA226
+// Споживання за останню хвилину: одна точка на секунду, пишеться завжди, тож графік повний, щойно його відкрили
+static const int LOAD_N = 74; static int16_t loadH[LOAD_N]; static int loadN = 0, loadAt = 0; static uint32_t loadT = 0;
+void batteryLoadSample() {
+  const PowerInfo& pi = powerInfo(); if (!pi.meter || (loadT && millis() - loadT < 1000)) return; loadT = uiStamp();
+  loadH[loadAt] = (int16_t)constrain(fabsf(pi.mA), 0.0f, 3000.0f); loadAt = (loadAt + 1) % LOAD_N; loadN = min(loadN + 1, LOAD_N);
+}
+static void pageLoad(int ox) {
+  const PowerInfo& pi = powerInfo(); char b[24]; const int x = ox + 52, y = 24, w = 74, h = 28; const bool in = pi.mA < 0;
+  static float num = 0, top = 200, grow = 0; static uint32_t seen = 0; if (millis() - seen > 300) grow = num = 0; seen = millis(); animTo(num, fabsf(pi.mA), 0.2f); animTo(grow, 1.0f, 0.1f);
+  snprintf(b, sizeof b, "%d", (int)roundf(num)); u8g2.setFont(u8g2_font_logisoso16_tn); u8g2.drawStr(x, 17, b); const int nw = u8g2.getStrWidth(b);
+  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x + nw + 3, 17, in ? "mA in" : "mA");
+  snprintf(b, sizeof b, "%.2f W", pi.volts * fabsf(pi.mA) / 1000); u8g2.drawStr(ox + 126 - u8g2.getStrWidth(b), 10, b);
+  int peak = 60, sum = 0; for (int k = 0; k < loadN; k++) { peak = max(peak, (int)loadH[k]); sum += loadH[k]; } animTo(top, peak * 1.15f, 0.12f);
+  for (int q = 0; q < w; q += 3) u8g2.drawPixel(x + q, y + h / 2); u8g2.drawHLine(x, y + h, w);
+  int py = -1; for (int k = 0; k < loadN; k++) {              // лінія, під нею — розріджена заливка; праворуч «зараз»
+    const int v = loadH[(loadAt - 1 - k + LOAD_N * 2) % LOAD_N], hh = max(1, (int)(v / top * (h - 1) * constrain(grow * 1.7f - k * 0.7f / w, 0.0f, 1.0f))), X = x + w - 1 - k, Y = y + h - hh;
+    u8g2.drawPixel(X, Y); if (py >= 0 && abs(py - Y) > 1) u8g2.drawVLine(X, min(py, Y), abs(py - Y)); py = Y;
+    for (int q = Y + 2; q < y + h; q++) if (((q + X) & 1) == 0 && (q < Y + h / 3 || (q & 1) == 0)) u8g2.drawPixel(X, q);
+  }
+  if (loadN && (millis() / 250) & 1) { const int Y = y + h - max(1, (int)(loadH[(loadAt - 1 + LOAD_N) % LOAD_N] / top * (h - 1))); u8g2.drawBox(x + w - 3, Y - 1, 3, 3); }
+  snprintf(b, sizeof b, "minute, avg %d", loadN ? sum / loadN : 0); u8g2.drawStr(x, 61, b);
+}
+#else
+void batteryLoadSample() {}
+static void pageLoad(int) {}
+#endif
 
 // Викликається з loop(): збирає історію напруги
 void batteryService() {
@@ -72,6 +102,7 @@ static void sayPick(int pct, bool chg) {
   strlcpy(say, pick, sizeof say); sayT = millis();
 }
 #undef SAY
+static void sayNow(const char* s) { strlcpy(say, s, sizeof say); sayT = millis(); }
 // Хмаринка з двома рядками; літери з'являються по одній, хвостик показує на обличчя
 static void drawSay(int x, int y, int w, int pct, bool chg) {
   static bool hot = false; bool h = loadNow() > (hot ? 185 : 200); if (h != hot) { hot = h; sayT = 0; }      // змінився настрій — сказати одразу
@@ -123,7 +154,7 @@ static void drawFace(int cx, int cy, int pct, bool chg, uint32_t now, bool inv) 
 }
 
 static void drawBatteryBody(int pct, bool chg, uint32_t now) {
-  const int x = 4, y = 7, w = 36, h = 54;
+  const int x = 4, y = 7, w = 36, h = vs.showFps ? 49 : 54;       // під ним у кутку — лічильник кадрів
   float target = pct / 100.0f;
   if (fillAnim < 0) fillAnim = 0;
   // при вході рідина «наливається»; при зарядці — повільно хвилюється вгору-вниз
@@ -177,21 +208,6 @@ static void drawBatteryBody(int pct, bool chg, uint32_t now) {
   }
 }
 
-static const char* timeLeftText(bool chg) {
-  static char b[24];
-  const PowerInfo& pi = powerInfo();
-  if (pi.meter) {                               // струм виміряно — час рахується точно, а не за нахилом напруги
-    if (pi.state == PWR_PLUGGED) return "full, on cable";
-    if (pi.minutes < 0) return "measuring...";
-    snprintf(b, sizeof b, chg ? "full in %dh %02dm" : "%dh %02dm left", pi.minutes / 60, pi.minutes % 60); return b;
-  }
-  int ml = minutesLeft();
-  if (chg) return "plugged in";
-  if (ml >= 0) { snprintf(b, sizeof b, "~%dh %02dm left", ml / 60, ml % 60); return b; }
-  if (histN < 6) return "estimating...";        // перші ~3 хвилини
-  return "holding steady";                       // напруга не падає — прогноз не потрібен
-}
-
 static void pageState(int ox, int pct, bool chg) {
   char b[24]; const PowerInfo& pi = powerInfo();
   static float shown = -1; if (shown < 0) shown = 0; animTo(shown, (float)pct, 0.12f);
@@ -200,14 +216,20 @@ static void pageState(int ox, int pct, bool chg) {
   u8g2.setFont(UI_FONT); u8g2.drawStr(ox + 54 + w, 17, "%");
   u8g2.setFont(u8g2_font_4x6_tf);
   const char* st = chg ? "charging" : pi.state == PWR_PLUGGED ? "cable" : powerSaving() ? "saving" : "battery";
-  u8g2.drawStr(ox + 126 - u8g2.getStrWidth(st), 11, st);
+  u8g2.drawStr(ox + 126 - u8g2.getStrWidth(st), 10, st);
+  { const int ml = pi.meter ? pi.minutes : minutesLeft(); if (pi.state != PWR_PLUGGED && ml >= 0) { snprintf(b, sizeof b, "%dh %02dm", min(99, ml / 60), ml % 60); u8g2.drawStr(ox + 126 - u8g2.getStrWidth(b), 17, b); } }
   if (pi.meter) {                                                                  // навантаження: 300 мА — повна шкала
     static float ld = 0; animTo(ld, min(1.0f, fabsf(pi.mA) / 300.0f), 0.15f);
     snprintf(b, sizeof b, "%.0f mA", fabsf(pi.mA)); int bw = u8g2.getStrWidth("000 mA");
     u8g2.drawStr(ox + 126 - u8g2.getStrWidth(b), 27, b); uiBar(ox + 52, 21, 126 - 52 - bw - 4, 6, ld);
   } else { snprintf(b, sizeof b, "%.2f V", readBattery()); u8g2.drawStr(ox + 52, 27, b); }
-  drawSay(ox + 52, 32, 75, pct, chg);
-  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(ox + 52, 61, timeLeftText(chg));
+  drawSay(ox + 52, 30, 75, pct, chg);
+  // економія: кнопка A просто тут; увімкнено — плашка заливається зліва направо
+  static float eco = -1, knob = -1; const bool on = vs.powerSave == 2; if (eco < 0) eco = on; animTo(eco, on ? 1.0f : 0.0f, 0.25f);
+  const int px = ox + 52, py = 51; u8g2.drawRFrame(px, py, 75, 13, 4); u8g2.setFont(u8g2_font_5x7_tf); u8g2.setFontMode(1);
+  u8g2.drawDisc(px + 7, py + 6, 4); u8g2.setDrawColor(0); u8g2.drawStr(px + 5, py + 10, "A"); u8g2.setDrawColor(1);
+  u8g2.drawStr(px + 15, py + 9, "Saving"); uiToggle(px + 54, py + 2, on, knob);
+  if (eco > 0.02f && eco < 0.98f) uiXorBox(px + 1, py + 1, max(3, (int)(73 * (on ? eco : 1 - eco))), 11, 3);
 }
 
 // Сторінка 2: просто цифри
@@ -291,11 +313,15 @@ static void pageCurrent(int ox) {
 }
 
 void appBatteryRun() {
-  const int PAGES = powerInfo().meter ? 4 : 3;
-  if (navJustEntered()) { fillAnim = 0; sayT = 0; page = 0; pageX = 0; batteryService(); int p0 = getBatteryPercent(); if (p0 <= 20) sndBatLow(); else if (p0 >= 95) sndBatFull(); }
+  static const uint8_t PU[5] = {0, 4, 1, 2, 3}, PW[3] = {0, 1, 2}; const bool mt = powerInfo().meter; const int PAGES = mt ? 5 : 3; const uint8_t* const P = mt ? PU : PW; static bool sliding = false; if (page >= PAGES) page = PAGES - 1;
+  if (navJustEntered()) { sliding = fromMenu; fromMenu = false; fillAnim = 0; sayT = 0; page = 0; pageX = 0; batteryService(); int p0 = getBatteryPercent(); if (p0 <= 20) sndBatLow(); else if (p0 >= 95) sndBatFull(); }
   if (keyPressed(BTN_RIGHT) && page < PAGES - 1) { page++; audioEvent(SND_NAV); }
   if (keyPressed(BTN_LEFT) && page > 0) { page--; audioEvent(SND_NAV); }
-  if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); return; }
+  if (keyPressed(BTN_A)) {
+    vs.powerSave = vs.powerSave == 2 ? 1 : 2; settingsSave(); audioEvent(vs.powerSave == 2 ? SND_TOGGLE_ON : SND_TOGGLE_OFF); page = 0;
+    sayNow(vs.powerSave != 2 ? "Full speed! Saving starts at 20%" : powerInfo().state == PWR_BATTERY ? "Small steps now. We will last longer" : "Good. I will save off the cable");
+  }
+  if (keyPressed(BTN_B) || (sliding && keyPressed(BTN_UP))) { audioEvent(SND_BACK); if (sliding) navSlide(-2); navBack(); return; }
   springTo(pageX, pageV, (float)page, 260, 24);
   if (fabsf(pageX - page) < 0.012f && fabsf(pageV) < 0.2f) { pageX = page; pageV = 0; }
   uint32_t now = millis();
@@ -307,7 +333,7 @@ void appBatteryRun() {
   for (int p = 0; p < PAGES; p++) {
     int ox = (int)roundf((p - pageX) * 80);
     if (abs(ox) >= 80) continue;
-    if (p == 0) pageState(ox, pct, chg); else if (p == 1) pageInfo(ox, pct, chg); else if (p == 2) pageGraph(ox); else pageCurrent(ox);
+    switch (P[p]) { case 0: pageState(ox, pct, chg); break; case 1: pageInfo(ox, pct, chg); break; case 2: pageGraph(ox); break; case 3: pageCurrent(ox); break; default: pageLoad(ox); break; }
   }
   u8g2.setMaxClipWindow();
   for (int p = 0; p < PAGES; p++) { if (p == page) u8g2.drawBox(128 - (PAGES - p) * 4, 0, 3, 3); else u8g2.drawPixel(129 - (PAGES - p) * 4, 1); }

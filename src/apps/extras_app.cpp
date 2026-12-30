@@ -114,8 +114,8 @@ void uiQr(const char* data, int x0, int y0, int maxPx, float reveal) {
   size_t len = strlen(data); int ver = 0;
   for (int v = 1; v <= 6; v++) if (len <= CAP[v] && qrcode_getBufferSize(v) <= sizeof buf) { ver = v; break; }
   if (!ver) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x0, y0 + 20, "too long"); return; }
-  QRCode qr;
-  qrcode_initText(&qr, buf, ver, ECC_LOW, data);
+  static QRCode qr; static char made[136];                      // рахувати код довго (до 40 мс), тож лише коли текст змінився
+  if (strcmp(made, data)) { qrcode_initText(&qr, buf, ver, ECC_LOW, data); strlcpy(made, data, sizeof made); }
   int sc = max(1, maxPx / (qr.size + 2));
   int w = (qr.size + 2) * sc;
   // світле поле (QR читається як темні модулі на світлому), з'являється «розгортанням»

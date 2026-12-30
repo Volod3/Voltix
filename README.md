@@ -17,7 +17,7 @@
 
 | | |
 |---|---|
-| 🎮 **Ігри** | Snake (5 режимів), Pong, Invaders з босами, Arkanoid на 20 рівнів, Flappy, Tanks, Hopper. Швидкість однакова за будь-якого FPS |
+| 🎮 **Ігри** | Snake (5 режимів), Pong, Invaders з босами, Arkanoid на 20 рівнів, Flappy, Tanks, Hopper, Blocks, 2048. Швидкість однакова за будь-якого FPS |
 | 📡 **Удвох** | Pong, Flappy і Tanks між двома приставками напряму (ESP-NOW), без роутера |
 | 🕹️ **Arduboy** | ігри `.hex` на справжньому ATmega32U4 з паузою: можна вийти й продовжити з того самого місця |
 | 🧩 **Власні програми** | один файл `.vap` на Lua: назва, іконка, дозволи, код. Пиши просто в браузері телефона й запускай по Wi-Fi |
@@ -43,7 +43,7 @@
 <img src="docs/img/arkanoid.png" width="256"> <img src="docs/img/tanks.png" width="256"> <img src="docs/img/bios.png" width="256">
 </p>
 
-<p align="center"><img src="docs/img/aiapp.gif" width="384" alt="ШІ пише програму, приставка перевіряє її"> <img src="docs/img/sheet.gif" width="384" alt="Стан системи знизу головного меню"></p>
+<p align="center"><img src="docs/img/aiapp.gif" width="384" alt="ШІ пише програму, приставка перевіряє її"> <img src="docs/img/battery.gif" width="384" alt="З головного меню вниз — до батареї з економією"></p>
 <p align="center"><img src="docs/img/toys.gif" width="384" alt="Іграшки"> <img src="docs/img/aidraw.gif" width="384" alt="ШІ малює кота і складає мелодію"></p>
 <p align="center"><img src="docs/img/preview.png" width="776" alt="Емулятор у браузері"></p>
 <p align="center"><sub>Знімки зроблено в емуляторі; відповіді ШІ на анімаціях — підготовлені приклади.</sub></p>

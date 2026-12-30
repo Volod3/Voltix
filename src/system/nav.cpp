@@ -5,13 +5,14 @@ static GameMode prevMode = MODE_MENU;
 static bool entered = false;                  // до першого loop() (BIOS, меню відновлення) — теж false: інакше списки щокадру починали з'являтись заново і лишались порожні
 static GameMode backStack[8];
 static int backTop = 0;
+static int8_t slide = 0; void navSlide(int8_t d) { slide = d; }      // наступний перехід — вертикальний: 2 — новий екран знизу, -2 — згори
 
 GameMode navParent(GameMode m) {
   switch (m) {
     case MODE_MENU: return MODE_MENU;
     case MODE_GAMES: case MODE_SETTINGS: case MODE_OTHER: case MODE_WIFI: return MODE_MENU;
     case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID:
-    case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: return MODE_GAMES;
+    case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BLOCKS: case MODE_2048: return MODE_GAMES;
     case MODE_FILES_VIEW: return MODE_FILES;
     default: return MODE_OTHER;
   }
@@ -44,7 +45,8 @@ void navUpdate() {
   int dOld = navDepth(prevMode), dNew = navDepth(currentMode);
   int8_t dir = dNew > dOld ? 1 : dNew < dOld ? -1 : 0;
   // між пунктами одного рівня (наприклад, із застосунку в застосунок) — розчинення
-  u8g2.startTransition(dir);
+  if (slide) u8g2.startTransition(slide, 320); else u8g2.startTransition(dir);
+  slide = 0;
   if (prevMode == MODE_ARDUBOY) { extern bool invertColors; u8g2.setInvert(invertColors); }     // гра могла лишити екран інвертованим
   uiMenuCancel();    // меню попереднього екрана на новому не доїжджає
   // стек «назад» синхронізуємо зі старим кодом, який змінює currentMode напряму

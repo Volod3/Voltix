@@ -9,6 +9,7 @@
 // Ключі:   Google / Groq / OpenRouter / Mistral / Pollinations, свій сервіс і модель.
 #include "../voltix.h"
 #include "../system/ai.h"
+#include "../system/net.h"
 #include "../system/board.h"
 
 enum Scr : uint8_t { CHAT, PICK, KEYS, CHATS, PICS };
@@ -299,10 +300,10 @@ static const char* typed(const char* full) {
 
 // ── Порожня розмова: логотип і готові запитання ──────────────────────────────
 static const char* const IDEAS[] = {
-  "Написати...", "Зроби гру", "Намалюй щось", "Склади мелодію", "Стан приставки", "Розкажи жарт", "Цікавий факт", "Загадай загадку", "Що подивитись?", "Порада на сьогодні",
+  "Написати...", "Зроби гру", "Розумніший ШІ", "Намалюй щось", "Склади мелодію", "Стан приставки", "Розкажи жарт", "Цікавий факт", "Загадай загадку", "Що подивитись?", "Порада на сьогодні",
   "Ідея для ESP32", "Вигадай історію", "Навчи мене чогось", "Say it in English"};
 static const char* const IDEA_ASK[] = {
-  "", "Придумай і напиши маленьку цікаву гру для цієї приставки", "Намалюй щось гарне на весь екран", "Склади веселу мелодію для бузера, нот на 40", "Перевір диск, пам'ять і батарею приставки", "Розкажи один короткий смішний жарт", "Розкажи один дивовижний факт, про який мало хто знає", "Загадай мені загадку, а відповідь скажеш потім",
+  "", "Придумай і напиши маленьку цікаву гру для цієї приставки", "", "Намалюй щось гарне на весь екран", "Склади веселу мелодію для бузера, нот на 40", "Перевір диск, пам'ять і батарею приставки", "Розкажи один короткий смішний жарт", "Розкажи один дивовижний факт, про який мало хто знає", "Загадай мені загадку, а відповідь скажеш потім",
   "Порадь один фільм і один серіал на вечір, коротко чому", "Дай одну корисну пораду на сьогодні", "Придумай цікавий проєкт на ESP32 для вихідних: що зробити і з чого",
   "Вигадай дуже коротку пригодницьку історію", "Навчи мене чогось корисного за одну хвилину", "Give me one useful English phrase with a translation to Ukrainian"};
 static const int IDEAS_N = sizeof IDEAS / sizeof IDEAS[0];
@@ -471,20 +472,42 @@ static void keysItem(int i, int y, bool, void*) {
   uiRowName(y, 12, name, right);
 }
 
+// Як дістати ключ: QR сторінки сервісу, далі QR веб-меню, куди його вставити з телефона. Набирати 40 знаків хрестовиною ніхто не захоче
+static const char* const KEY_URL[NK] = {"https://console.groq.com/keys", "https://aistudio.google.com/apikey", "https://console.mistral.ai", "https://enter.pollinations.ai", "https://openrouter.ai/keys", "https://platform.claude.com"};
+static int howTo = -1, howPage = 0; static float howA = 0; void uiQr(const char* data, int x0, int y0, int maxPx, float reveal); int uiQrSize(const char* data, int maxPx);
+static void openHow(int k) { howTo = k; howPage = 0; howA = 0; }
+static void useBotOf(AiProv p) { for (int i = 0; i < aiBotCount(); i++) if (aiBot(i).prov == p && aiBot(i).model[0]) { vs.aiBot = i; settingsSave(); char t[32]; snprintf(t, sizeof t, "%s is ready", aiBot(i).name); uiToast(t, ICON_CHAT, 2200); audioEvent(SND_TOGGLE_ON); return; } }
+static bool runHow() {                                   // true — набрати ключ просто тут
+  if (keyPressed(BTN_RIGHT) && !howPage) { howPage = 1; howA = 0; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_LEFT) && howPage) { howPage = 0; howA = 0; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_B)) { howTo = -1; audioEvent(SND_BACK); return false; }
+  if (aiHasKey(KEY_P[howTo])) { useBotOf(KEY_P[howTo]); howTo = -1; go(CHAT, -1); return false; }      // ключ щойно вставили у веб-меню
+  if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); return true; }
+  animTo(howA, 1.0f, 0.15f); const String ip = netState() == NET_CONNECTED ? netIp() : netApOn() ? netApIp() : String(); char url[40]; strlcpy(url, howPage ? (String("http://") + ip).c_str() : KEY_URL[howTo], sizeof url);
+  u8g2.clearBuffer(); u8g2.setFontMode(1); const bool none = howPage && !ip.length();
+  if (none) { u8g2.setFont(UI_FONT); uiDrawWrapped(2, 26, 58, 11, "Turn on Wi-Fi first", 0, 60); } else { const int q = uiQrSize(url, 64); uiQr(url, (64 - q) / 2, (64 - q) / 2, 64, howA); }
+  u8g2.setFont(UI_FONT); uiTextFit(68, 10, aiProvName(KEY_P[howTo]), 60); u8g2.setFont(u8g2_font_4x6_tf);
+  const char* const T[2][3] = {{"1. scan it", "2. create key", "3. copy it"}, {"4. scan it", "5. AI page", "6. paste key"}};
+  for (int i = 0; i < 3; i++) u8g2.drawStr(68, 21 + i * 8, T[howPage][i]);
+  u8g2.drawStr(68, 46, howTo == 5 ? "paid service" : "it is free"); u8g2.drawStr(68, 55, "A: type here"); u8g2.drawStr(68, 63, howPage ? "< back" : "> next"); u8g2.sendBuffer(); return false;
+}
+
 static void runKeys() {
   if (editing) {
     KbResult r = kbRun();
     if (r == KB_DONE) {
-      if (editWhat < NK) { char* s = textBuf; while (*s == ' ') s++; int n = strlen(s); while (n && s[n - 1] == ' ') s[--n] = 0; aiSetKey(KEY_P[editWhat], s); uiToast(n ? "Key saved" : "Key removed"); }
+      if (editWhat < NK) { char* s = textBuf; while (*s == ' ') s++; int n = strlen(s); while (n && s[n - 1] == ' ') s[--n] = 0; aiSetKey(KEY_P[editWhat], s); if (n) useBotOf(KEY_P[editWhat]); else uiToast("Key removed"); }
       else { strlcpy(vs.aiModel, textBuf, sizeof vs.aiModel); settingsSave(); uiToast("Saved"); }
     }
     if (r != KB_RUNNING) editing = false;
     return;
   }
+  bool typeIt = false; if (howTo >= 0) { keysL.idx = howTo; typeIt = runHow(); if (!typeIt) return; howTo = -1; }
   keysL.count = NK + 2; keysL.top = 13; keysL.rowH = 12; keysL.visible = 3;
-  uiListInput(keysL);
+  if (!typeIt) uiListInput(keysL);
   int i = keysL.idx;
-  bool a = keyPressed(BTN_A) || keyPressed(BTN_RIGHT);
+  bool a = typeIt || keyPressed(BTN_A) || keyPressed(BTN_RIGHT);
+  if (a && i < NK && !typeIt && !aiHasKey(KEY_P[i])) { audioEvent(SND_SELECT); openHow(i); return; }
   if (i == NK && (a || keyPressed(BTN_LEFT))) { vs.aiProvider = (vs.aiProvider + (keyPressed(BTN_LEFT) ? AP_COUNT - 1 : 1)) % AP_COUNT; settingsSave(); audioEvent(SND_KEY); }
   else if (a && i < NK) { String k = aiGetKey(KEY_P[i]); strlcpy(textBuf, k.c_str(), sizeof textBuf); editWhat = i; char t[24]; snprintf(t, sizeof t, "%s key", aiProvName(KEY_P[i])); kbOpen(t, textBuf, sizeof textBuf); editing = true; return; }
   else if (a) { strlcpy(textBuf, vs.aiModel, sizeof textBuf); editWhat = NK + 1; kbOpen("Model id", textBuf, sizeof vs.aiModel); editing = true; return; }
@@ -712,6 +735,8 @@ void appAiRun() {
         if (st == AI_ERROR && strstr(aiError(), "ey")) { keysL = UiList(); for (int i = 0; i < NK; i++) if (KEY_P[i] == aiBot(vs.aiBot).prov) keysL.idx = keysL.cur = i; go(KEYS, 1); return; }
         if (st == AI_ERROR && strstr(aiError(), "Wi-Fi")) { navGo(MODE_WIFI); return; }
         if (st == AI_ERROR) { shownN = 0; stick = true; aiRetry(); return; }
+        if (!aiCount() && ideaL.idx == 2) {                    // розумніший ШІ: безкоштовний ключ Gemini, а якщо він уже є — просто ввімкнути
+          audioEvent(SND_SELECT); if (aiHasKey(AP_GOOGLE)) { useBotOf(AP_GOOGLE); return; } keysL = UiList(); openHow(1); go(KEYS, 1); return; }
         if (!aiCount() && ideaL.idx) { send(IDEA_ASK[ideaL.idx]); return; }
         input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return;
       }

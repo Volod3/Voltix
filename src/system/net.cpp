@@ -121,15 +121,17 @@ static void startTime() {
   timeStarted = true;
 }
 
+static void joinSaved() {                 // під'єднатись до збереженої мережі й не здаватися
+  if (!vs.autoConnect || netSavedCount() <= 0) return;
+  SavedNet n; netSavedGet(0, n);
+  netConnect(n.ssid, n.pass);
+  keepTrying = true; retryIdx = 1;
+}
 void netBegin() {
   WiFi.persistent(false);                 // свої паролі тримаємо в NVS самі
   WiFi.onEvent(onWifiEvent);
   if (vs.apOnBoot) netApStart();
-  if (vs.autoConnect && netSavedCount() > 0) {
-    SavedNet n; netSavedGet(0, n);
-    netConnect(n.ssid, n.pass);
-    keepTrying = true; retryIdx = 1;
-  }
+  joinSaved();
 }
 
 static void retryLoop() {
@@ -207,19 +209,21 @@ void netLoop() {
   if (serverMissing() && millis() - srvT > 500) { srvT = millis(); post(OP_SERVER); }
 }
 
-void netSetRadio(bool on) {
+static void radioSet(bool on) {
   if (on == radioOn) return;
   radioOn = on;
   if (!on) { post(OP_DISC); state = NET_OFF; scanning = false; keepTrying = false; }
   else if (state == NET_OFF) state = NET_IDLE;
   modeChanged(); post(OP_MODE);
 }
+// Увімкнули Wi-Fi — одразу шукаємо збережену мережу, як при старті
+void netSetRadio(bool on) { const bool was = radioOn; radioSet(on); if (on && !was) joinSaved(); }
 bool netRadioOn() { return radioOn; }
 void netHold(bool on) { if (held == on) return; held = on; post(OP_MODE); if (on) while (busy()) delay(5); }   // ESP-NOW потребує вже готового радіо
 
 void netScanStart() {
   if (scanning) return;
-  if (!radioOn) netSetRadio(true);
+  if (!radioOn) radioSet(true);
   // 300 мс на канал (роутери шлють «маячок» раз на ~100 мс) і два проходи — ~8 с, зате бачимо майже все
   scanPass = 0; scanRetries = 0;
   post(OP_SCAN);
@@ -231,7 +235,7 @@ const NetAP* netScanResult(int i) { return (i >= 0 && i < scanCount) ? &aps[i] :
 uint32_t netScanAgeMs() { return scanCount < 0 ? 0xFFFFFFFF : millis() - scanT; }
 
 void netConnect(const char* ssid, const char* pass) {
-  if (!radioOn) netSetRadio(true);
+  if (!radioOn) radioSet(true);
   SavedNet sn;
   if (!pass && netSavedFind(ssid, sn)) pass = sn.pass;
   strlcpy(curSsid, ssid, sizeof curSsid);

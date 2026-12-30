@@ -11,7 +11,7 @@ static uint8_t txNext[1024], txShown[1024], txNow[1024];
 static volatile bool txForce = true, txPending = false;
 static uint8_t oledAddr = 0x3C;
 static SemaphoreHandle_t txLock = nullptr;
-static TaskHandle_t txTask = nullptr;
+static TaskHandle_t txTask = nullptr; static SemaphoreHandle_t txFree = nullptr;
 static uint32_t* txErrs = nullptr;
 static void (*txRecover)() = nullptr;
 
@@ -29,7 +29,7 @@ static void displayTask(void*) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     xSemaphoreTake(txLock, portMAX_DELAY);
     memcpy(txNow, txNext, 1024); bool force = txForce; txForce = false; txPending = false;
-    xSemaphoreGive(txLock);
+    xSemaphoreGive(txLock); xSemaphoreGive(txFree);
     bool fail = false;
     for (uint8_t p = 0; p < 8 && !fail; p++) {
       const uint8_t* n = txNow + p * 128; uint8_t* o = txShown + p * 128;
@@ -55,7 +55,11 @@ static void displayTask(void*) {
   }
 }
 
+bool arduboyRunning();
+uint32_t displayWaitUs = 0;                              // скільки кадр чекав на екран: це не робота процесора
 void VoltixDisplay::push(const uint8_t* frame, bool force) {
+  // Екран ще не забрав попередній кадр — чекаємо, а не затираємо його: інакше на 120 к/с кадри випадали через раз і рух смикався
+  if (txPending && !arduboyRunning()) { uint32_t t = micros(); while (txPending && micros() - t < 20000) xSemaphoreTake(txFree, pdMS_TO_TICKS(5)); displayWaitUs += micros() - t; }
   xSemaphoreTake(txLock, portMAX_DELAY);
   if (inv) for (int i = 0; i < 1024; i += 4) *(uint32_t*)(txNext + i) = ~*(const uint32_t*)(frame + i); else memcpy(txNext, frame, 1024);
   if (force) txForce = true; txPending = true;
@@ -70,7 +74,7 @@ bool VoltixDisplay::begin() {
   uint8_t a = getU8x8()->i2c_address >> 1; if (a && a < 0x78) oledAddr = a;
   if (!txTask) {
     memset(txShown, 0, 1024);
-    txLock = xSemaphoreCreateMutex(); txErrs = &errs;
+    txLock = xSemaphoreCreateMutex(); txFree = xSemaphoreCreateBinary(); txErrs = &errs;
     txRecover = [] { ::u8g2.initDisplay(); ::u8g2.setPowerSave(0); };
     xTaskCreatePinnedToCore(displayTask, "display", 3072, nullptr, 4, &txTask, 0);
   }
@@ -80,6 +84,7 @@ bool VoltixDisplay::begin() {
 #else
 bool VoltixDisplay::begin() { contrastNow = -1; return U8G2_SH1106_128X64_NONAME_F_HW_I2C::begin(); }
 void VoltixDisplay::push(const uint8_t*, bool) {}
+uint32_t displayWaitUs = 0;
 #endif
 
 void VoltixDisplay::setContrast(uint8_t v) {

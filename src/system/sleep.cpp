@@ -82,17 +82,19 @@ void powerOff(uint32_t sec) {
   goSleep(sec);
 }
 
-static bool saving = false;
+static uint8_t gear = 0; static bool saving = false; int powerForce = -1;                  // -1 — звичайно; 0/1 — перевірка з ПК (команда eco)
 bool powerSaving() { return saving; }
 uint8_t powerContrast(uint8_t v) { return saving ? (uint8_t)max(4, v * 45 / 100) : v; }
 
 void powerSaveLoop(uint32_t idleMs) {
-  static uint32_t t = 0; uint32_t now = millis(); extern void launcherPowerSample(); launcherPowerSample();
+  static uint32_t t = 0; uint32_t now = millis(); extern void batteryLoadSample(); batteryLoadSample();
   const PowerInfo& pi = powerInfo(); bool bat = pi.state == PWR_BATTERY;
+  { static PowerState was = pi.state; static uint32_t since = 0; if (pi.state != was) { if (was == PWR_BATTERY && now > 6000 && now - since > 4000 && !modeIsGame()) { extern void uiChargeShow(); uiChargeShow(); } since = now; was = pi.state; } }      // щойно під'єднали кабель
   if (now - t > 1000) {
     t = now;
     bool want = bat && (vs.powerSave == 2 || (vs.powerSave == 1 && pi.percent >= 0 && pi.percent <= (saving ? 23 : 20)));
-    if (want != saving) { saving = want; extern bool launcherSheetOpen(); if (!launcherSheetOpen()) uiToast(want ? "Power saving on" : "Power saving off", ICON_BATTERY); }
+    if (powerForce >= 0) want = powerForce;
+    if (want != saving) { saving = want; if (currentMode != MODE_BATTERY_INFO && bat) uiToast(want ? "Power saving on" : "Power saving off", ICON_BATTERY); }
     // автовимкнення: лише від акумулятора і лише коли справді нічого не відбувається
     static const uint8_t MIN[5] = {0, 5, 10, 30, 60};
     uint32_t lim = MIN[vs.autoOff > 4 ? 0 : vs.autoOff] * 60000UL;
@@ -103,7 +105,14 @@ void powerSaveLoop(uint32_t idleMs) {
   if (pi.meter && bat && pi.mA > 200) { if (!hogSince) hogSince = now; } else hogSince = 0;
   if (bat && pi.mA < 170) hogArmed = true;
   if (vs.hogWarn && hogArmed && hogSince && now - hogSince > 2500 && (!hogLast || now - hogLast > 120000)) { hogArmed = false; hogLast = now; uiHogShow(pi.mAavg > 200 ? pi.mAavg : pi.mA); }
-  // меню і програми однаково плавні й на 80 МГц; повна швидкість — іграм, відео, мережі
+  // у спокої досить 80 МГц; торкнулись кнопки — на мить повна швидкість, щоб переходи були рівні; повна — іграм, відео, мережі
   bool heavy = modeIsGame() || arduboyRunning() || audioWavPlaying() || netRadioOn();
-  cpuSpeed(saving && !heavy ? 80 : 240);
+  static const uint8_t MHZ[3] = {80, 160, 240};
+  cpuSpeed(saving && !heavy && idleMs > 800 ? MHZ[gear] : 240);
+}
+// Скільки тривала робота кадру: не вміщається у 60 к/с — додаємо швидкості, вільно з запасом — скидаємо
+void powerFrame(float ms) {
+  static float avg = 0; static uint32_t t = 0; if (!saving) { gear = 0; return; }
+  avg += (ms - avg) * 0.15f; if (millis() - t < 400) return;
+  if (avg > 12 && gear < 2) { gear++; t = millis(); } else if (gear && avg * (gear == 2 ? 1.5f : 2.0f) < 10) { gear--; t = millis(); }
 }

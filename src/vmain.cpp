@@ -324,7 +324,7 @@ bool inCalibrationMenu = false;
 
 // Єдиний список ігрових екранів: нову гру дописуйте тут і в navParent()
 bool modeIsGame() {
- switch (currentMode) { case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID: case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: return true; default: return false; }
+ switch (currentMode) { case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID: case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BLOCKS: case MODE_2048: return true; default: return false; }
 }
 bool isGameMode() {
  return modeIsGame();
@@ -1000,6 +1000,8 @@ static unsigned long ssGetTimeout() {
 
   uint8_t sec = ssTimeoutSec;
   if (sec == 0) return 0xFFFFFFFFUL;
+  // де читають або чекають на відповідь, заставка за 15 с лише заважає
+  switch (currentMode) { case MODE_AI: case MODE_TERMINAL: case MODE_NOTES: case MODE_FILES: case MODE_FILES_VIEW: case MODE_INTERNET: case MODE_QR: case MODE_RECORDER: if (sec < 60) sec = 60; break; default: break; }
   return (unsigned long)sec * 1000UL;
 }
 
@@ -1035,15 +1037,15 @@ static void ssDraw() {
 }
 
 // Анімація входу в заставку: поточний кадр стискається по вертикалі в лінію, лінія — в точку
-static void ssTvOff() {
-  if (vs.animSpeed == 3) return;
+static bool ssTvOff() {                                   // false — натиснули кнопку: екран одразу повертається
+  if (vs.animSpeed == 3) return true;
   static uint8_t src[1024];
   memcpy(src, u8g2.getBufferPtr(), 1024);
   uint32_t t0 = millis();
   for (;;) {
     float t = (millis() - t0) / 420.0f;
     if (t >= 1) break;
-    esp_task_wdt_reset();
+    esp_task_wdt_reset(); if (ssAnyButton()) return false;
     u8g2.clearBuffer();
     if (t < 0.55f) {
       float k = 1 - easeInOutQuad(t / 0.55f);            // 1 → 0: висота
@@ -1063,6 +1065,7 @@ static void ssTvOff() {
     u8g2.sendBuffer();
     delay(5);
   }
+  return true;
 }
 
 void sysScreenOffAnim() { u8g2.setContrast(displayBrightness); ssTvOff(); u8g2.clearBuffer(); u8g2.sendBuffer(); }
@@ -1086,10 +1089,10 @@ static bool ssHandle() {
 
   // Активуємо скрінсейвер
   if (!ssActive && idle >= timeout) {
+    buzOff(); // глушимо буззер при вході в режим очікування
+    if (!ssTvOff()) { ssResetActivity(); u8g2.setContrast(displayBrightness); return false; }
     ssActive = true;
     ssWakeDebounce = false;
-    buzOff(); // глушимо буззер при вході в режим очікування
-    ssTvOff();  // «вимкнення старого телевізора»: екран стискається в лінію, потім у точку
     u8g2.setInvert(false); // вимикаємо інверсію на час сну
 #if CFG_USE_NEOPIXEL
     strip.setBrightness(0); strip.setPixelColor(0,0); strip.show();
@@ -1938,16 +1941,20 @@ void timerService(); void batteryService();
 // Усе, що має жити завжди: мережа, Bluetooth, живлення, збереження. Викликається і з вікон,
 // які чекають на відповідь (uiConfirm, uiMessage), — веб-пульт і клавіатура там теж працюють.
 void systemLoop() {
+ jankMark(nullptr);
  netLoop();          // Wi-Fi, точка доступу, веб-сервер
+ jankMark("network");
  bhLoop();           // Bluetooth-клавіатура / миша → кнопки
- powerLoop();
- settingsLoop();
+ jankMark("bluetooth");
+ powerLoop(); jankMark("power");
+ settingsLoop(); jankMark("saving settings");
  usbConsoleLoop();   // керування з ПК по USB
+ jankMark(nullptr);
  esp_task_wdt_reset();
 }
 
 void loop() {
- UiGuard guard;
+ UiGuard guard; jankMark("waiting for the web page");
  uint32_t frameUs = micros();
  uiFrameBegin();
  crashTrack();
@@ -1957,15 +1964,17 @@ void loop() {
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
 { extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); }
+ jankMark("background apps");
  timerService();     // таймер іде у фоні і сам відкриває сигнал
  batteryService();   // історія напруги для екрана батареї
  updateChipTemp(); // оновлює кеш температури раз на 10с, без delay()
 
+ jankMark("timer, battery");
  // ── Скрінсейвер ───────────────────────────────────────────────────────────
  if (ssAnyButton()) ssResetActivity();
  { static uint32_t pass = 0; if (millis() - pass > 1000 && !ssActive) ssResetActivity(); pass = millis(); }   // щойно було вікно або довга робота (видалення, копіювання): заставка не має вискочити одразу після них
  powerSaveLoop(millis() - ssLastActivity);
- bool _ssActive = ssHandle();
+ bool _ssActive = ssHandle(); jankMark("screen saver");
  if (webMsgActive) {
  if (ssAnyButton()) { webMsgActive = false; keyConsumeAll(); }
  esp_task_wdt_reset(); delay(10); return;
@@ -2089,6 +2098,8 @@ void loop() {
  case MODE_NOTES: { extern void appNotesRun(); applyMenuLed(); appNotesRun(); break; }
  case MODE_QR: { extern void appQrRun(); applyMenuLed(); appQrRun(); break; }
 #if HAS_PSRAM
+ case MODE_BLOCKS: { extern void gameBlocksReset(), gameBlocksRun(); if (gNeedReset) { gameBlocksReset(); gNeedReset = false; } applyMenuLed(); gameBlocksRun(); break; }
+ case MODE_2048: { extern void game2048Reset(), game2048Run(); if (gNeedReset) { game2048Reset(); gNeedReset = false; } applyMenuLed(); game2048Run(); break; }
  case MODE_TOYS: { extern void appToysRun(); appToysRun(); break; }
 #endif
  case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }
@@ -2120,7 +2131,7 @@ void loop() {
  strip.show();
 #endif
  applyBuiltinLed(); // D2 строго за builtinLedEnabled — завжди
- usbFrameStat((micros() - frameUs) / 1000.0f);
+ { extern uint32_t displayWaitUs; void powerFrame(float); const uint32_t all = micros() - frameUs; const float ms = (all - min(all, displayWaitUs)) / 1000.0f; displayWaitUs = 0; jankMark("screen"); usbFrameStat(ms); powerFrame(ms); }
  // Ці ігри рахують рух «на кадр», тож крок задає обмежувач. Pong і Hopper мають власний фіксований крок
  frameLimiter();   // усі ігри рахують час самі: частота кадрів швидкості не міняє
 }
