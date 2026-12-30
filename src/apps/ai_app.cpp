@@ -434,7 +434,7 @@ static void drawPick() {
   u8g2.setMaxClipWindow();
   u8g2.setFont(u8g2_font_4x6_tf);
   bool ok = aiHasKey(b.prov); char s[40];
-  if (ok) strlcpy(s, aiNeedsKey(b.prov) ? "key saved, ready" : b.by, sizeof s); else snprintf(s, sizeof s, b.prov == AP_CLAUDE ? "needs a paid %s key" : "needs a free %s key", aiProvName(b.prov));
+  if (ok) strlcpy(s, aiNeedsKey(b.prov) ? "key saved, ready" : b.by, sizeof s); else snprintf(s, sizeof s, aiPaid(b.prov) ? "needs a paid %s key" : "needs a free %s key", aiProvName(b.prov));
   uiCenterStr(63, s);
 }
 
@@ -457,9 +457,9 @@ static void runPick() {
 }
 
 // ═══════════════════════════ Ключі й налаштування ═══════════════════════════
-#define NK 6
-static const AiProv KEY_P[NK] = {AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_POLL, AP_OPENROUTER, AP_CLAUDE};
-static const char* const KEY_FOR[NK] = {"ChatGPT, Llama, Qwen", "Gemini", "Mistral", "DeepSeek", "for Custom", "Claude: paid, writes best code"};
+#define NK 7
+static const AiProv KEY_P[NK] = {AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_POLL, AP_OPENROUTER, AP_CLAUDE, AP_OPENAI};
+static const char* const KEY_FOR[NK] = {"GPT-OSS, Qwen, voice: free", "Gemini: free", "Mistral: free", "DeepSeek: paid", "GLM: free, 50 a day", "Claude: paid, writes best code", "ChatGPT: paid, real GPT"};
 static void keysItem(int i, int y, bool, void*) {
   const char* name; const char* v; char b[24];
   if (i < NK) {
@@ -473,7 +473,7 @@ static void keysItem(int i, int y, bool, void*) {
 }
 
 // Як дістати ключ: QR сторінки сервісу, далі QR веб-меню, куди його вставити з телефона. Набирати 40 знаків хрестовиною ніхто не захоче
-static const char* const KEY_URL[NK] = {"https://console.groq.com/keys", "https://aistudio.google.com/apikey", "https://console.mistral.ai", "https://enter.pollinations.ai", "https://openrouter.ai/keys", "https://platform.claude.com"};
+static const char* const KEY_URL[NK] = {"https://console.groq.com/keys", "https://aistudio.google.com/apikey", "https://console.mistral.ai", "https://enter.pollinations.ai", "https://openrouter.ai/keys", "https://platform.claude.com", "https://platform.openai.com/api-keys"};
 static int howTo = -1, howPage = 0; static float howA = 0; void uiQr(const char* data, int x0, int y0, int maxPx, float reveal); int uiQrSize(const char* data, int maxPx);
 static void openHow(int k) { howTo = k; howPage = 0; howA = 0; }
 static void useBotOf(AiProv p) { for (int i = 0; i < aiBotCount(); i++) if (aiBot(i).prov == p && aiBot(i).model[0]) { vs.aiBot = i; settingsSave(); char t[32]; snprintf(t, sizeof t, "%s is ready", aiBot(i).name); uiToast(t, ICON_CHAT, 2200); audioEvent(SND_TOGGLE_ON); return; } }
@@ -489,7 +489,7 @@ static bool runHow() {                                   // true — набра�
   u8g2.setFont(UI_FONT); uiTextFit(68, 10, aiProvName(KEY_P[howTo]), 60); u8g2.setFont(u8g2_font_4x6_tf);
   const char* const T[2][3] = {{"1. scan it", "2. create key", "3. copy it"}, {"4. scan it", "5. AI page", "6. paste key"}};
   for (int i = 0; i < 3; i++) u8g2.drawStr(68, 21 + i * 8, T[howPage][i]);
-  u8g2.drawStr(68, 46, howTo == 5 ? "paid service" : "it is free"); u8g2.drawStr(68, 55, "A: type here"); u8g2.drawStr(68, 63, howPage ? "< back" : "> next"); u8g2.sendBuffer(); return false;
+  u8g2.drawStr(68, 46, aiPaid(KEY_P[howTo]) ? "paid service" : "it is free"); u8g2.drawStr(68, 55, "A: type here"); u8g2.drawStr(68, 63, howPage ? "< back" : "> next"); u8g2.sendBuffer(); return false;
 }
 
 static void runKeys() {

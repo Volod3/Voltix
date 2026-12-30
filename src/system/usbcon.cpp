@@ -33,7 +33,7 @@ void usbFrameStat(float ms) { frameSumMs += ms; frameN++; if (ms > frameMaxMs) f
 
 // Самописець пригальмовувань: що саме затримало кадр довше ніж на 30 мс (команда jank)
 static struct { uint32_t at; uint16_t ms; uint8_t mode; const char* what; } jk[32]; static uint32_t jkN = 0, jkT = 0;
-void jankMark(const char* what) { uint32_t n = micros(); if (what && n - jkT > (*what == 'w' ? 50000 : 30000)) jk[jkN++ % 32] = {millis(), (uint16_t)min(65535u, (unsigned)((n - jkT) / 1000)), (uint8_t)currentMode, what}; jkT = n; }
+void jankMark(const char* what) { uint32_t n = micros(); if (what && jkT && n - jkT > (*what == 'w' ? 50000 : 30000)) jk[jkN++ % 32] = {millis(), (uint16_t)min(65535u, (unsigned)((n - jkT) / 1000)), (uint8_t)currentMode, what}; jkT = n; }
 void jankIntro(uint32_t ms, uint32_t at) { jk[jkN++ % 32] = {at, (uint16_t)ms, (uint8_t)currentMode, "intro"}; }
 // Чи справді пін буззера пищить: грає тон і рахує фронти на самому піні. buz [вихід 0..2] [номер EXP 1..5]
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
@@ -207,6 +207,7 @@ static void run(char* s) {
   else if (!strcmp(s, "mkdir")) { Serial.println(LittleFS.mkdir(arg) ? "ok" : "failed"); fsInvalidate(); }
   else if (!strcmp(s, "get")) getFile(arg);
   else if (!strcmp(s, "put")) { char* z = strrchr(arg, ' '); if (z) { *z++ = 0; putFile(arg, strtoul(z, nullptr, 10)); uiPauseSkip(); } }
+  else if (!strcmp(s, "wifi") && !*arg) Serial.printf("%s\n", netState() == NET_CONNECTED ? netIp().c_str() : "not connected");      // без назви мережі — лише стан: раніше скидало з'єднання
   else if (!strcmp(s, "wifi")) { char* p = strchr(arg, '|'); if (p) *p++ = 0; netConnect(arg, p ? p : nullptr); }
   else if (!strcmp(s, "crash")) crashInfo();
   else if (!strcmp(s, "bench")) bench();

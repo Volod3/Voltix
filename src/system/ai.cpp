@@ -15,14 +15,15 @@ static char err[96] = "";
 
 static const AiBot BOTS[] = {
   {"Assistant", "free, no key needed",  ICON_BOT,      LOGO_BOT,      AP_FREE,    "openai", false},
-  {"ChatGPT",   "OpenAI, Groq key",     ICON_GPT,      LOGO_GPT,      AP_GROQ,    "openai/gpt-oss-120b", false},
+  {"GPT-OSS",   "open GPT, Groq key",   ICON_GPT,      LOGO_GPT,      AP_GROQ,    "openai/gpt-oss-120b", false},
   {"Gemini",    "Google key",           ICON_GEMINI,   LOGO_GEMINI,   AP_GOOGLE,  "gemini-flash-latest", true},
-  {"DeepSeek",  "Pollinations key",     ICON_DEEPSEEK, LOGO_DEEPSEEK, AP_POLL,    "deepseek", false},
-  {"Llama",     "Meta, Groq key",       ICON_LLAMA,    LOGO_LLAMA,    AP_GROQ,    "llama-3.3-70b-versatile", false},
+  {"DeepSeek",  "Pollinations, paid",   ICON_DEEPSEEK, LOGO_DEEPSEEK, AP_POLL,    "deepseek", false},
+  {"ChatGPT",   "real GPT, paid key",   ICON_GPT,      LOGO_GPT,      AP_OPENAI,  "gpt-6-luna", true},              // тут була Llama: Groq вимкнув її 16.08.2026. Номери асистентів збережені в налаштуваннях, тож нові — лише в кінець
   {"Mistral",   "Mistral key",          ICON_MISTRAL,  LOGO_MISTRAL,  AP_MISTRAL, "mistral-small-latest", true},
   {"Qwen",      "Alibaba, Groq key",    ICON_QWEN,     LOGO_QWEN,     AP_GROQ,    "qwen/qwen3.8-27b", true},
   {"Custom",    "your service + model", ICON_CHAT,     LOGO_CUSTOM,     AP_POLL,    "", true},
   {"Claude",    "strongest, paid key",  ICON_CLAUDE,   LOGO_CLAUDE,   AP_CLAUDE,  "claude-opus-5-6", true},
+  {"GLM",       "Z.ai, OpenRouter key", ICON_CHAT,     LOGO_CUSTOM,   AP_OPENROUTER, "~z-ai/glm-latest:free", false},
 };
 int aiBotCount() { return sizeof BOTS / sizeof BOTS[0]; }
 const AiBot& aiBot(int i) { return BOTS[constrain(i, 0, aiBotCount() - 1)]; }
@@ -36,10 +37,12 @@ static const Prov PROV[AP_COUNT] = {
   {"Mistral",      "/ai/mistral.key",      "console.mistral.ai",    "api.mistral.ai", "/v1/chat/completions"},
   {"Free",         "",                     "no key needed",         "text.pollinations.ai", "/openai"},
   {"Claude",       "/ai/claude.key",       "platform.claude.com",   "api.anthropic.com", "/v1/messages"},
+  {"OpenAI",       "/ai/openai.key",       "platform.openai.com",   "api.openai.com", "/v1/chat/completions"},
 };
 const char* aiProvName(AiProv p) { return PROV[p % AP_COUNT].name; }
 const char* aiProvKeyHint(AiProv p) { return PROV[p % AP_COUNT].hint; }
 bool aiNeedsKey(AiProv p) { return p != AP_FREE; }
+bool aiPaid(AiProv p) { return p == AP_CLAUDE || p == AP_OPENAI || p == AP_POLL; }
 
 // ── Ключі ────────────────────────────────────────────────────────────────────
 static uint8_t keyKnown = 0, keyHas = 0;                 // біт на сервіс: раніше кожен кадр списку читав файли ключів
@@ -442,7 +445,7 @@ static const char* askLang() {
   return ru ? "Russian" : cyr ? "Ukrainian" : nullptr;
 }
 static void addFile(String& s, const char* path) { File f = LittleFS.open(path); if (f && f.size() < AI_TEXT) { char c[257]; int n; while ((n = f.read((uint8_t*)c, 256)) > 0) { c[n] = 0; s += c; } } }
-static int tokensFor(AiProv p) { return p == AP_CLAUDE || p == AP_GOOGLE ? 16000 : p == AP_FREE || p == AP_POLL ? 2600 : p == AP_GROQ ? 4000 : 6000; }      // у Gemini і Claude сюди входять і роздуми
+static int tokensFor(AiProv p) { return p == AP_CLAUDE || p == AP_GOOGLE || p == AP_OPENAI ? 16000 : p == AP_FREE || p == AP_POLL ? 2600 : p == AP_GROQ ? 4000 : 6000; }      // у Gemini, GPT і Claude сюди входять і роздуми
 #if HAS_PSRAM
 // Зразок за жанром: лише коли просять щось створити. Слова шукаємо від початку слова, великі літери — і кирилиця теж — без різниці
 static bool hasWord(const char* t, const char* w, size_t n) { for (const char* p = t; (p = strchr(p, *w)); p++) if (!strncmp(p, w, n) && (p == t || !((uint8_t)p[-1] >= 0x80 || isalnum((uint8_t)p[-1])))) return true; return false; }
@@ -464,7 +467,7 @@ static const char* sampleFor(const char* q) {
 static bool buildBody(Job& j) {
   const bool cl = j.prov == AP_CLAUDE;
   Out o; char b[160]; const auto& sty = STYLE[vs.aiStyle > 2 ? 0 : vs.aiStyle];
-  o.raw("{\"model\":"); o.str(curModel()); snprintf(b, sizeof b, ",\"stream\":true,\"max_tokens\":%d,", vs.aiAgent && HAS_PSRAM ? tokensFor(j.prov) : cl ? 4000 : sty.tokens + (j.prov == AP_GOOGLE ? 2000 : 200)); o.raw(b);
+  o.raw("{\"model\":"); o.str(curModel()); snprintf(b, sizeof b, ",\"stream\":true,\"%s\":%d,", j.prov == AP_OPENAI ? "max_completion_tokens" : "max_tokens", vs.aiAgent && HAS_PSRAM ? tokensFor(j.prov) : cl ? 4000 : sty.tokens + (j.prov == AP_GOOGLE || j.prov == AP_OPENAI ? 2000 : 200)); o.raw(b);
   o.raw(cl ? "\"output_config\":{\"effort\":\"medium\"},\"fallbacks\":\"default\",\"system\":" : "\"messages\":[{\"role\":\"system\",\"content\":");
   String sys = "You are a friendly assistant inside GameOS, an OS for a tiny handheld console with a 128x64 screen. ";
   const bool agent = vs.aiAgent && HAS_PSRAM;
@@ -510,7 +513,7 @@ static bool buildBody(Job& j) {
     if (i == lastPic) {
       const char* e = strchr(tx, ']'); String p = String(tx + 5).substring(0, e ? e - tx - 5 : 0);
       if (eyes) loadPic(p.c_str(), pic);
-      else { uint8_t* fb = extIs(p.c_str(), ".vxi") ? (uint8_t*)bigAlloc(1024) : nullptr; if (fb && vxiFrame(p.c_str(), fb)) { s += "\nThe picture as text, one character is 2x2 pixels:\n"; frameText(fb, s); } else s += "\n(you cannot see pictures: tell the user to choose Gemini, Qwen, Mistral or Claude in the chat menu)"; free(fb); }
+      else { uint8_t* fb = extIs(p.c_str(), ".vxi") ? (uint8_t*)bigAlloc(1024) : nullptr; if (fb && vxiFrame(p.c_str(), fb)) { s += "\nThe picture as text, one character is 2x2 pixels:\n"; frameText(fb, s); } else s += "\n(you cannot see pictures: tell the user to choose Gemini, Qwen, Mistral, ChatGPT or Claude in the chat menu)"; free(fb); }
     }
     if (last && m.tool && haveShots && eyes && !pic.d) framesPng(shots, 2, pic);
     if (user && !last) { int q = i + 1; while (q < nMsg - 1 && !at(curChat, q).me && !at(curChat, q).tool && at(curChat, q + 1).tool && (strstr(at(curChat, q).text, "[app: ") || strstr(at(curChat, q).text, "did not fit)") || strstr(at(curChat, q).text, "[picture: ") || strstr(at(curChat, q).text, "[music: "))) q++; if (at(curChat, q).me || at(curChat, q).tool) continue; }      // далі знову користувач: одне повідомлення
@@ -642,9 +645,9 @@ static void work(Job* j) {
       case 401: case 403: strcpy(e, "Wrong key: check Keys"); break;
       case 402: if (j->prov == AP_FREE && retryS >= 120) snprintf(e, sizeof e, "Free limit is used up. Wait %d h or add a free key", (retryS + 3599) / 3600); else strcpy(e, j->prov == AP_FREE ? "Free AI: 1 answer per 45 s, wait" : "No credits left on this key"); break;
       case 451: strcpy(e, "The AI declined to answer this"); break;
-      case 413: strcpy(e, "The picture is too big"); break;
+      case 413: strcpy(e, j->prov == AP_GROQ ? "Too long for free Groq: start a new chat" : "The picture is too big"); break;
       case 404: case 400: strlcpy(e, why[0] ? why : "Model is not available", sizeof e); break;
-      case 429: strcpy(e, "Too many requests, wait a bit"); break;
+      case 429: strcpy(e, j->prov == AP_OPENAI && strstr(why, "quota") ? "No money on the OpenAI account" : "Limit of this key reached: wait or change assistant"); break;
       case -1: strcpy(e, "Can't reach the server"); break;
       case -3: strcpy(e, "Not enough memory"); break;
       default: if (code < 0) strcpy(e, "Connection was lost"); else snprintf(e, sizeof e, "Server error %d", code);
@@ -705,7 +708,7 @@ static void askNow() {
   err[0] = 0; workFail = workDone = stopReq = false;
   AiProv p = curProv();
   auto no = [](const char* e) { strlcpy(err, e, sizeof err); st = AI_ERROR; };
-  if (aiNeedsKey(p) && !aiHasKey(p)) return no(curProv() == AP_CLAUDE ? "Paid key needed: open Keys" : "Free key needed: open Keys");
+  if (aiNeedsKey(p) && !aiHasKey(p)) return no(aiPaid(curProv()) ? "Paid key needed: open Keys" : "Free key needed: open Keys");
   if (WiFi.status() != WL_CONNECTED) return no("Connect to Wi-Fi first");
   if (!liveInit()) return no("Not enough memory");
 #if !HAS_PSRAM
@@ -750,7 +753,7 @@ extern "C" void emu_ai_answer(const char* text, const char* error) { if (extSt !
 extern "C" int emu_ai_body(char* out, int n) { Job j{curProv(), nullptr, 0, ""}; if (!buildBody(j)) return 0; int k = min(n, (int)j.len); memcpy(out, j.body, k); free(j.body); return j.len; }      // тіло справжнього запиту — для перевірки
 static void askNow() {
   err[0] = 0; workFail = workDone = stopReq = false; liveInit(); st = AI_BUSY; askT = millis();
-  if (aiNeedsKey(curProv()) && !aiHasKey(curProv())) { strlcpy(err, curProv() == AP_CLAUDE ? "Paid key needed: open Keys" : "Free key needed: open Keys", sizeof err); st = AI_ERROR; return; }
+  if (aiNeedsKey(curProv()) && !aiHasKey(curProv())) { strlcpy(err, aiPaid(curProv()) ? "Paid key needed: open Keys" : "Free key needed: open Keys", sizeof err); st = AI_ERROR; return; }
   if (ext) { fake[0] = 0; extSt = 1; return; }
   const char* q = nMsg ? at(curChat, nMsg - 1).text : "";
   if (strstr(q, "TEST FAILED")) { strcpy(fake, "Знайшов помилку: забув задати швидкість.\n<<<<<<< SEARCH\n  by = by + speed * dt\n=======\n  by = by + (40 + n * 4) * dt\n>>>>>>> REPLACE"); return; }

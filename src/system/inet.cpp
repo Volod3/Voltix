@@ -44,11 +44,21 @@ static bool connSweep() {                                    // закрити �
   for (Conn* c : conns) if (c && !c->busy && c->key.length()) { if (netState() != NET_CONNECTED || millis() - c->used > CONN_IDLE) connClose(*c); else open = true; }
   xSemaphoreGive(connMx); return open;
 }
-volatile uint32_t inetGot = 0;
+volatile uint32_t inetGot = 0, inetGotT = 0; volatile bool inetAbort = false;      // скільки приїхало, коли приїхало востаннє, «кинь завантаження гри»
 #if HAS_PSRAM
 #include <StreamString.h>
 struct CountStr : StreamString { size_t write(const uint8_t* b, size_t n) override { inetGot = inetGot + n; return StreamString::write(b, n); } size_t write(uint8_t c) override { return write(&c, 1); } };      // рахує, скільки вже приїхало
 #endif
+// HTTPClient бере захищену відповідь по одному байту (Stream::readBytes) — виходило 4 КБ/с. Коли довжина відома, читаємо цілими блоками
+static bool readAll(HTTPClient& h, String& out, bool count, uint32_t timeoutMs) {
+  const size_t n = h.getSize(), B = 2048; WiFiClient* s = h.getStreamPtr(); uint8_t* b = s && out.reserve(n) ? (uint8_t*)malloc(B) : nullptr; if (!b) return false;
+  if (count) inetGot = 0; uint32_t t = millis();
+  while (out.length() < n && millis() - t < timeoutMs && !(count && inetAbort)) {
+    const int k = s->available() > 0 ? s->read(b, min(B, n - out.length())) : 0;
+    if (k > 0) { if (!out.concat((const char*)b, k)) break; t = millis(); if (count) { inetGot = out.length(); inetGotT = t; } } else if (!s->connected()) break; else vTaskDelay(1);
+  }
+  free(b); return out.length() == n;
+}
 // Один запит. limit — найбільша відповідь у байтах; -100 — відповідь завелика, -101 — погана адреса
 static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String* post, const char* type, size_t limit, const char* agent) {
   const bool https = !strncmp(url, "https", 5); int code = -1;
@@ -58,7 +68,7 @@ static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String
     HTTPClient& h = c->http; h.setReuse(true); if (!(https ? h.begin(c->tls, url) : h.begin(c->plain, url))) { connClose(*c); connPut(c); return -101; }
     h.setTimeout(timeoutMs); h.setConnectTimeout(timeoutMs); h.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); h.setUserAgent(agent); if (post && post->length()) h.addHeader("Content-Type", type);
     uint32_t t0 = millis(); code = post && post->length() ? h.POST((uint8_t*)post->c_str(), post->length()) : h.GET(); const bool got = code > 0; if (got && h.getSize() > (int)limit) { code = -100; }
-    else if (code == 200 || (post && post->length() && code > 200 && code < 300)) { if (limit == 128 * 1024) { CountStr s; inetGot = 0; if (h.getSize() > 0) s.reserve(h.getSize()); h.writeToStream(&s); out = std::move(static_cast<String&>(s)); } else out = h.getString(); if (out.length() > limit) { out = String(); code = -100; } }
+    else if (code == 200 || (post && post->length() && code > 200 && code < 300)) { if (h.getSize() > 0) { if (!readAll(h, out, limit == 128 * 1024, timeoutMs)) { out = String(); code = -11; } } else if (limit == 128 * 1024) { CountStr s; inetGot = 0; h.writeToStream(&s); out = std::move(static_cast<String&>(s)); } else out = h.getString(); if (out.length() > limit) { out = String(); code = -100; } }
     log_i("[inet] %s %d, %u B, %u ms%s", c->key.c_str(), code, out.length(), (unsigned)(millis() - t0), warm ? ", same connection" : "");
     if (code == 200) h.end(); else connClose(*c); connPut(c); if (got || netState() != NET_CONNECTED) return code;
     if (post && post->length() && !(warm && millis() - t0 < 1500)) return code;      // надсилання повторюємо лише тоді, коли сервер сам закрив старе з'єднання
@@ -255,7 +265,7 @@ static void jobFetch(InetJob j) {
   String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP];
 #if HAS_PSRAM
   String& post = fPost[j - IJ_APP]; const bool sends = post.length(); int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), (j == IJ_SHOP ? 128 : 48) * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); char e[24];
-  if (j == IJ_SHOP && (code < 0 || code >= 403) && code != 404 && code != -100 && !strncmp(url.c_str(), "https://raw.githubusercontent.com/", 34)) {      // GitHub мовчить — той самий файл є в jsDelivr: /хто/що/гілка/шлях → gh/хто/що@гілка/шлях
+  if (j == IJ_SHOP && !inetAbort && (code < 0 || code >= 403) && code != 404 && code != -100 && !strncmp(url.c_str(), "https://raw.githubusercontent.com/", 34)) {      // GitHub мовчить — той самий файл є в jsDelivr: /хто/що/гілка/шлях → gh/хто/що@гілка/шлях
     const char* p = url.c_str() + 34; const char* a = strchr(p, '/'); const char* b = a ? strchr(a + 1, '/') : nullptr;
     if (b) { String m = "https://cdn.jsdelivr.net/gh/"; m.concat(p, b - p); m += '@'; m += b + 1; code = httpDo(m.c_str(), body, 10000, nullptr, "", 128 * 1024, "GameOS/" VOLTIX_VERSION); }
   }
@@ -326,6 +336,9 @@ void inetRequest(InetJob j) {
 
 InetStatus inetStatus(InetJob j) {
   if (j >= IJ_COUNT) return IS_IDLE;
+#if HAS_PSRAM
+  if (j == IJ_SHOP && status[j] == IS_BUSY && millis() - inetGotT < 20000) return IS_BUSY;      // гра ще тече: на слабкому Wi-Fi 100 КБ ідуть довше за 40 с
+#endif
   if (status[j] == IS_BUSY && millis() - startT[j] > 40000) setErr(j, "Timed out");   // нескінченне завантаження неможливе
   return status[j];
 }

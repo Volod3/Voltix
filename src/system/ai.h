@@ -1,8 +1,8 @@
 // GameOS — чат зі штучним інтелектом
 // ──────────────────────────────────────────────────────────────────────────────
 // Асистент «Assistant» працює одразу, без ключа й реєстрації (Pollinations, відкрита модель).
-// Решта — з безкоштовним ключем: ChatGPT, Llama і Qwen (один ключ Groq на всіх), Gemini (Google),
-// Mistral, DeepSeek (Pollinations). Ключі: Keys у чаті або файли /ai/<сервіс>.key через веб-меню.
+// З безкоштовним ключем: GPT-OSS і Qwen (один ключ Groq), Gemini (Google), Mistral, GLM (OpenRouter).
+// З платним: ChatGPT (OpenAI), Claude, DeepSeek (Pollinations). Ключі: Keys у чаті або файли /ai/<сервіс>.key через веб-меню.
 //
 // Як влаштовано: запит іде у фоновій задачі, відповідь приходить потоком — слова з'являються, щойно
 // ШІ їх написав. Задача складає текст у свій буфер, а в розмову його переносить головний потік
@@ -14,7 +14,7 @@
 enum AiState : uint8_t { AI_IDLE, AI_BUSY, AI_DONE, AI_ERROR };
 struct AiMsg { bool me; uint8_t bot; uint32_t t; const char* text; bool tool; };   // t — коли з'явилось (для анімації)
 
-enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_FREE, AP_CLAUDE, AP_COUNT };
+enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_FREE, AP_CLAUDE, AP_OPENAI, AP_COUNT };
 struct AiBot { const char* name; const char* by; const uint8_t* logo; const uint8_t* big; AiProv prov; const char* model; bool eyes; };   // eyes — розуміє картинки; logo 16×16, big 32×32
 
 #if HAS_PSRAM
@@ -32,6 +32,7 @@ const AiBot& aiBot(int i);
 const char* aiProvName(AiProv p);
 const char* aiProvKeyHint(AiProv p);   // де взяти безкоштовний ключ
 bool aiNeedsKey(AiProv p);
+bool aiPaid(AiProv p);                 // сервіс працює лише з грошима на рахунку
 bool aiHasKey(AiProv p);               // є ключ або він не потрібен (швидко — з кешу)
 void aiSetKey(AiProv p, const char* key);
 String aiGetKey(AiProv p);

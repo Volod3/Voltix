@@ -122,8 +122,8 @@ select,textarea,input[type=text],input[type=number],input[type=password],button{
 <div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="aiAdd" title="Фото або знімок">🖼️</button><input type="file" id="aiF" accept="image/*" hidden>
 <input type="text" id="aiQ" placeholder="Спитай або попроси програму…" style="flex:1;min-width:0"><button class="btn" id="aiGo">➤</button></div></div>
 <div class="card"><h2>Асистент</h2><div class="list" id="aiBots"></div></div>
-<div class="card"><h2>Ключі</h2><p class="sub">Assistant працює без ключа. Найрозумніші — <b>Gemini</b> (безкоштовний ключ Google: aistudio.google.com) і <b>Claude</b> (платний ключ: platform.claude.com). Решта — теж безкоштовні ключі.</p><div id="aiKeys"></div>
-<div class="set"><span>Сервіс для Custom</span><select id="aiProv"><option value="0">Pollinations</option><option value="1">OpenRouter</option><option value="2">Groq</option><option value="3">Google</option><option value="4">Mistral</option><option value="5">Free (без ключа)</option></select></div>
+<div class="card"><h2>Ключі</h2><p class="sub">Assistant працює без ключа. Безкоштовні ключі: <b>Google</b> (Gemini, найкращий вибір: aistudio.google.com), Groq, Mistral, OpenRouter. Платні: <b>OpenAI</b> (справжній ChatGPT: platform.openai.com), <b>Claude</b> (platform.claude.com) і Pollinations (DeepSeek).</p><div id="aiKeys"></div>
+<div class="set"><span>Сервіс для Custom</span><select id="aiProv"><option value="0">Pollinations</option><option value="1">OpenRouter</option><option value="2">Groq</option><option value="3">Google</option><option value="4">Mistral</option><option value="5">Free (без ключа)</option><option value="6">Claude</option><option value="7">OpenAI</option></select></div>
 <div class="set"><span>Модель для Custom</span><input type="text" id="aiModel" style="width:170px"></div></div>
 </div>
 </template>

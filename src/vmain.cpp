@@ -1065,6 +1065,7 @@ static bool ssTvOff() {                                   // false — нати�
     u8g2.sendBuffer();
     delay(5);
   }
+  jankMark(nullptr);                                      // це анімація, а не затримка
   return true;
 }
 

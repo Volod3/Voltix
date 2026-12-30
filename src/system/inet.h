@@ -43,6 +43,7 @@ const char* inetError(InetJob j);
 bool inetFetch(const char* url, InetJob ch = IJ_APP, const char* post = nullptr, size_t n = 0, const char* type = nullptr);   // false — попередній ще йде
 const char* inetBody(InetJob ch = IJ_APP); size_t inetBodyLen(InetJob ch = IJ_APP);
 extern volatile uint32_t inetGot;      // скільки байтів уже прийшло каналом IJ_SHOP
+extern volatile bool inetAbort;        // кинути поточне завантаження цим каналом
 String urlEncode(const char* s);
 
 // Опис погоди і значок 16×16 за кодом WMO

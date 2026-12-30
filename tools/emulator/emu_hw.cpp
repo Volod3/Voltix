@@ -142,7 +142,7 @@ InetStatus inetStatus(InetJob j) {
   }
   return ist[j];
 }
-static std::string webUrl; volatile uint32_t inetGot = 0;
+static std::string webUrl; volatile uint32_t inetGot = 0; volatile bool inetAbort = false;
 String urlEncode(const char* s) { return String(s); }
 bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j != IJ_APP) webUrl = u; if (j == IJ_SHOP) inetGot = 21000; inetRequest(j); return true; }
 const char* inetBody(InetJob j) {

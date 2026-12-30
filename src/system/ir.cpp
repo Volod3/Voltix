@@ -180,8 +180,10 @@ static uint64_t lastVal = 0; static uint32_t lastT = 0;
 
 void irRxStart() {
   if (rxOn && rxPin == irRxPin) return;
-  if (rx) { rx->disableIRIn(); delete rx; rx = nullptr; }
-  rx = new IRrecv(irRxPin, 512, 20, true);   // буфер під довгі (кондиціонерні) посилки, пауза-кінець 20 мс
+  // disableIRIn() звільняє таймер, а друге його вимикання поспіль — падіння (так вмирало «IR learn» → назад → «IR receiver»).
+  // Деструктор вимикає сам, тож приймач лишаємо жити між екранами, а видаляємо лише ввімкненим — коли змінився пін
+  if (rx && rxPin != irRxPin) { if (rxOn) audioLend(rxPin, false); else rx->enableIRIn(); delete rx; rx = nullptr; }
+  if (!rx) rx = new IRrecv(irRxPin, 512, 20, true);   // буфер під довгі (кондиціонерні) посилки, пауза-кінець 20 мс
   rxPin = irRxPin; audioLend(rxPin, true);
   pinMode(irRxPin, INPUT);
   // фільтр: невідомі сигнали коротші за 18 імпульсів — шум; допуск таймінгів 30%

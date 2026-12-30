@@ -225,7 +225,7 @@ Other → My apps → утримати A → **Ask AI**. Не сподобало
 Побачивши вивід команди, ШІ продовжує сам (крім **Assistant**).
 
 **Картинки (Ultra).** Меню чату → **Picture**: останні знімки екрана й фото. Фото з телефона — веб-меню → ШІ → 🖼️. Бачать
-картинки Gemini, Qwen, Mistral і Claude; решта отримує лише знімок екрана, намальований буквами.
+картинки Gemini, Qwen, Mistral, ChatGPT і Claude; решта отримує лише знімок екрана, намальований буквами.
 
 **У терміналі (Ultra).** `ai чому розряджається батарея?` або `dmesg | ai поясни` — на приставці й з ПК.
 
@@ -235,18 +235,20 @@ Other → My apps → утримати A → **Ask AI**. Не сподобало
 
 Клавіатура підказує слова. У рядку тексту утримай **A**: копіювати, вставити, заготовки, а з мікрофоном — і диктувати. Кнопка з телефоном показує QR-код: відскануйте його і друкуйте з телефона.
 
-| Асистент | Чий | Безкоштовний ключ |
+| Асистент | Чий | Де взяти ключ |
 |---|---|---|
 | **Assistant** | Pollinations | не потрібен |
-| **ChatGPT**, **Llama**, **Qwen** | через Groq | console.groq.com/keys |
+| **ChatGPT** | OpenAI, справжній GPT (`gpt-6-luna`) | лише платний: platform.openai.com/api-keys. Підписка ChatGPT Plus сюди не підходить, рахунок API окремий |
+| **GPT-OSS**, **Qwen** | через Groq (GPT-OSS — відкрита модель OpenAI) | console.groq.com/keys, безкоштовно, 100 запитів на день на кожну модель |
+| **GLM** | Z.ai через OpenRouter | openrouter.ai/keys, безкоштовно, 50 запитів на день (1000, якщо колись поповнив рахунок на 10 $) |
 | **Gemini** | Google | aistudio.google.com |
 | **Mistral** | Mistral AI | console.mistral.ai |
-| **DeepSeek** | через Pollinations | enter.pollinations.ai |
+| **DeepSeek** | через Pollinations | enter.pollinations.ai, потрібен баланс |
 | **Claude** | Anthropic, `claude-opus-5-6` | лише платний: platform.claude.com. Запити зберігаються там 30 днів |
 | **Custom** | сервіс зі списку + своя модель | залежить від сервісу |
 
 Ключ вводиться в меню чату → **AI keys** або у веб-меню на сторінці «ШІ». Він лежить у файлі, наприклад
-`/ai/groq.key` (також `google`, `mistral`, `pollinations`, `openrouter`, `claude`).
+`/ai/groq.key` (також `google`, `mistral`, `pollinations`, `openrouter`, `claude`, `openai`).
 Сервіси іноді змінюють назви моделей — тоді виберіть **Custom** і впишіть нову.
 
 ## 10. Bluetooth і клавіатура
