@@ -7,6 +7,7 @@
 #include "../system/inet.h"
 #include "../system/net.h"
 #include "../system/board.h"
+#include "../system/expmod.h"
 #include <time.h>
 extern "C" {
 #include <lua.h>
@@ -164,6 +165,9 @@ FN(l_led) { need(L, P_PINS); if (ledEnabled) setLed(constrain(I(1), 0, 255), con
 // Датчики
 FN(l_battery) { need(L, P_SENSORS); const PowerInfo& p = powerInfo(); lua_pushinteger(L, p.percent); lua_pushnumber(L, p.volts); lua_pushnumber(L, p.mA); return 3; }
 FN(l_temp) { need(L, P_SENSORS); lua_pushnumber(L, chipTemp()); return 1; }
+// Нахил: x, y, z у g, потім обертання у градусах за секунду; nil — гіроскопа немає (схема: Tools > Modules)
+static uint8_t imuSt = 0;                                      // 0 — ще не шукали, 1 — є, 2 — немає
+FN(l_tilt) { need(L, P_SENSORS); if (!imuSt) imuSt = imuBegin() ? 1 : 2; ImuData d; if (imuSt != 1 || !imuRead(d)) return 0; for (float v : {d.ax, d.ay, d.az, d.gx, d.gy, d.gz}) lua_pushnumber(L, v); return 6; }
 // Файли: власні дані (save/load) — завжди; решта диска — з дозволом files
 static void dataPath(char* o, size_t n) { snprintf(o, n, "/apps/data/%s", cur->file); }
 FN(l_save) { size_t n; const char* s = luaL_checklstring(L, 1, &n); if (n > 32768) return luaL_error(L, "save: 32 KB at most"); char p[FS_PATH]; LittleFS.mkdir("/apps"); LittleFS.mkdir("/apps/data"); dataPath(p, sizeof p); File f = LittleFS.open(p, "w"); bool ok = f && f.write((const uint8_t*)s, n) == n; if (f) f.close(); lua_pushboolean(L, ok); return 1; }
@@ -189,11 +193,11 @@ FN(l_online) { lua_pushboolean(L, netState() == NET_CONNECTED); return 1; }
 static const luaL_Reg API[] = {{"cls", l_cls}, {"color", l_color}, {"pixel", l_pixel}, {"line", l_line}, {"box", l_box}, {"frame", l_frame}, {"circle", l_circle}, {"font", l_font},
   {"text", l_text}, {"center", l_center}, {"width", l_width}, {"header", l_header}, {"bar", l_bar}, {"sprite", l_sprite}, {"key", l_key}, {"pressed", l_pressed}, {"repeated", l_repeat},
   {"tone", l_tone}, {"play", l_play}, {"millis", l_millis}, {"clock", l_clock}, {"exit", l_exit}, {"toast", l_toast}, {"burst", l_burst}, {"pop", l_pop}, {"shake", l_shake},
-  {"pin_write", l_pwrite}, {"pin_read", l_pread}, {"pin_analog", l_analog}, {"led", l_led}, {"battery", l_battery}, {"temperature", l_temp}, {"save", l_save}, {"load_data", l_load},
+  {"pin_write", l_pwrite}, {"pin_read", l_pread}, {"pin_analog", l_analog}, {"led", l_led}, {"battery", l_battery}, {"temperature", l_temp}, {"tilt", l_tilt}, {"save", l_save}, {"load_data", l_load},
   {"file_read", l_fread}, {"file_write", l_fwrite}, {"file_delete", l_fdel}, {"file_list", l_flist}, {"http_get", l_get}, {"http_answer", l_answer}, {"online", l_online}, {nullptr, nullptr}};
 
 // ── Запуск і зупинка ────────────────────────────────────────────────────────
-static void appStop(Run* r) { if (!r->L) return; lua_State* L = r->L; lua_close(L); r->L = nullptr; bool any = false; for (Run& x : runs) any |= x.L && (x.allow & P_PINS); if (!any) pinsFree(); if (front == r) front = nullptr; }
+static void appStop(Run* r) { if (!r->L) return; lua_State* L = r->L; lua_close(L); r->L = nullptr; bool any = false; for (Run& x : runs) any |= x.L && (x.allow & P_PINS); if (!any) pinsFree(); any = false; for (Run& x : runs) any |= x.L != nullptr; if (!any && imuSt) { if (imuSt == 1) imuEnd(); imuSt = 0; } if (front == r) front = nullptr; }
 static Run* findRun(const char* file) { for (Run& r : runs) if (r.L && !strcmp(r.file, file)) return &r; return nullptr; }
 struct Rd { File* f; char b[256]; };
 static const char* reader(lua_State*, void* ud, size_t* n) { Rd* r = (Rd*)ud; *n = r->f->read((uint8_t*)r->b, sizeof r->b); return *n ? r->b : nullptr; }
@@ -307,7 +311,7 @@ static void runFront() {
 
 void appLuaRun() {
   if (navJustEntered()) { if (!front) { scanApps(); scr = S_LIST; uiMenuClose(); } }
-  if (pendingFile[0]) { char p[FS_NAME]; strlcpy(p, pendingFile, sizeof p); pendingFile[0] = 0; scanApps(); for (int i = 0; i < nApps; i++) if (!strcmp(app[i].file, p)) { l.idx = i; l.cur = i; launch(i); break; } return; }
+  if (pendingFile[0]) { char p[FS_NAME]; strlcpy(p, pendingFile, sizeof p); pendingFile[0] = 0; if (Run* r = findRun(p)) appStop(r); else if (front) appStop(front); uiMenuCancel(); scanApps(); for (int i = 0; i < nApps; i++) if (!strcmp(app[i].file, p)) { l.idx = i; l.cur = i; launch(i); break; } return; }
   if (front) { runFront(); return; }
   switch (scr) {
     case S_ASK: case S_PERMS: permScreen(); return;

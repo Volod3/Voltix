@@ -12,9 +12,10 @@
 // Слухати можна через AUX (лінійний вихід): якщо вихід звуку — лише буззер, на час прослуховування
 // вмикається AUX + буззер, потім усе повертається назад.
 #include "../voltix.h"
+#include "../system/voice.h"
 
 static const int RATE = 8000;
-static volatile uint8_t ring[4096]; static volatile uint16_t rHead = 0; static uint16_t rTail = 0;
+static volatile uint8_t* ring = nullptr; static volatile uint16_t rHead = 0; static uint16_t rTail = 0;
 static volatile bool recOn = false;
 static File recFile; static uint32_t recBytes = 0, recStart = 0, lastFlush = 0;
 static int32_t dc = 2048 << 8;
@@ -61,13 +62,42 @@ static void emuFill() {
 }
 #endif
 
-static void wavHeader(File& f, uint32_t data) {
-  uint8_t h[44] = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,1,0,
+void wavHead(uint8_t h[44], uint32_t data) {
+  static const uint8_t T[44] = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,1,0,
                    (uint8_t)(RATE & 255),(uint8_t)(RATE >> 8),0,0,(uint8_t)(RATE & 255),(uint8_t)(RATE >> 8),0,0,1,0,8,0,'d','a','t','a',0,0,0,0};
-  uint32_t riff = 36 + data;
-  memcpy(h + 4, &riff, 4); memcpy(h + 40, &data, 4);
+  uint32_t riff = 36 + data; memcpy(h, T, 44); memcpy(h + 4, &riff, 4); memcpy(h + 40, &data, 4);
+}
+static void wavHeader(File& f, uint32_t data) {
+  uint8_t h[44]; wavHead(h, data);
   f.seek(0); f.write(h, 44);
   f.seek(44 + data);                                  // назад у кінець — запис триває далі
+}
+
+// ── Мікрофон для інших програм (голосовий набір) ─────────────────────────────
+bool micStart() {
+  if (recOn) return false;
+  if (!ring) ring = (volatile uint8_t*)malloc(4096); if (!ring) return false;
+  audioStop(); rHead = rTail = 0; recOn = true; samplerStart(); return true;
+}
+void micStop() { recOn = false; samplerStop(); }
+int micRead(uint8_t* b, int n) {
+#if defined(GAMEOS_EMU)
+  emuFill();
+#endif
+  int k = 0; while (k < n && rTail != rHead) { b[k++] = ring[rTail]; rTail = (rTail + 1) & 4095; } return k;
+}
+bool micPresent() {
+#if defined(GAMEOS_EMU)
+  const char* e = getenv("EMU_MOD"); return !e || strstr(e, "mic");
+#elif defined(BOARD_ULTRA)
+  if (recOn) return true;
+  analogRead(PIN_MIC_DEFAULT); gpio_pulldown_en((gpio_num_t)PIN_MIC_DEFAULT); delay(4);
+  int lo = 4095, sum = 0; for (int i = 0; i < 16; i++) { int v = analogRead(PIN_MIC_DEFAULT); lo = min(lo, v); sum += v; delayMicroseconds(200); }
+  gpio_pulldown_dis((gpio_num_t)PIN_MIC_DEFAULT);
+  return lo > 350 && sum / 16 < 3600;
+#else
+  return true;
+#endif
 }
 
 static void scan() {
@@ -106,6 +136,8 @@ static bool startPlay(int i) {
 
 // ── Запис ────────────────────────────────────────────────────────────────────
 static void startRec() {
+  if (!micPresent()) { uiToast("No microphone on EXP1", ICON_MIC, 1800); audioEvent(SND_ERROR); return; }
+  if (!ring) ring = (volatile uint8_t*)malloc(4096); if (!ring) { uiToast("Not enough memory"); return; }
   if (fsFreeCached() < 64 * 1024) { uiToast("Storage full", ICON_MIC); audioEvent(SND_ERROR); return; }
   stopPlay();
   char p[32]; int k = 1;

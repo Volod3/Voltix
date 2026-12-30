@@ -44,6 +44,7 @@ enum GameMode {
  , MODE_APPS
  , MODE_USBPC
  , MODE_TANKS
+ , MODE_MUSIC
  , MODE_COUNT
 };
 

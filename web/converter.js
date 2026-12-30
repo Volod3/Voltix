@@ -177,52 +177,50 @@ function openVideo(file) {
     v.load();
   });
 }
+// Відео ділиться на кілька шматків, кожен грає у своєму <video>: браузер віддає не більше ~60 кадрів/с на елемент,
+// тож шматки разом ідуть у стільки ж разів швидше, а кадри не губляться (раніше пропущені просто дублювались).
 async function videoFrames(file, o, ov, onProg) {
-  const v = await openVideo(file);
-  const start = Math.min(ov.start || 0, Math.max(0, v.duration - 0.1)), dur = Math.min(v.duration - start, ov.maxSec), n = Math.max(1, Math.floor(dur * ov.fps));
-  const jobs = []; let w = 0, h = 0, got = 0; const lim = 8;
-  const push = g => {
-    w = g.w; h = g.h;
-    const idx = got++;
-    jobs[idx] = run({ t: 'dither', g: g.g, w: g.w, h: g.h, method: o.dither, th: o.th }, [g.g.buffer]);
-    onProg && onProg(Math.min(1, got / n) * 0.9);
-    return jobs.length - idx;
-  };
-  const throttle = async () => { const k = got - lim; if (k >= 0) await jobs[k]; };
-  const seekMode = async () => {
-    for (let i = got; i < n; i++) {
-      v.currentTime = start + i / ov.fps;
-      await new Promise(r => { const f = () => { v.removeEventListener('seeked', f); r(); }; v.addEventListener('seeked', f); setTimeout(f, 4000); });
-      push(toGray(v, v.videoWidth, v.videoHeight, o));
-      await throttle();
-    }
-  };
-  let fast = ov.fast && 'requestVideoFrameCallback' in v;
-  if (fast) {
-    try {
-      v.currentTime = start; await new Promise(r => { v.onseeked = r; setTimeout(r, 3000); });
-      v.playbackRate = Math.min(8, Math.max(1, ov.rate || 4));
-      await v.play();
-      await new Promise((resolve, reject) => {
-        let next = start, lastCb = performance.now();
-        const wd = setInterval(() => { if (performance.now() - lastCb > 4000) { clearInterval(wd); v.pause(); reject(new Error('stall')); } }, 1000);
-        const cb = (now, meta) => {
-          lastCb = performance.now();
-          if (meta.mediaTime + 0.002 >= next && got < n) {
-            push(toGray(v, v.videoWidth, v.videoHeight, o));
-            next = start + got / ov.fps;
-            while (next + 0.5 / ov.fps < meta.mediaTime && got < n) { push(toGray(v, v.videoWidth, v.videoHeight, o)); next = start + got / ov.fps; }   // пропущені кадри — повторюємо поточний
-          }
-          if (got >= n || v.ended) { clearInterval(wd); v.pause(); resolve(); return; }
+  const first = await openVideo(file);
+  const start = Math.min(ov.start || 0, Math.max(0, first.duration - 0.1)), dur = Math.min(first.duration - start, ov.maxSec), n = Math.max(1, Math.floor(dur * ov.fps));
+  const canFast = ov.fast && 'requestVideoFrameCallback' in first, jobs = new Array(n); let w = 0, h = 0, done = 0, active = 0;
+  const want = canFast ? Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 2) / 2), Math.floor(n / 40))) : 1, vids = [first];
+  for (let i = 1; i < want; i++) { try { vids.push(await openVideo(file)); } catch { break; } }
+  const seg = async (v, i0, i1) => {
+    let at = i0, was = null; const missed = [];
+    const push = (idx = at++) => {
+      const g = toGray(v, v.videoWidth, v.videoHeight, o); w = g.w; h = g.h;
+      // спокійні ділянки беремо з минулого кадру: шум камери не мерехтить крапками, а файл менший
+      if (was && was.length === g.g.length) for (let i = 0; i < was.length; i++) { const d = g.g[i] - was[i]; if (d < 9 && d > -9) g.g[i] = was[i]; else if (d < 18 && d > -18) g.g[i] = was[i] + d * 0.5; }
+      was = g.g.slice(); active++;
+      if (jobs[idx]) done--;
+      jobs[idx] = run({ t: 'dither', g: g.g, w: g.w, h: g.h, method: o.dither, th: o.th }, [g.g.buffer]).then(r => { active--; return r; });
+      done++; onProg && onProg(Math.min(1, done / n) * 0.9);
+    };
+    const seek = t => new Promise(r => { let ok = false; const f = () => { if (ok) return; ok = true; v.removeEventListener('seeked', f); r(); }; v.addEventListener('seeked', f); v.currentTime = t; setTimeout(f, 3000); });
+    if (canFast) {
+      try {
+        await seek(start + i0 / ov.fps); push();
+        v.playbackRate = Math.min(8, Math.max(0.5, 40 / ov.fps));       // швидше — почали б губитись кадри
+        await v.play();
+        await new Promise((resolve, reject) => {
+          let last = performance.now();
+          const wd = setInterval(() => { if (performance.now() - last > 3000) { clearInterval(wd); reject(new Error('stall')); } }, 500);
+          const cb = (now, m) => {
+            last = performance.now(); const t = m.mediaTime + 0.002;
+            while (at < i1 && start + at / ov.fps <= t) { if (t - start - at / ov.fps > 0.8 / ov.fps) missed.push(at); push(); }
+            if (at >= i1 || v.ended) { clearInterval(wd); resolve(); } else v.requestVideoFrameCallback(cb);
+          };
           v.requestVideoFrameCallback(cb);
-        };
-        v.requestVideoFrameCallback(cb);
-      });
-    } catch (e) { try { v.pause(); } catch { } fast = false; }
-  }
-  if (got < n) await seekMode();        // запасний шлях (iOS, старі браузери) або доробка недостаючих кадрів
+        });
+        v.pause();
+      } catch { try { v.pause(); } catch { } }
+    }
+    was = null; for (const i of missed) { await seek(start + i / ov.fps); push(i); was = null; }      // браузер не встиг показати — дістаємо окремо
+    while (at < i1) { await seek(start + at / ov.fps); push(); while (active > 24) await new Promise(r => setTimeout(r, 2)); }      // запасний шлях (iOS, старі браузери) або решта кадрів
+  };
+  await Promise.all(vids.map((v, k) => seg(v, Math.floor(n * k / vids.length), Math.floor(n * (k + 1) / vids.length))));
   const frames = await Promise.all(jobs);
-  URL.revokeObjectURL(v.src);
+  vids.forEach(v => { URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load(); });
   return { frames, w, h };
 }
 
@@ -348,7 +346,7 @@ async function convert() {
         } catch (e) { info('Звук не вдалося прочитати: ' + e.message + ' — відео без звуку'); }
         return a;
       })();
-      const r = await VX.videoFrames(file, opts(), { fps, start, maxSec, fast: $('#cvFast').checked, rate: num('#cvSpd', 4) }, p => { info(`Кадри: ${Math.round(p * 100)}%`); prog(p); });
+      const r = await VX.videoFrames(file, opts(), { fps, start, maxSec, fast: $('#cvFast').checked }, p => { info(`Кадри: ${Math.round(p * 100)}%`); prog(p); });
       info('Пакую…'); prog(0.95);
       const audio = await audP;
       let i = 0; playT = setInterval(() => { VX.preview($('#cvPrev'), r.frames[i], r.w, r.h); i = (i + 1) % r.frames.length; }, 1000 / fps);

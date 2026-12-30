@@ -1,18 +1,19 @@
 // Voltix — вкладка Internet
-// Погода (зараз / 24 години / 7 днів), курси НБУ, мій IP, ping, годинник.
+// Погода (зараз / 24 години / 7 днів), курси НБУ, мій IP, ping, годинник; web_tools.cpp — Вікіпедія, переклад, крипта, МКС.
 // ←/→ — сторінки погоди, A — оновити, B — назад.
 #include "../voltix.h"
 #include "../system/net.h"
 #include "../system/inet.h"
 #include <time.h>
 
-enum IState : uint8_t { I_HOME, I_WEATHER, I_RATES, I_IP, I_PING, I_CLOCK };
+enum IState : uint8_t { I_HOME, I_WEATHER, I_RATES, I_IP, I_PING, I_CLOCK, I_WEB };
+void webToolOpen(int m); bool webToolRun();
 static IState st = I_HOME;
 static UiList home, ratesL, daysL;
 static int wPage = 0; static float wPageX = 0, wPageV = 0;
 
-static const char* const HOME_NAMES[5] = {"Weather", "Exchange rates", "My IP", "Ping", "Clock"};
-static const uint8_t* const HOME_ICONS[5] = {ICON_PARTLY, ICON_CHIP, ICON_GLOBE, ICON_RADIO, ICON_STOPWATCH};
+static const char* const HOME_NAMES[] = {"Weather", "Currency", "Wikipedia", "Translate", "Crypto", "Space station", "Clock", "My IP", "Ping"};
+static const uint8_t* const HOME_ICONS[] = {ICON_PARTLY, ICON_CHIP, ICON_INFO, ICON_CHAT, ICON_BOLT, ICON_STAR, ICON_STOPWATCH, ICON_GLOBE, ICON_RADIO};
 
 static void icon2x(int x, int y, const uint8_t* ic) {   // 16×16 → 32×32
   for (int yy = 0; yy < 16; yy++)
@@ -278,8 +279,8 @@ static void runClock() {
 // ═══════════════════════════ Головна ═════════════════════════════════════════
 static void homeItem(int i, int y, bool, void*) {
   u8g2.drawXBM(3, y + 1, 16, 16, HOME_ICONS[i]);
-  u8g2.setFont(u8g2_font_6x12_t_cyrillic);
-  u8g2.drawStr(24, y + 12, HOME_NAMES[i]);
+  u8g2.setFont(UI_FONT);
+  uiDrawUTF8(24, y + 12, HOME_NAMES[i]);
   u8g2.setFont(u8g2_font_4x6_tf);
   char b[16] = "";
   if (i == 0 && inetWeather.valid) snprintf(b, sizeof b, "%d C", (int)lroundf(inetWeather.temp));
@@ -315,9 +316,10 @@ void appInternetRun() {
     case I_IP: runIp(); return;
     case I_PING: runPing(); return;
     case I_CLOCK: runClock(); return;
+    case I_WEB: if (!webToolRun()) { st = I_HOME; keyConsumeAll(); u8g2.startTransition(-1); } return;
     default: break;
   }
-  home.count = 5; home.top = 12; home.rowH = 17; home.visible = 3;
+  home.count = sizeof HOME_ICONS / sizeof HOME_ICONS[0]; home.top = 12; home.rowH = 17; home.visible = 3;
   uiListInput(home);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
     audioEvent(SND_SELECT);
@@ -325,9 +327,10 @@ void appInternetRun() {
       case 0: st = I_WEATHER; wPage = 0; wPageX = 0;
         if (!inetWeather.valid || millis() - inetWeather.fetchedAt > 600000UL) inetRequest(IJ_WEATHER); break;
       case 1: st = I_RATES; if (!inetRates.valid) inetRequest(IJ_RATES); break;
-      case 2: st = I_IP; if (!inetIp.valid) inetRequest(IJ_IPINFO); break;
-      case 3: st = I_PING; inetRequest(IJ_PING); break;
-      case 4: st = I_CLOCK; break;
+      case 2: case 3: case 4: case 5: st = I_WEB; webToolOpen(home.idx - 2); break;
+      case 7: st = I_IP; if (!inetIp.valid) inetRequest(IJ_IPINFO); break;
+      case 8: st = I_PING; inetRequest(IJ_PING); break;
+      case 6: st = I_CLOCK; break;
     }
     keyConsumeAll();
     return;

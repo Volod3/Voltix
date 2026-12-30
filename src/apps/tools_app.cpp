@@ -6,10 +6,17 @@ bool appIrRun();
 void recorderOpen();
 bool recorderRun();
 void recorderStop();
+void modOpen(int m); bool modRun(); void modStop();            // modules_app: лише Ultra
+#if !defined(BOARD_ULTRA)
+void modOpen(int) {} bool modRun() { return false; } void modStop() {}
+#endif
 
-enum Kind : uint8_t { K_IR, K_HW, K_KEYS, K_REC };
+enum Kind : uint8_t { K_IR, K_HW, K_KEYS, K_REC, K_MOD };
 struct Tool { const char* name; const uint8_t* icon; const char* hint; Kind kind; int arg; };
 static const Tool TOOLS[] = {
+#if defined(BOARD_ULTRA)
+  {"Modules", ICON_PLUG, "what is attached", K_MOD, 0},
+#endif
   {"IR remotes", ICON_REMOTE, "Flipper .ir", K_IR, 0},
   {"IR learn", ICON_REMOTE, "copy a remote", K_IR, 1},
   {"IR receiver", ICON_REMOTE, "decode signals", K_IR, 2},
@@ -19,6 +26,10 @@ static const Tool TOOLS[] = {
   {"Servo", ICON_SERVO, "0-180 deg", K_HW, TOOL_SERVO},
   {"GPIO", ICON_CHIP, "in, out, PWM, volts", K_HW, TOOL_GPIO},
   {"Wi-Fi air", ICON_RADIO, "channels, free one", K_HW, TOOL_AIR},
+#if defined(BOARD_ULTRA)
+  {"Radio air", ICON_RADIO, "nRF24, CC1101 spectrum", K_MOD, 2},
+  {"Level", ICON_SERVO, "gyroscope", K_MOD, 1},
+#endif
   {"Recorder", ICON_MIC, "mic, play wav", K_REC, 0},
   {"Melodies", ICON_MUSIC, "buzzer songs", K_HW, TOOL_MELODY},
   {"Button test", ICON_KEYBOARD, "check keys", K_KEYS, 0},
@@ -38,10 +49,10 @@ static void item(int i, int y, bool, void*) {
 }
 
 void appToolsRun() {
-  if (navJustEntered()) { running = -1; hwToolStop(); tl.cur = tl.idx; }
+  if (navJustEntered()) { running = -1; hwToolStop(); modStop(); tl.cur = tl.idx; }
   if (running >= 0) {
     const Tool& t = TOOLS[running];
-    bool alive = t.kind == K_IR ? appIrRun() : t.kind == K_REC ? recorderRun() : hwToolRun();
+    bool alive = t.kind == K_IR ? appIrRun() : t.kind == K_REC ? recorderRun() : t.kind == K_MOD ? modRun() : hwToolRun();
     if (!alive) { running = -1; keyConsumeAll(); u8g2.startTransition(-1); }
     return;
   }
@@ -52,7 +63,7 @@ void appToolsRun() {
     audioEvent(SND_SELECT);
     if (t.kind == K_KEYS) { bootButtonTest(); return; }
     running = tl.idx;
-    if (t.kind == K_IR) appIrOpen(t.arg); else if (t.kind == K_REC) recorderOpen(); else hwToolStart(t.arg);
+    if (t.kind == K_IR) appIrOpen(t.arg); else if (t.kind == K_REC) recorderOpen(); else if (t.kind == K_MOD) modOpen(t.arg); else hwToolStart(t.arg);
     keyConsumeAll();
     u8g2.startTransition(1);
     return;
@@ -66,6 +77,6 @@ void appToolsRun() {
 // loop() кличе, коли інструмент закрили не кнопкою, а ззовні: звільнити піни, звук, файл
 void toolsLeave() {
   if (running >= 0 && TOOLS[running].kind == K_REC) recorderStop();
-  hwToolStop(); running = -1;
+  hwToolStop(); modStop(); running = -1;
 }
-void toolsReset() { hwToolStop(); tl = UiList(); running = -1; }
+void toolsReset() { hwToolStop(); modStop(); tl = UiList(); running = -1; }

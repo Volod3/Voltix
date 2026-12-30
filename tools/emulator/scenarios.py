@@ -23,7 +23,15 @@ def tool(name):
     return other("Tools") + [("key", "down", 120)] * i + [("key", "a"), ("wait", 700)]
 
 
+def web(name, prev=None):                          # список Internet пам'ятає вибраний рядок, тож ідемо від попереднього
+    t = open(os.path.join(_SRC, "internet_app.cpp"), encoding="utf-8").read()
+    i = re.findall(r'"([^"]+)"', re.search(r"HOME_NAMES\[\] = \{(.*?)\};", t).group(1))
+    i = i.index(name) - (i.index(prev) if prev else 0)
+    return other("Internet") + [("key", "down", 120)] * i + [("key", "a"), ("wait", 600)]
+
+
 def game(i):
+    i = max(0, i - (os.environ.get("BOARD") == "wroom"))          # на WROOM немає теки Arduboy
     return H + [("key", "a"), ("wait", 300)] + [("key", "down", 150)] * i + [("key", "a"), ("wait", 1200)]
 
 
@@ -107,7 +115,8 @@ SCENARIOS = [
                + [("key", "down"), ("key", "a"), ("wait", 500), ("shot", "calibrate"), ("hold", "b", 900), ("wait", 300), ("key", "b"), ("wait", 400)]
                + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "system")]
                + [("hold", "b", 400), ("wait", 0), ("shot", "hold_sheet")]),
-  ("about", other("About") + [("wait", 900), ("shot", "logo"), ("key","right"), ("wait", 1400), ("shot", "author")] + sum([[("key","right"),("wait",700),("shot","p%d"%k)] for k in range(2,7)], [])),
+  ("about", other("About") + [("wait", 900), ("shot", "logo"), ("key","right"), ("wait", 1400), ("shot", "model0")] + sum([[("key","right"),("wait",700),("shot","p%d"%k)] for k in range(2,8)], [])
+            + [("wait", 2500), ("shot", "credits2"), ("wait", 3000), ("shot", "credits3"), ("key", "a")] + other("About") + [("key", "right"), ("wait", 900), ("shot", "model1"), ("wait", 1100), ("shot", "model2"), ("hold", "up", 500), ("wait", 700), ("shot", "model3"), ("key", "a"), ("wait", 200), ("shot", "model4")]),
   ("ai", other("AI chat") + [("shot", "empty"), ("key", "down"), ("wait", 300), ("shot", "idea"), ("key", "a"), ("wait", 200), ("shot", "sent"), ("wait", 300), ("shot", "thinking"), ("wait", 900), ("shot", "typing"),
           ("wait", 3000), ("shot", "answer"), ("key", "a"), ("wait", 400), ("shot", "keyboard"), ("key", "up"), ("key", "up"), ("wait", 200), ("shot", "kb_suggest"), ("key", "a"), ("wait", 200), ("shot", "kb_accepted"),
           ("key", "down"), ("key", "down"), ("key", "a"), ("key", "right"), ("key", "a"), ("wait", 200), ("shot", "kb_typed"), ("key", "up"), ("key", "up"), ("key", "up"), ("wait", 200), ("shot", "kb_caret"),
@@ -116,6 +125,16 @@ SCENARIOS = [
           ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "chats"), ("key", "b"), ("wait", 400), ("key", "right"), ("wait", 300), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "picker")]
           + sum([[("key", "right"), ("wait", 700), ("shot", "bot%d" % k)] for k in range(1, 8)], [])
           + [("key", "down"), ("wait", 600), ("shot", "keys"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("wait", 400), ("shot", "keys_custom")]),
+  ("music", [("file", "/music/Ode to Joy.rtttl", "Ode:d=4,o=5,b=140:" + ",".join(["e,e,f,g,g,f,e,d,c,c,d,e,e.,8d,2d", "e,e,f,g,g,f,e,d,c,c,d,e,d.,8c,2c"] * 4)), ("file", "/music/Короткий.rtttl", "x:d=8,o=5,b=180:c,e,g,c6"), ("file", "/music/Дуже довга назва моєї улюбленої пісні.rtttl", "x:d=8,o=5,b=180:c,e,g,c6")]
+            + other("Music") + [("shot", "list"), ("key", "down"), ("wait", 400), ("shot", "disc"), ("key", "a"), ("wait", 2500), ("shot", "play"), ("key", "a"), ("wait", 1500), ("shot", "paused"), ("key", "a"), ("key", "up"), ("wait", 200), ("shot", "volume"), ("wait", 30000), ("shot", "later"), ("key", "right"), ("wait", 300), ("shot", "next"), ("wait", 2500), ("shot", "auto_next"), ("key", "b"), ("wait", 300), ("key", "up"), ("key", "a"), ("wait", 600), ("shot", "melodies"), ("key", "b")]),
+  ("web", [("set", "wifi", 1), ("wait", 2200)] + other("Internet") + [("shot", "home"), ("key", "down"), ("key", "down"), ("key", "down"), ("wait", 300), ("shot", "home2")]
+          + [("key", "up", 120)] * 3 + web("Wikipedia") + [("shot", "ask")] + [("key", "a"), ("key", "right"), ("key", "a"), ("wait", 200), ("set", "enter", 1)] + [("wait", 500), ("shot", "search"), ("wait", 1200), ("shot", "wiki"), ("key", "down"), ("key", "down"), ("wait", 500), ("shot", "wiki_end"), ("key", "b")]
+          + web("Translate", "Wikipedia") + [("key", "a"), ("key", "right"), ("key", "a"), ("wait", 200), ("set", "enter", 1)] + [("wait", 1700), ("shot", "translate"), ("key", "right"), ("wait", 300), ("shot", "copied"), ("key", "b")]
+          + web("Crypto", "Translate") + [("wait", 1200), ("shot", "crypto"), ("key", "up"), ("wait", 400), ("shot", "crypto_end"), ("key", "b")] + web("Space station", "Crypto") + [("wait", 1500), ("shot", "iss"), ("wait", 700), ("shot", "iss2"), ("wait", 60000), ("shot", "iss_later"), ("key", "b")]),
+  ("modules", [] if os.environ.get("BOARD") == "wroom" else                       # модулі «під'єднує» EMU_MOD=mic,imu,nrf (або cc)
+             [("file", "/ai/groq.key", "gsk_test"), ("set", "wifi", 1), ("wait", 2200)] + tool("Modules") + [("shot", "look"), ("wait", 1000), ("shot", "list"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "wiring"), ("key", "b"), ("wait", 300), ("key", "up"), ("key", "up"), ("key", "a"), ("wait", 400), ("shot", "wiring_mic"), ("key", "b"), ("key", "b")]
+             + tool("Radio air") + [("wait", 3000), ("shot", "radio"), ("key", "right"), ("wait", 1200), ("shot", "radio2"), ("key", "b")] + tool("Level") + [("wait", 900), ("shot", "level"), ("key", "a"), ("wait", 300), ("shot", "level_zero"), ("key", "b")]
+             + other("Notes") + [("key", "a"), ("wait", 700), ("shot", "kb"), ("key", "up"), ("key", "up"), ("key", "up"), ("hold", "a", 700), ("wait", 300), ("key", "up"), ("wait", 300), ("shot", "text_menu"), ("key", "a"), ("wait", 1500), ("shot", "voice"), ("key", "a"), ("wait", 600), ("shot", "voice_wait"), ("wait", 1500), ("shot", "voice_done")]),
   ("recorder", tool("Recorder") + [("shot", "empty"), ("key", "a"), ("wait", 1500), ("shot", "recording"), ("key", "a"), ("wait", 400), ("shot", "saved"), ("wait", 1500), ("shot", "list")]),
   ("extras", other("Notes") + [("shot", "notes_empty"), ("key", "a"), ("wait", 300), ("key", "a"), ("key", "a"), ("key", "down"), ("key", "down"), ("key", "down"),
               *[("key", "right", 80)] * 5, ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "a"), ("wait", 600), ("shot", "notes_list"),

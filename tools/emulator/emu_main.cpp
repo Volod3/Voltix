@@ -6,6 +6,7 @@
 //   віртуальний — час іде лише в emu_run(), натискання розкладені за часом заздалегідь
 //                 (кадри однакові при кожному запуску — зручно для перевірок).
 #include "../../src/voltix.h"
+#include "../../src/system/net.h"
 #include <Wire.h>
 #include <SPI.h>
 #include <WiFi.h>
@@ -235,6 +236,7 @@ void emu_set(const char* what, int v) {
   else if (!strcmp(what, "charge")) charge = v;
   else if (!strcmp(what, "ble")) emuBleConnected = v;
   else if (!strcmp(what, "ir")) irPending = v;
+  else if (!strcmp(what, "wifi")) { v ? netConnect("Home", "12345678") : netDisconnect(); }
   else if (!strcmp(what, "home")) {
     currentMode = MODE_MENU; keys = 0; homeReq = inLoop;
     { std::lock_guard<std::mutex> l(schedMu); sched.clear(); }

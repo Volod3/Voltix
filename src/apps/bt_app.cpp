@@ -9,6 +9,7 @@
 #include <mutex>
 #include "../system/blehost.h"
 #include "../system/usbdev.h"
+#include "../system/expmod.h"
 #include "wifi_art.h"
 #include "bt_art.h"
 #include <NimBLEDevice.h>
@@ -180,22 +181,12 @@ static bool asciiToHid(char c, uint8_t& key, uint8_t& mod) {
   return false;
 }
 
-// ── MPU6050 (необов'язковий) ─────────────────────────────────────────────────
-static bool imu = false, imuChecked = false;
-static void imuInit() {
-  imuChecked = true;
-  Wire.beginTransmission(0x68);
-  if (Wire.endTransmission() != 0) return;
-  Wire.beginTransmission(0x68); Wire.write(0x6B); Wire.write(0); Wire.endTransmission();   // прокинутись
-  Wire.beginTransmission(0x68); Wire.write(0x1B); Wire.write(0x08); Wire.endTransmission(); // ±500°/с
-  imu = true;
-}
-static bool imuRead(float& gx, float& gz) {
-  Wire.beginTransmission(0x68); Wire.write(0x43);
-  if (Wire.endTransmission(false) || Wire.requestFrom(0x68, 6) != 6) return false;
-  int16_t x = Wire.read() << 8 | Wire.read(), y = Wire.read() << 8 | Wire.read(), z = Wire.read() << 8 | Wire.read();
-  (void)y; gx = x / 65.5f; gz = z / 65.5f;
-  return true;
+// ── Гіроскоп (необов'язковий, expmod.h): нахил приставки рухає курсор ─────────
+static bool imu = false, imuChecked = false; static float offX = 0, offZ = 0;
+static bool tilt(float& gx, float& gz) {
+  ImuData d; if (!imuRead(d)) return false;
+  if (fabsf(d.gx - offX) < 3 && fabsf(d.gz - offZ) < 3) { offX += (d.gx - offX) * 0.03f; offZ += (d.gz - offZ) * 0.03f; }   // приставка лежить — запам'ятати «нуль» датчика, щоб курсор не повз
+  gx = d.gx - offX; gz = d.gz - offZ; if (fabsf(gx) < 0.8f) gx = 0; if (fabsf(gz) < 0.8f) gz = 0; return true;
 }
 
 // ═════════════════════════ Екрани ════════════════════════════════════════════
@@ -226,7 +217,7 @@ static bool dragging = false, airMode = false;
 static float curX = 0, curY = 0;
 
 static void runMouse() {
-  if (!imuChecked) imuInit();
+  if (!imuChecked) { imuChecked = true; imu = imuBegin(); airMode = imu; offX = offZ = 0; }
   if (keyDown(BTN_A) && keyDown(BTN_B)) { if (dragging) sendMouse(0, 0, 0); dragging = false; keyConsumeAll(); scr = BS_MENU; audioEvent(SND_BACK); return; }
   if (!linked()) { if (keyPressed(BTN_B)) { scr = BS_MENU; return; } drawWaiting("B: back"); return; }
 
@@ -236,7 +227,7 @@ static void runMouse() {
   int sp = 2 + (int)(accel * accel * 14);
   if (keyDown(BTN_UP)) dy -= sp; if (keyDown(BTN_DOWN)) dy += sp;
   if (keyDown(BTN_LEFT)) dx -= sp; if (keyDown(BTN_RIGHT)) dx += sp;
-  if (imu && airMode) { float gx, gz; if (imuRead(gx, gz)) { dx += (int)(-gz / 6); dy += (int)(-gx / 6); } }
+  if (imu && airMode && millis() - lastRep >= 15) { float gx, gz; static float rx = 0, ry = 0; if (tilt(gx, gz)) { rx += -gz * uiDt() * 11; ry += -gx * uiDt() * 11; int ix = (int)rx, iy = (int)ry; rx -= ix; ry -= iy; dx += ix; dy += iy; } }
   // A: короткий — клік, довгий — тягнути
   if (keyHeldMs(BTN_A) > 350 && !dragging) { dragging = true; sendMouse(1, 0, 0); audioEvent(SND_KEY); }
   if (keyReleased(BTN_A)) { if (dragging) { dragging = false; sendMouse(0, 0, 0); } else { sendMouse(1, 0, 0); delay(10); sendMouse(0, 0, 0); clickT = millis(); audioEvent(SND_KEY); } }
@@ -576,5 +567,7 @@ void appBluetoothRun() {
   u8g2.sendBuffer();
 }
 // Після перезапуску — як було; якщо попередній запуск упав, Bluetooth сам не вмикається
+// Екран миші закрили — гіроскоп спить, піни EXP вільні
+void btGyroService() { if (imuChecked && ((currentMode != MODE_BLUETOOTH && currentMode != MODE_USBPC) || scr != BS_MOUSE)) { imuEnd(); imu = imuChecked = false; } }
 void btBoot() { extern bool crashedLastTime(); if (vs.btOnBoot && !crashedLastTime()) hidStart(); }
 void btReset() { menuL = UiList(); scr = BS_MENU; }

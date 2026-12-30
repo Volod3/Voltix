@@ -339,7 +339,9 @@ bool launcherScreenOff() { return false; }
 struct ListItem { const char* name; const uint8_t* icon; GameMode mode; const char* hint; };
 
 static const ListItem GAMES[] = {
+#if HAS_ARDUBOY
   {"Arduboy", ICON_FOLDER, MODE_ARDUBOY, "folder"},          // тека з іграми Arduboy (.hex)
+#endif
   {"Snake", ICON_SNAKE, MODE_SNAKE, "5 modes"},
   {"Pong", ICON_PONG, MODE_PONG, "bot, online"},
   {"Invaders", ICON_INVADER, MODE_SPACE, "shooter"},
@@ -353,6 +355,7 @@ static const ListItem APPS[] = {
   {"My apps", ICON_APPS, MODE_APPS, "your own"},
   {"AI chat", ICON_CHAT, MODE_AI, "ask anything"},
   {"Internet", ICON_GLOBE, MODE_INTERNET, "weather, $"},
+  {"Music", ICON_MUSIC, MODE_MUSIC, "player"},
   {"Files", ICON_FOLDER, MODE_FILES, "edit, create"},
   {"Wi-Fi", ICON_WIFI, MODE_WIFI, ""},
   {"Bluetooth", ICON_BT, MODE_BLUETOOTH, "mouse, keys"},

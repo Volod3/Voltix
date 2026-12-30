@@ -8,10 +8,12 @@
 // ── RTTTL ────────────────────────────────────────────────────────────────────
 static const uint16_t NOTE_C4[12] = {262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494};
 
-bool audioPlayRtttl(const char* s) {
-  if (!s || audioVolume() == 0) return false;
+// Розбирає мелодію і віддає ноти по одній (f = 0 — пауза); повертає їх кількість, 0 — помилка
+int audioParseRtttl(const char* s, void (*note)(uint16_t f, uint16_t ms, void* u), void* u) {
+  if (!s) return 0;
+  int count = 0;
   const char* p = strchr(s, ':');
-  if (!p) return false;
+  if (!p) return 0;
   p++;
   int defD = 4, defO = 6, bpm = 63;
   while (*p && *p != ':') {
@@ -25,7 +27,7 @@ bool audioPlayRtttl(const char* s) {
       p += 2; while (isdigit((unsigned char)*p)) p++;
     } else if (*p && *p != ':') p++;
   }
-  if (*p != ':') return false;
+  if (*p != ':') return 0;
   p++;
   uint32_t whole = 60000UL * 4 / bpm;
   while (*p) {
@@ -37,25 +39,27 @@ bool audioPlayRtttl(const char* s) {
     int idx = -1;
     switch (n) { case 'c': idx = 0; break; case 'd': idx = 2; break; case 'e': idx = 4; break;
                  case 'f': idx = 5; break; case 'g': idx = 7; break; case 'a': idx = 9; break;
-                 case 'b': case 'h': idx = 11; break; case 'p': idx = -1; break; default: return false; }
+                 case 'b': case 'h': idx = 11; break; case 'p': idx = -1; break; default: return count; }
     if (*p == '#') { if (idx >= 0) idx++; p++; }
     uint32_t dur = whole / d;
     if (*p == '.') { dur += dur / 2; p++; }
     int o = defO; if (isdigit((unsigned char)*p)) o = *p++ - '0';
     if (*p == '.') { dur += dur / 2; p++; }
-    if (idx < 0) audioRest(dur);
+    dur = min<uint32_t>(dur, 60000); count++;
+    if (idx < 0) note(0, dur, u);
     else {
       if (idx == 12) { idx = 0; o++; }
       uint32_t f = NOTE_C4[idx];
       if (o > 4) f <<= (o - 4); else if (o < 4) f >>= (4 - o);
       // невелика пауза між нотами, щоб однакові ноти не зливались
       uint16_t gap = dur > 40 ? 8 : 0;
-      audioTone((uint16_t)f, dur - gap);
-      if (gap) audioRest(gap);
+      note((uint16_t)f, dur - gap, u);
+      if (gap) { note(0, gap, u); count++; }
     }
   }
-  return true;
+  return count;
 }
+bool audioPlayRtttl(const char* s) { return audioVolume() && audioParseRtttl(s, [](uint16_t f, uint16_t ms, void*) { if (f) audioTone(f, ms); else audioRest(ms); }, nullptr) > 0; }
 
 // ── Теми ─────────────────────────────────────────────────────────────────────
 static const char* const EV_KEYS[SND_EVENT_COUNT] = {

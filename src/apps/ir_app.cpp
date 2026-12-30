@@ -41,7 +41,7 @@ static void drawTxAnim(int cx, int cy, uint32_t since) {
 static char files[24][FS_NAME]; static int nFiles = 0;
 static UiList fileL, btnL;
 static char curFile[FS_PATH] = "";
-static IrSignal sigs[48]; static int nSigs = 0;
+static IrSignal* sigs = nullptr; static int nSigs = 0;                       // 48 кнопок пульта; з купи, поки відкрито ІЧ
 static uint32_t sentT = 0; static int sentIdx = -1;
 
 static void scanFiles() {
@@ -217,7 +217,7 @@ static void runLearn() {
 }
 
 // ═══════════════════════════ Приймач ═════════════════════════════════════════
-static IrCapture logC[4]; static int nLog = 0;
+static IrCapture* logC = nullptr; static int nLog = 0;
 static uint32_t gotT = 0;
 
 static void runRx() {
@@ -257,7 +257,8 @@ static void runRx() {
 
 // ═════════════════════════════════════════════════════════════════════════════
 void appIrOpen(int m) {
-  mode = (IrMode)m; irClosed = false;
+  mode = (IrMode)m; if (!sigs) sigs = (IrSignal*)calloc(48, sizeof(IrSignal)); if (!logC) logC = (IrCapture*)calloc(4, sizeof(IrCapture));
+  irClosed = !sigs || !logC; if (irClosed) uiToast("Not enough memory");
   curFile[0] = 0; ls = L_WAIT; nLog = 0; saveRaw = false;
   scanFiles();
   fileL.idx = 0; fileL.cur = 0;
@@ -265,10 +266,12 @@ void appIrOpen(int m) {
 
 // false — екран закрито (повернутись у список інструментів)
 bool appIrRun() {
+  if (irClosed) return false;
   switch (mode) {
     case IRM_REMOTES: runRemotes(); break;
     case IRM_LEARN: runLearn(); break;
     case IRM_RX: runRx(); break;
   }
+  if (irClosed) { free(sigs); sigs = nullptr; free(logC); logC = nullptr; }
   return !irClosed;
 }

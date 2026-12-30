@@ -3,35 +3,39 @@
 <h1 align="center">Voltix · GameOS</h1>
 
 <p align="center">
-Саморобна портативна приставка на ESP32 з власною операційною системою.<br>
-Ігри, мультиплеєр, Arduboy, чат зі ШІ, Wi-Fi, Bluetooth, ІЧ-пульт, диктофон — на екрані 128×64.
+Саморобна кишенькова приставка на ESP32 з власною операційною системою.<br>
+Ігри, мультиплеєр, справжній чип Arduboy, власні програми, ШІ, Wi-Fi, Bluetooth, ІЧ, музика — на екрані 128×64.
 </p>
 
 <p align="center">
-<img src="docs/img/menu.png" width="256"> <img src="docs/img/top.png" width="256"> <img src="docs/img/games.png" width="256">
+<b>Українська</b> · <a href="README.en.md">English</a> · <a href="docs/GUIDE.md">Посібник</a> · <a href="docs/APPS.md">Написати свою програму</a>
 </p>
+
+<p align="center"><img src="docs/img/tour.gif" width="384" alt="Меню, про систему, космічна станція"> <img src="docs/img/games.gif" width="384" alt="Snake, Invaders, Arkanoid, Tanks"></p>
 
 ## Що вміє
 
 | | |
 |---|---|
-| 🎮 **Ігри** | Snake, Pong (бот з 3 рівнями, 2 гравці, **онлайн**), Space Invaders, Arkanoid, Hopper, Flappy |
-| 🕹️ **Arduboy** | емулятор ATmega32u4 — запускає сотні ігор Arduboy з файлів `.hex` |
-| 📡 **Мультиплеєр** | дві приставки напряму через ESP-NOW, без роутера; простий API для своїх ігор |
-| 🤖 **Чат зі ШІ** | Assistant без ключа, а також ChatGPT, Gemini, DeepSeek, Llama, Mistral, Qwen з безкоштовним ключем; підказки слів, введення з телефона, українська клавіатура |
-| 🧰 **Програми** | нотатки, QR-коди, кубики/монетка, азбука Морзе, калькулятор, таймер, секундомір, ліхтарик |
-| 📶 **Wi-Fi і веб-меню** | трансляція екрана, пульт, файли, конвертер, налаштування — у браузері |
-| 🔵 **Bluetooth** | Air Mouse, медіапульт, клавіатура для ПК; **клавіатура й миша до приставки** |
-| 📺 **ІЧ** | пульти у форматі Flipper Zero, навчання пульта, приймач, TV-B-Gone |
-| 🎙️ **Диктофон** | запис з мікрофона MAX9814 у WAV |
-| 🖼️ **Медіа** | фото й відео (конвертер з mp4), музика WAV/RTTTL, текст з кирилицею |
-| ⚙️ **Система** | BIOS (← + → при старті), меню відновлення, журнал аварій, теми звуків, плавні анімації |
+| 🎮 **Ігри** | Snake (5 режимів), Pong, Invaders з босами, Arkanoid на 20 рівнів, Flappy, Tanks, Hopper. Швидкість однакова за будь-якого FPS |
+| 📡 **Удвох** | Pong, Flappy і Tanks між двома приставками напряму (ESP-NOW), без роутера |
+| 🕹️ **Arduboy** | ігри `.hex` на справжньому ATmega32U4 з паузою: можна вийти й продовжити з того самого місця |
+| 🧩 **Власні програми** | один файл `.vap` на Lua: назва, іконка, дозволи, код. Пиши просто в браузері телефона й запускай по Wi-Fi |
+| 🤖 **ШІ** | чат без ключа, а також ChatGPT, Gemini, DeepSeek, Llama, Mistral, Qwen з безкоштовним ключем |
+| 🌍 **Інтернет** | погода, курси НБУ, Вікіпедія, перекладач, крипта, політ МКС наживо |
+| 🎵 **Музика** | програвач WAV і мелодій для буззера, що грає й під заставкою |
+| 📺 **ІЧ** | пульти у форматі Flipper Zero, навчання, приймач, TV-B-Gone |
+| 🔵 **Bluetooth і USB** | приставка як миша, медіапульт і клавіатура; клавіатура й миша до приставки |
+| 🔌 **Модулі** | мікрофон (диктування, диктофон), гіроскоп (миша нахилом, рівень), nRF24 і CC1101 (спектр) |
+| 📶 **Веб-меню** | живий екран, пульт, файли, конвертер відео й фото, редактор програм, усі налаштування |
+| 💻 **Термінал** | `python3 tools/voltix.py` — керування з ПК кабелем, з ASCII-артом і станом системи |
+| ⚙️ **Система** | BIOS, меню відновлення, журнал аварій, економія енергії, теми звуків, плавні анімації |
 
 <p align="center">
-<img src="docs/img/pong.png" width="256"> <img src="docs/img/ai.png" width="256"> <img src="docs/img/settings.png" width="256">
+<img src="docs/img/ai.png" width="256"> <img src="docs/img/iss.png" width="256"> <img src="docs/img/modules.png" width="256">
 </p>
 <p align="center">
-<img src="docs/img/bios.png" width="256"> <img src="docs/img/arduboy.png" width="256"> <img src="docs/img/qr.png" width="256">
+<img src="docs/img/arkanoid.png" width="256"> <img src="docs/img/tanks.png" width="256"> <img src="docs/img/bios.png" width="256">
 </p>
 
 ## Дві версії
@@ -41,38 +45,59 @@
 | Плата | ESP32 WROOM, 4 МБ | ESP32-S3 Super Mini + Pro Micro + флеш 16 МБ |
 | Прошити | `pio run -e esp32dev -t upload` | `pio run -t upload` |
 | Розпіновка | [docs/PINOUT.md](docs/PINOUT.md) | [docs/ULTRA.md](docs/ULTRA.md) |
-| Особливе | nRF24 | ігри Arduboy на справжньому чипі, датчик струму, 16 МБ під файли, 5 вільних пінів |
+| Особливе | nRF24 | справжній чип Arduboy, датчик струму, 16 МБ під файли, 5 вільних пінів для модулів |
+| Чого немає | ігор Arduboy, диктування, USB-миші | |
 
 ## Швидкий старт
 
 ```bash
 git clone https://github.com/Volod3/Voltix && cd Voltix
-pio run -e esp32dev -t upload                  # прошити приставку
-python3 tools/emulator/emulator.py             # або грати на ПК: http://127.0.0.1:8765
-python3 tools/convert.py відео.mp4 --fps 12    # конвертувати відео для приставки
+pio run -t upload                       # прошити Ultra  (стара плата: -e esp32dev)
+python3 tools/emulator/emulator.py      # або спробувати на ПК без приставки: http://127.0.0.1:8765
 ```
 
-**Повний посібник:** [docs/GUIDE.md](docs/GUIDE.md) — прошивка, BIOS, емулятор, конвертер, Arduboy,
-ШІ, Bluetooth, мультиплеєр, як написати свою гру.
+Далі ввімкни на приставці **Other → Wi-Fi → WEB MENU** і відкрий `gameos.local`: звідти закидають ігри, музику,
+відео й програми.
+
+## Своя програма за хвилину
+
+```lua
+--[[ GameOS app
+name = Hello
+]]
+local x = 60
+function update(dt)
+  if key("left")  then x = x - 60 * dt end
+  if key("right") then x = x + 60 * dt end
+end
+function draw()
+  header("Hello")
+  box(x, 40, 8, 8)
+end
+```
+
+Збережи як `hello.vap`, закинь через веб-меню → **Додатки**, і вона з'явиться в **Other → My apps**.
+Усі функції, дозволи й приклади: [docs/APPS.md](docs/APPS.md).
 
 ## Структура
 
 ```
-src/vmain.cpp        ядро: головний цикл, старі інструменти, заставка
-src/voltix.h         спільні оголошення;  src/config.h — піни і профілі плат
-src/system/          екран, інтерфейс, звук, мережа, Bluetooth-хост, USB-хост, мультиплеєр, ШІ, BIOS
-src/apps/            програми: меню, Wi-Fi, Bluetooth, ШІ, файли, налаштування, Arduboy, диктофон…
-src/games/           ігри (кожна — окремий файл)
+src/vmain.cpp        ядро: головний цикл, заставка
+src/system/          екран, інтерфейс, звук, мережа, Bluetooth, USB, Pro Micro, живлення, BIOS
+src/apps/            програми: меню, Wi-Fi, ШІ, файли, музика, модулі, Lua…
+src/games/           ігри на спільному рушії engine.h
+lib/lua/             Lua 5.4 для власних програм
+apps/                приклади програм .vap
 web/                 веб-меню (вбудовується в прошивку автоматично)
-tools/emulator/      емулятор усієї прошивки на ПК + знімки екранів за сценаріями
-tools/convert.py     конвертер картинок і відео; tools/converter.html — те саме в браузері
+tools/emulator/      емулятор усієї прошивки на ПК, знімки екранів, перевірка випадковими кнопками
+tools/avrkernel/     маленьке ядро для Pro Micro: пауза і сон ігор
 docs/                посібник, розпіновка, формати файлів
 ```
 
-## Автор
+## Автор і подяки
 
-Задумано, намальовано і зібрано **voltimeter**. Ігри Snake, Hopper і Flappy портовано з Arduboy
-(MissSnake, Hopper by OBONO, FloatyBall). Бібліотеки: U8g2, NimBLE-Arduino, IRremoteESP8266,
-ArduinoJson, Adafruit NeoPixel, RF24.
+Задумано, намальовано і зібрано **voltimeter**. Hopper портовано з гри OBONO для Arduboy, титульний малюнок Snake —
+з MissSnake. Бібліотеки: U8g2, NimBLE-Arduino, IRremoteESP8266, ArduinoJson, Adafruit NeoPixel, RF24, QRCode, Lua.
+Дані: Open-Meteo, НБУ, Вікіпедія, MyMemory, CoinGecko, Where the ISS at?, Natural Earth, FrequencyWords (CC BY-SA 4.0).
 
 Ліцензія — [MIT](LICENSE); портовані ігри Arduboy — за ліцензіями їхніх авторів.

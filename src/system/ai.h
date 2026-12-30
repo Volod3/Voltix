@@ -53,3 +53,9 @@ bool aiChatSwitch(int i);              // false — ШІ зараз відпов
 int  aiChatMsgCount(int i);
 const char* aiChatPreview(int i);      // перше запитання розмови (або "")
 int  aiChatBot(int i);                 // асистент розмови
+
+// Голос → текст (Whisper, ключ Groq): звук WAV у PSRAM, пам'ять звільняє сама функція, коли повернула true
+bool aiHear(uint8_t* wav, size_t n, bool ukrainian);
+AiState aiHearState();
+void aiHearCancel();
+const char* aiHeard();                 // почутий текст або причина помилки

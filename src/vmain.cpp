@@ -1952,7 +1952,7 @@ void loop() {
  systemLoop();
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
-{ extern void arduboyService(); arduboyService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); luaAppsService(); }
+{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); }
  timerService();     // таймер іде у фоні і сам відкриває сигнал
  batteryService();   // історія напруги для екрана батареї
  updateChipTemp(); // оновлює кеш температури раз на 10с, без delay()
@@ -1966,7 +1966,7 @@ void loop() {
  esp_task_wdt_reset(); delay(10); return;
  }
 
- { extern void toolsLeave(); static bool inTools = false; bool t = currentMode == MODE_TOOLS; if (inTools && !t) toolsLeave(); inTools = t; }   // інструмент закрили ззовні (веб, USB) — звільнити піни
+ { extern void toolsLeave(); static bool inTools = false; bool t = currentMode == MODE_TOOLS; if (inTools && !t) toolsLeave(); inTools = t; extern void musicLeave(); static bool inMusic = false; t = currentMode == MODE_MUSIC; if (inMusic && !t) musicLeave(); inMusic = t; }   // інструмент закрили ззовні (веб, USB) — звільнити піни
 
  if (launcherScreenOff()) { frameLimiter(); return; }   // «Screen off» зі шторки
  if (!_ssActive) {
@@ -2085,6 +2085,7 @@ void loop() {
  case MODE_QR: { extern void appQrRun(); applyMenuLed(); appQrRun(); break; }
  case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }
  case MODE_USBPC: { extern void appUsbPcRun(); applyMenuLed(); appUsbPcRun(); break; }
+ case MODE_MUSIC: { extern void appMusicRun(); applyMenuLed(); appMusicRun(); break; }
  case MODE_APPS: { extern void appLuaRun(); appLuaRun(); break; }
  case MODE_MORSE: { extern void appMorseRun(); appMorseRun(); break; }
 

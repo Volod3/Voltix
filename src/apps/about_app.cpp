@@ -1,5 +1,6 @@
 // GameOS — «Про систему»
-// ←/→ — сторінки: стара картинка GameOS, автор, що всередині, пристрій, мережа, кнопки, подяки.
+// ←/→ — сторінки: стара картинка GameOS, 3D-модель приставки, автор, що всередині, пристрій, мережа, кнопки, титри.
+// На моделі: ↑/↓ — нахил, A — розкрутити.
 // Пасхалки: код Konami (↑↑↓↓←→←→ B A) — секретний екран;
 //           7 разів A на першій сторінці — режим розробника.
 #include "../voltix.h"
@@ -9,7 +10,7 @@
 #include "../system/boot_logo.h"
 
 static int page = 0; static float pageX = 0, pageV = 0;
-static const int PAGES = 7;
+static const int PAGES = 8;
 static int tapCount = 0; static uint32_t tapT = 0;
 static uint8_t konami[10]; static int kIdx = 0;
 static bool matrix = false; static uint32_t enterT = 0, pageT = 0;
@@ -61,6 +62,34 @@ static void pageLogo(int ox) {
   u8g2.setDrawColor(1);
 }
 
+// ── Модель приставки: дротяна коробка, що крутиться; задні ребра — крапками ──
+static float yaw = 0, spin = 1, pitch = 0.2f, pitchT = 0.2f;
+static void pageModel(int ox) {
+  yaw += uiDt() * spin; if (yaw > 6.2832f) yaw -= 6.2832f; animTo(spin, 1, 0.02f); animTo(pitch, pitchT, 0.15f);
+  if (ox <= -100 || ox >= 100) return;
+  float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch), grow = easeOutBack(min(1.0f, (millis() - pageT) / 500.0f));
+  struct P { int x, y; };
+  auto prj = [&](float x, float y, float z) { float X = x * cy + z * sy, Z = -x * sy + z * cy, Y = y * cp - Z * sp; Z = y * sp + Z * cp; float k = 260 / (260 + Z) * grow; return P{ox + 64 + (int)roundf(X * k), 24 + (int)roundf(Y * k)}; };
+  auto ln = [&](P a, P b, bool dots) {
+    u8g2.setClipWindow(max(0, ox), 0, min(128, ox + 128), 60);
+    int n = max(1, max(abs(a.x - b.x), abs(a.y - b.y)));
+    for (int i = 0; i <= n; i++) { if (dots && i % 3) continue; int x = a.x + (b.x - a.x) * i / n, y = a.y + (b.y - a.y) * i / n; if (x >= 0 && x < 128 && y >= 0 && y < 60) u8g2.drawPixel(x, y); }
+    u8g2.setMaxClipWindow();
+  };
+  bool front = cy * cp > 0;                                            // яким боком повернута до нас
+  const float W = 38, H = 18, D = 5; static const int8_t C[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+  auto quad = [&](float x0, float y0, float x1, float y1, float z, bool dots) { P q[4] = {prj(x0, y0, z), prj(x1, y0, z), prj(x1, y1, z), prj(x0, y1, z)}; for (int i = 0; i < 4; i++) ln(q[i], q[(i + 1) & 3], dots); };
+  quad(-W, -H, W, H, -D, !front); quad(-W, -H, W, H, D, front);
+  for (auto& c : C) ln(prj(c[0] * W, c[1] * H, -D), prj(c[0] * W, c[1] * H, D), false);
+  if (front) {                                                         // екран із хвилею, хрестовина, дві кнопки
+    quad(-17, -13, 17, 5, -D, false);
+    P o = prj(-15, 0, -D); for (int i = 1; i <= 15; i++) { P n = prj(-16 + i * 2, -4 + sinf(i * 0.7f + millis() / 180.0f) * 5, -D); if (i > 1) ln(o, n, false); o = n; }
+    ln(prj(-27, -9, -D), prj(-27, 3, -D), false); ln(prj(-33, -3, -D), prj(-21, -3, -D), false);
+    quad(21, -1, 26, 4, -D, false); quad(29, -7, 34, -2, -D, false);
+  } else { quad(-30, -12, 30, 12, D, false); quad(-6, -3, 6, 3, D, false); }   // позаду — батарея
+  u8g2.setFont(u8g2_font_4x6_tf); const char* t = "^v: tilt   A: spin"; int x = ox + 64 - u8g2.getStrWidth(t) / 2; if (x >= 0 && x < 60 && fabsf(pitch) < 0.32f) { u8g2.setDrawColor(0); u8g2.drawBox(x - 2, 52, u8g2.getStrWidth(t) + 4, 7); u8g2.setDrawColor(1); u8g2.drawStr(x, 58, t); }
+}
+
 // ── 2. By voltimeter: підпис «пишеться» пером, навколо — блискавки ────────────
 static void pageAuthor(int ox) {
   float t = (millis() - pageT) / 1000.0f;
@@ -102,8 +131,8 @@ static void pageAuthor(int ox) {
 // ── 3. Що всередині: сітка іконок, що по черзі підстрибують ─────────────────
 static void pageFeatures(int ox) {
   title(ox, "What's inside");
-  static const uint8_t* const IC[8] = {ICON_GAMES, ICON_WIFI, ICON_BT, ICON_REMOTE, ICON_FOLDER, ICON_GLOBE, ICON_MUSIC, ICON_CALC};
-  static const char* const NM[8] = {"Games", "Wi-Fi", "BT", "IR", "Files", "Web", "Music", "Apps"};
+  static const uint8_t* const IC[8] = {ICON_GAMES, ICON_WIFI, ICON_BT, ICON_REMOTE, ICON_FOLDER, ICON_CHAT, ICON_MUSIC, ICON_APPS};
+  static const char* const NM[8] = {"Games", "Wi-Fi", "BT", "IR", "Files", "AI", "Music", "Apps"};
   float t = (millis() - pageT) / 1000.0f;
   u8g2.setFont(u8g2_font_4x6_tf);
   for (int i = 0; i < 8; i++) {
@@ -129,7 +158,7 @@ static void pageDevice(int ox) {
 #else
   const char* chip = "ESP32";
 #endif
-  snprintf(b, sizeof b, "%s @ %u MHz", chip, (unsigned)ESP.getCpuFreqMHz()); row(ox, 20, "CPU", b);
+  snprintf(b, sizeof b, "%s, %u MHz", chip, (unsigned)ESP.getCpuFreqMHz()); row(ox, 20, "CPU", b);
   snprintf(b, sizeof b, "%uK free / %uK", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getHeapSize() / 1024)); row(ox, 28, "RAM", b);
   snprintf(b, sizeof b, "%u MB, files %uK", (unsigned)(ESP.getFlashChipSize() >> 20), (unsigned)(LittleFS.totalBytes() / 1024)); row(ox, 36, "Flash", b);
   uint32_t up = millis() / 1000;
@@ -177,17 +206,27 @@ static void pageKeys(int ox) {
   u8g2.drawStr(x, 58, "Boot+B recovery  L+R BIOS");
 }
 
+// Титри: їдуть угору по колу, краї тануть
 static void pageThanks(int ox) {
-  title(ox, "Credits");
-  if (ox + 3 < 0) return;
-  u8g2.setFont(u8g2_font_4x6_tf);
-  static const char* const L[] = {"Games ported from Arduboy:", "MissSnake, Hopper (OBONO),", "FloatyBall and more.",
-    "Libraries: U8g2, NimBLE,", "IRremoteESP8266, ArduinoJson.", "Data: Open-Meteo, NBU."};
-  float t = (millis() - pageT) / 1000.0f;
-  for (int i = 0; i < 6; i++) {
-    float a = constrain((t - i * 0.12f) / 0.3f, 0.0f, 1.0f);
-    if (a > 0) u8g2.drawStr(ox + 3 + (int)((1 - easeOutCubic(a)) * 30), 20 + i * 7, L[i]);
+  static const char* const L[] = {"*GameOS", "voltimeter", "", "*Games", "Snake, Pong, Space,", "Arkanoid, Flappy, Tanks", "made for Voltix", "Hopper: OBONO (Arduboy)", "Snake title: MissSnake", "",
+#if HAS_ARDUBOY
+    "*Arduboy cartridge", "ATmega32U4 with tiny kernel", "",
+#endif
+    "*Libraries", "U8g2, NimBLE-Arduino,", "IRremoteESP8266, ArduinoJson,", "Lua 5.4, LittleFS, QRCode", "", "*Data", "Open-Meteo, NBU, Wikipedia", "FrequencyWords, Pollinations", "", "Thank you for playing!", "", ""};
+  const int N = sizeof L / sizeof L[0], STEP = 9;
+  if (abs(ox) < 100) {
+    float off = fmodf((millis() - pageT) / 55.0f, N * STEP) - 40;
+    for (int i = 0; i < N; i++) {
+      int y = 14 + (int)(i * STEP - off); if (y < 12) y += N * STEP; if (y > 64 || !*L[i]) continue;
+      bool h = L[i][0] == '*'; const char* t = L[i] + h;
+      u8g2.setFont(h ? UI_FONT : u8g2_font_5x7_tf); int w = u8g2.getStrWidth(t), x = ox + 64 - w / 2; if (x < 0 || x > 127) continue;
+      u8g2.setClipWindow(0, 13, 128, 59); u8g2.drawStr(x, y, t);
+      if (h) { u8g2.drawHLine(max(0, x - 12), min(58, y - 4), 8); if (x + w + 3 < 120) u8g2.drawHLine(x + w + 3, min(58, y - 4), 8); }
+      u8g2.setMaxClipWindow();
+    }
+    u8g2.setDrawColor(0); for (int y : {13, 14, 57, 58}) for (int x = y & 1; x < 128; x += 2) u8g2.drawPixel(x, y); u8g2.setDrawColor(1);
   }
+  title(ox, "Credits");
 }
 
 // ── секретний екран: «цифровий дощ» ──────────────────────────────────────────
@@ -240,6 +279,11 @@ void appAboutRun() {
     if (keyPressed(BTN_LEFT) && page > 0) { page--; pageT = millis(); audioEvent(SND_NAV); }
   }
   if (keyPressed(BTN_B) && kIdx != 9) { audioEvent(SND_BACK); navBack(); return; }
+  if (page == 1 && kIdx < 3) {
+    if (keyPressed(BTN_A)) { spin = min(spin + 7, 22.0f); audioEvent(SND_NAV); }
+    if (keyDown(BTN_UP)) pitchT = min(pitchT + uiDt() * 1.6f, 0.5f);
+    if (keyDown(BTN_DOWN)) pitchT = max(pitchT - uiDt() * 1.6f, -0.5f);
+  }
   if (page == 0 && keyPressed(BTN_A)) {
     if (millis() - tapT > 1500) tapCount = 0;
     tapT = millis();
@@ -253,8 +297,8 @@ void appAboutRun() {
   for (int p = 0; p < PAGES; p++) {
     int ox = uiPageX(p, pageX);
     if (ox <= -128 || ox >= 128) continue;
-    switch (p) { case 0: pageLogo(ox); break; case 1: pageAuthor(ox); break; case 2: pageFeatures(ox); break; case 3: pageDevice(ox); break;
-                 case 4: pageNet(ox); break; case 5: pageKeys(ox); break; case 6: pageThanks(ox); break; }
+    switch (p) { case 0: pageLogo(ox); break; case 1: pageModel(ox); break; case 2: pageAuthor(ox); break; case 3: pageFeatures(ox); break;
+                 case 4: pageDevice(ox); break; case 5: pageNet(ox); break; case 6: pageKeys(ox); break; case 7: pageThanks(ox); break; }
   }
   u8g2.setDrawColor(0); u8g2.drawBox(64 - PAGES * 3 - 2, 60, PAGES * 6 + 3, 4); u8g2.setDrawColor(1);
   for (int p = 0; p < PAGES; p++) { int x = 64 - PAGES * 3 + p * 6; if (p == page) u8g2.drawBox(x, 61, 3, 3); else u8g2.drawPixel(x + 1, 62); }

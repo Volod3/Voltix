@@ -94,7 +94,7 @@ if __name__ == "__main__":
     from concurrent.futures import ThreadPoolExecutor
     want = sys.argv[1:]
     build()
-    names = [n for n, _ in SCENARIOS if not want or n in want]
+    names = [n for n, sc in SCENARIOS if sc and ( not want or n in want)]
     def job(n):
         r = subprocess.run([sys.executable, os.path.abspath(__file__), "--one", n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         return n, r.returncode, r.stdout

@@ -2,7 +2,7 @@
 #include "../voltix.h"
 
 static GameMode prevMode = MODE_MENU;
-static bool entered = true;
+static bool entered = false;                  // до першого loop() (BIOS, меню відновлення) — теж false: інакше списки щокадру починали з'являтись заново і лишались порожні
 static GameMode backStack[8];
 static int backTop = 0;
 

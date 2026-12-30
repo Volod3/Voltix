@@ -60,9 +60,10 @@ void irTxBegin(uint32_t hz); void irTxEnd(); void irMark(uint32_t us); void irSp
 void irMirrorD2(bool on);
 
 #define TB_MAX 1100
-static uint32_t tb[TB_MAX]; static int tn = 0; static bool tOn = false;
+static uint32_t* tb = nullptr; static int tn = 0; static bool tOn = false;      // з купи, під час першої посилки
+static bool tbReady() { if (!tb) tb = (uint32_t*)malloc(TB_MAX * 4); return tb; }
 static void seg(bool on, uint32_t us) {              // додає рівень; сусідні однакові зливаються
-  if (!us) return;
+  if (!us || !tbReady()) return;
   if (tn == 0 && !on) return;                        // посилка починається з імпульсу
   if (tn && tOn == on) { tb[tn - 1] += us; return; }
   if (tn < TB_MAX) { tb[tn++] = us; tOn = on; }
@@ -89,7 +90,7 @@ static bool sendRawFromFile(const char* path, const IrSignal& s) {
   String l = f.readStringUntil('\n'); f.close();
   int c = l.indexOf(':'); if (c < 0) return false;
   const char* p = l.c_str() + c + 1;
-  tn = 0;
+  tn = 0; if (!tbReady()) return false;
   while (*p && tn < TB_MAX) {
     while (*p == ' ') p++;
     if (!*p) break;

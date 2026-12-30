@@ -7,6 +7,7 @@
 #include "net.h"
 #include "words.h"
 #include "clip.h"
+#include "voice.h"
 
 // Сторінки: 0 — англ. малі, 1 — англ. великі, 2 — символи, 3 — укр. малі, 4 — укр. великі.
 static const char* const KB_EN[3][4] = {
@@ -27,7 +28,7 @@ enum { ROW_TEXT = -2, ROW_SUG = -1, ROW_SPEC = 4 };
 
 static struct {
   char* buf; size_t cap; uint8_t flags; char title[24];
-  int row, col, page, sel; uint8_t menu; float cx, cy, vx, vy, cw, vw;
+  int row, col, page, sel; uint8_t menu; bool mic; float cx, cy, vx, vy, cw, vw;
   size_t cur;                                             // курсор у тексті (байти)
   bool active, ua, lock, held, phone;
   uint32_t lastTypeT, phoneT;
@@ -240,15 +241,18 @@ static KbResult phoneRun() {
 
 // ══ Меню тексту: буфер обміну і заготовки ═════════════════════════════════════
 static void menuRun() {                                   // малюється поверх клавіатури, перед sendBuffer()
-  static const char** tp; static int nt = 0; static const char* const CTL[4] = {"Copy all", "Paste", "Templates", "Clear"};
+  static const char** tp; static int nt = 0; static const char* const CTL[5] = {"Copy all", "Paste", "Templates", "Clear", "Dictate"};
   int r;
   if (kb.menu == 1) {
-    bool pass = kb.flags & KB_PASS; UiMenuItem m[4]; for (int i = 0; i < 4; i++) m[i] = {CTL[i], ""}; if (!clipText()[0]) m[1].value = "empty"; if (pass) m[0].value = "hidden";
-    r = uiMenuRun(m, 4);
+    bool pass = kb.flags & KB_PASS; UiMenuItem m[5]; for (int i = 0; i < 5; i++) m[i] = {CTL[i], ""}; if (!clipText()[0]) m[1].value = "empty"; if (pass) m[0].value = "hidden";
+    r = uiMenuRun(m, kb.mic ? 5 : 4);
     if (r == 0) { if (pass || !kb.buf[0]) audioEvent(SND_ERROR); else { clipSetText(kb.buf); uiToast("Copied", ICON_CHECK, 900); } }
     if (r == 1) { if (clipText()[0]) { insertN(clipText(), strlen(clipText())); setPage(); } else audioEvent(SND_ERROR); }
     if (r == 2) { nt = clipTemplates(&tp); if (nt) { kb.menu = 2; uiMenuCancel(); uiMenuOpen(0, "Templates"); return; } }
     if (r == 3) { kb.cur = strlen(kb.buf); eraseTo(0); setPage(); }
+#if HAS_PSRAM
+    if (r == 4) voiceOpen(kb.ua);
+#endif
   } else {
     UiMenuItem m[16]; for (int i = 0; i < nt; i++) m[i] = {tp[i], nullptr}; r = uiMenuRun(m, nt);
     if (r >= 0) { insertN(tp[r], strlen(tp[r])); setPage(); }
@@ -268,7 +272,7 @@ static KbResult input() {
   if (kb.row == ROW_TEXT) {                               // курсор у тексті
     if (keyRepeat(BTN_LEFT) && kb.cur) { kb.cur = prevPos(kb.cur); touched(); audioEvent(SND_NAV); }
     if (keyRepeat(BTN_RIGHT) && kb.buf[kb.cur]) { do kb.cur++; while ((kb.buf[kb.cur] & 0xC0) == 0x80); touched(); audioEvent(SND_NAV); }
-    if (keyHeldMs(BTN_A) > 450) { keyConsume(BTN_A); kb.menu = 1; uiMenuOpen(0, "Text"); }        // утримати A — копіювати, вставити, заготовки
+    if (keyHeldMs(BTN_A) > 450) { keyConsume(BTN_A); kb.mic = HAS_PSRAM && !(kb.flags & KB_PASS) && micPresent(); kb.menu = 1; uiMenuOpen(0, "Text"); }        // утримати A — копіювати, вставити, заготовки
     else if (keyTapped(BTN_A, 450)) { kb.row = 1; setPage(); audioEvent(SND_SELECT); keyConsume(BTN_A); }
   } else if (kb.row == ROW_SUG) {
     int n = max(1, nSug);
@@ -335,6 +339,9 @@ KbResult kbRun() {
   if (!kb.active) return KB_CANCEL;
   if (enterPending) { enterPending = false; return finish(KB_DONE); }
   if (kb.phone) return phoneRun();
+#if HAS_PSRAM
+  if (voiceActive()) { char t[321]; if (voiceRun(t, sizeof t) > 0) { if (kb.cur && kb.buf[kb.cur - 1] != ' ') insertN(" ", 1); insertN(t, strlen(t)); setPage(); } return KB_RUNNING; }
+#endif
   const int KW = 12, KH = 8, X0 = 4, Y0 = 23;
   if (sugDirty) suggest();
 

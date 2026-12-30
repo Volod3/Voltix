@@ -1,0 +1,32 @@
+<p align="center"><img src="docs/img/boot.png" width="512" alt="GameOS"></p>
+
+<h1 align="center">Voltix · GameOS</h1>
+
+<p align="center">
+A home-built ESP32 handheld with its own operating system.<br>
+Games, multiplayer, a real Arduboy chip, your own apps, AI chat, Wi-Fi, Bluetooth, infrared and music on a 128×64 screen.
+</p>
+
+<p align="center"><a href="README.md">Українська</a> · <b>English</b></p>
+
+<p align="center"><img src="docs/img/tour.gif" width="384" alt="Menu, About, space station"> <img src="docs/img/games.gif" width="384" alt="Snake, Invaders, Arkanoid, Tanks"></p>
+
+- **Games:** Snake (5 modes), Pong, Invaders with bosses, a 20-level Arkanoid, Flappy, Tanks, Hopper. Speed is the same at any frame rate.
+- **Two consoles:** Pong, Flappy and Tanks over ESP-NOW, no router needed.
+- **Arduboy:** `.hex` games run on a real ATmega32U4 and can be paused, left and resumed (Ultra only).
+- **Your own apps:** one `.vap` file in Lua with a name, icon and permissions. Write it in the phone's browser and run it over Wi-Fi.
+- **AI chat, internet:** weather, Wikipedia, translator, crypto, live ISS map.
+- **Modules, if attached:** microphone (dictation, recorder), gyroscope (tilt mouse, level), nRF24 and CC1101 (receive-only spectrum).
+- **From a PC:** web menu, USB terminal, media converter, and a full emulator of the firmware.
+
+## Quick start
+
+```bash
+git clone https://github.com/Volod3/Voltix && cd Voltix
+pio run -t upload                       # Voltix NEO Ultra (ESP32-S3); old ESP32 WROOM board: -e esp32dev
+python3 tools/emulator/emulator.py      # or try it on a PC: http://127.0.0.1:8765
+```
+
+The detailed docs are in Ukrainian: [guide](docs/GUIDE.md), [writing apps](docs/APPS.md), [Ultra pinout](docs/ULTRA.md), [WROOM pinout](docs/PINOUT.md).
+
+Designed, drawn and built by **voltimeter**. MIT licence; ported Arduboy games keep their authors' licences.

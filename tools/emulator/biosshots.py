@@ -21,10 +21,11 @@ L.emu_run(9000)
 raw = open(rec, "rb").read(); n = len(raw) // 1028
 frames = [(int.from_bytes(raw[i*1028:i*1028+4], "little"), raw[i*1028+4:(i+1)*1028]) for i in range(n)]
 t0 = frames[0][0]
-want = [("post", 900), ("main", 2400), ("hardware", 2950), ("boot", 3450), ("tools", 3950), ("exit", 4450), ("main_sel", 6000)]
+want = [("post", 900), ("main", 2150), ("hardware", 2700), ("boot", 3200), ("tools", 3700), ("exit", 4200), ("main_sel", 5900)]
 shots = []
 for name, t in want:
     best = min(frames, key=lambda f: abs(f[0] - t0 - t))
     shots.append((name, frame_png(best[1])))
 out = os.path.join(HERE, "shots", "bios"); os.makedirs(out, exist_ok=True)
+[im.save(os.path.join(out, f"{i:02d}_{n}.png")) for i, (n, im) in enumerate(shots)]
 sheet(shots, os.path.join(out, "contact.png")); print(len(shots), "кадрів")

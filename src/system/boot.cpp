@@ -354,7 +354,7 @@ void bootBiosCheck() {
   for (;;) {
     uiFrameBegin(); esp_task_wdt_reset();
     const BiosTab& T = TABS[tab];
-    l.count = T.n; l.top = 22; l.rowH = 9; l.visible = 4; l.wrap = true;
+    l.count = T.n; l.top = 21; l.rowH = 9; l.visible = 4; l.wrap = true;
     uiListInput(l);
     if (keyPressed(BTN_RIGHT)) { tab = (tab + 1) % NTABS; l = UiList(); audioTone(900, 15); }
     if (keyPressed(BTN_LEFT)) { tab = (tab + NTABS - 1) % NTABS; l = UiList(); audioTone(900, 15); }

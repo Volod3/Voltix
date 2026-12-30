@@ -334,6 +334,47 @@ static void worker(void* arg) {
   vTaskDelete(nullptr);
 }
 
+// ── Голос → текст ────────────────────────────────────────────────────────────
+static volatile AiState hearSt = AI_IDLE; static volatile bool hearStop = false; static char heard[320] = "";
+struct Hear { uint8_t* wav; size_t n; String key; bool ua; };
+static int hearReq(const Hear& h) {
+  const Prov& p = PROV[AP_GROQ]; static const char B[] = "----gameosvoice";
+  WiFiClientSecure tls; tls.setInsecure(); tls.setTimeout(15); tls.setHandshakeTimeout(15);
+  if (!tls.connect(p.host, 443, 12000)) return -1;
+  auto field = [](const char* n, const char* v) { return String("--") + B + "\r\nContent-Disposition: form-data; name=\"" + n + "\"\r\n\r\n" + v + "\r\n"; };
+  String a = field("model", "whisper-large-v3-turbo") + field("response_format", "text") + (h.ua ? field("language", "uk") : String());
+  a += String("--") + B + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n";
+  String z = String("\r\n--") + B + "--\r\n";
+  tls.print(String("POST /openai/v1/audio/transcriptions HTTP/1.1\r\nHost: ") + p.host + "\r\nUser-Agent: GameOS\r\nConnection: close\r\nAuthorization: Bearer " + h.key +
+            "\r\nContent-Type: multipart/form-data; boundary=" + B + "\r\nContent-Length: " + String(a.length() + h.n + z.length()) + "\r\n\r\n" + a);
+  for (size_t s = 0; s < h.n;) { if (hearStop) return 0; int k = tls.write(h.wav + s, min((size_t)1024, h.n - s)); if (k <= 0) return -2; s += k; }
+  tls.print(z);
+  std::unique_ptr<Reader> r(new (std::nothrow) Reader(tls)); if (!r) return -3;
+  char l[256]; if (r->rawLine(l, sizeof l) < 12) return -4;
+  int code = atoi(l + 9);
+  while (r->rawLine(l, sizeof l) > 0) { for (char* q = l; *q && *q != ':'; q++) *q = tolower(*q); if (!strncmp(l, "transfer-encoding:", 18) && strstr(l, "chunked")) r->chunked = true; else if (!strncmp(l, "content-length:", 15)) r->left = atoi(l + 15); }
+  if (code != 200) return code;
+  int n = 0; for (int v; n < (int)sizeof heard - 1 && !hearStop && (v = r->byte()) >= 0;) if (v >= 32 && (n || v != ' ')) heard[n++] = v;
+  while (n && (heard[n - 1] == ' ')) n--;
+  while (n >= (int)sizeof heard - 4 && n && (heard[n - 1] & 0xC0) == 0x80) n--; if (n >= (int)sizeof heard - 5 && n && (uint8_t)heard[n - 1] >= 0xC0) n--;   // не різати літеру навпіл
+  heard[n] = 0; return 200;
+}
+static void hearTask(void* arg) {
+  Hear* h = (Hear*)arg; int code = hearReq(*h); free(h->wav); delete h;
+  if (code != 200) strlcpy(heard, code == 401 || code == 403 ? "Wrong Groq key" : code == 429 ? "Too many requests" : code == -1 ? "Can't reach the server" : code < 0 ? "Connection was lost" : "Server error", sizeof heard);
+  hearSt = hearStop ? AI_IDLE : code == 200 ? AI_DONE : AI_ERROR; vTaskDelete(nullptr);
+}
+bool aiHear(uint8_t* wav, size_t n, bool ukrainian) {
+  if (hearSt == AI_BUSY) return false;
+  Hear* h = new (std::nothrow) Hear{wav, n, aiGetKey(AP_GROQ), ukrainian}; if (!h) return false;
+  heard[0] = 0; hearStop = stopReq = false; hearSt = AI_BUSY;
+  if (xTaskCreatePinnedToCore(hearTask, "voice", 9216, h, 1, nullptr, 0) != pdPASS) { hearSt = AI_IDLE; delete h; return false; }
+  return true;
+}
+AiState aiHearState() { return hearSt; }
+void aiHearCancel() { hearStop = true; }
+const char* aiHeard() { return heard; }
+
 static void askNow() {
   err[0] = 0; workFail = workDone = stopReq = false;
   AiProv p = curProv();
@@ -361,6 +402,11 @@ AiState aiState() {
 }
 #else
 // Емулятор: «ШІ» друкує відповідь по словах
+static uint32_t hearT = 0;
+bool aiHear(uint8_t* wav, size_t, bool) { free(wav); hearT = millis(); return true; }
+AiState aiHearState() { return !hearT ? AI_IDLE : millis() - hearT < 1500 ? AI_BUSY : AI_DONE; }
+void aiHearCancel() { hearT = 0; }
+const char* aiHeard() { return "hello from the microphone"; }
 static uint32_t askT = 0; static char fake[400];
 static void askNow() {
   err[0] = 0; workFail = workDone = stopReq = false; liveInit(); st = AI_BUSY; askT = millis();

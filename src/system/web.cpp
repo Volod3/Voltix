@@ -86,7 +86,7 @@ static void hStatus() {
   d["heap"] = ESP.getFreeHeap(); d["heapTotal"] = ESP.getHeapSize();
   d["uptime"] = millis() / 1000; d["fps"] = u8g2.fps();
   d["temp"] = serialized(String(temperatureRead(), 0));
-  d["fsUsed"] = fsUsedCached(); d["fsTotal"] = LittleFS.totalBytes();
+  d["arduboy"] = (bool)HAS_ARDUBOY; d["fsUsed"] = fsUsedCached(); d["fsTotal"] = LittleFS.totalBytes();
   d["mode"] = (int)currentMode;
   JsonObject w = d["wifi"].to<JsonObject>();
   w["radio"] = netRadioOn(); w["state"] = (int)netState(); w["ssid"] = netSsid();
@@ -327,6 +327,11 @@ static void hIrList() {
   }
   sendJson(d);
 }
+static void hAppRun() {                                         // запустити свою програму з /apps просто з браузера
+  extern void luaAppOpen(const char* path); String p = "/apps/" + server.arg("file");
+  if (server.arg("file").indexOf('/') >= 0 || !p.endsWith(".vap") || !LittleFS.exists(p)) return fail("no such app", 404);
+  sysWake(); luaAppOpen(p.c_str()); ok();
+}
 static void hIrSend() {
   String path = "/ir/" + server.arg("file");
   int idx = server.arg("idx").toInt();
@@ -381,6 +386,7 @@ void webBegin() {
   server.on("/api/ir/send", HTTP_POST, ui<hIrSend>);
   server.on("/api/sound/play", HTTP_POST, ui<hPlay>);
   server.on("/api/led", HTTP_POST, ui<hLed>);
+  server.on("/api/app/run", HTTP_POST, ui<hAppRun>);
   server.on("/api/reboot", HTTP_POST, io<hReboot>);
   server.onNotFound([]() { fail("not found", 404); flushResp(); });
 }

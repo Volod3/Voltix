@@ -51,7 +51,8 @@ void audioStop();                        // очищає чергу і глуш�
 bool audioBusy();                        // щось грає або чекає в черзі
 
 // Мелодії
-bool audioPlayRtttl(const char* rtttl);  // false — синтаксична помилка
+bool audioPlayRtttl(const char* rtttl);  // false — помилка; короткі звуки (до ~120 нот), довгі грає програвач у viewers.cpp
+int  audioParseRtttl(const char* s, void (*note)(uint16_t f, uint16_t ms, void* u), void* u);   // ноти по одній
 void audioEvent(SoundEvent ev);          // звук події з поточної теми
 
 // Теми

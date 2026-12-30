@@ -18,6 +18,7 @@ void audioSetOutput(AudioOut o) { out = o; }
 AudioOut audioOutput() { return out; }
 void audioSetPins(uint8_t, uint8_t) {}
 void audioReclaimPins() {}
+void audioPinsHold(bool) {}
 static void push(uint16_t f, uint16_t ms) {
   std::lock_guard<std::mutex> l(nm);
   uint32_t now = millis();
@@ -139,7 +140,15 @@ InetStatus inetStatus(InetJob j) {
   }
   return ist[j];
 }
-bool inetFetch(const char*) { inetRequest(IJ_APP); return true; }
-const char* inetBody() { return "{\"demo\": 1}"; }
-size_t inetBodyLen() { return strlen(inetBody()); }
+static std::string webUrl;
+String urlEncode(const char* s) { return String(s); }
+bool inetFetch(const char* u, InetJob j) { if (j == IJ_WEB) webUrl = u; inetRequest(j); return true; }
+const char* inetBody(InetJob j) {
+  if (j == IJ_APP) return "{\"demo\": 1}";
+  if (webUrl.find("wikipedia") != std::string::npos) return "{\"query\":{\"pages\":[{\"title\":\"Космос\",\"extract\":\"Ко́смос (дав.-гр. κόσμος — «упорядкованість») — відносно порожні ділянки Всесвіту, які лежать поза межами атмосфер небесних тіл.\\nУ космосі надзвичайно низька щільність речовини, переважно водню.\"}]}}";
+  if (webUrl.find("mymemory") != std::string::npos) return "{\"responseData\":{\"translatedText\":\"\\u0414\\u043e\\u0431\\u0440\\u043e\\u0433\\u043e \\u0440\\u0430\\u043d\\u043a\\u0443, \\u0434\\u0440\\u0443\\u0436\\u0435!\"}}";
+  if (webUrl.find("coingecko") != std::string::npos) return "{\"bitcoin\":{\"usd\":47980,\"usd_24h_change\":-1.82},\"ethereum\":{\"usd\":1537.7,\"usd_24h_change\":2.16},\"the-open-network\":{\"usd\":0.674201,\"usd_24h_change\":-4.98},\"solana\":{\"usd\":59.12,\"usd_24h_change\":-1.38},\"dogecoin\":{\"usd\":0.04590739,\"usd_24h_change\":0.4},\"monero\":{\"usd\":394.85,\"usd_24h_change\":0.9}}";
+  return "{\"latitude\":3.6,\"longitude\":86.37,\"altitude\":412.55,\"velocity\":27602.7,\"visibility\":\"daylight\"}";
+}
+size_t inetBodyLen(InetJob j) { return strlen(inetBody(j)); }
 const char* inetError(InetJob) { return "Wi-Fi not connected"; }

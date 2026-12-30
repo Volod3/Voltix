@@ -28,7 +28,7 @@ enc = lambda w: bytes([len(w)]) + bytes(0x80 + UA.index(c) if c in UA and c != "
 def arr(name, ws):
     b = b"".join(enc(w) for w in ws) + b"\0"
     body = ",".join(str(x) for x in b)
-    return f"static const uint8_t {name}[{len(b)}] = {{{body}}};   // {len(ws)} слів", len(b)
+    return f"static const uint8_t {name}[] = {{   // {len(ws)} слів\n{body}}};", len(b)
 a, na = arr("WORDS_UA", ua); b, nb = arr("WORDS_EN", e)
 p = pathlib.Path(__file__).resolve().parent.parent / "src/system/words.h"
 p.write_text("// Згенеровано tools/words.py — не редагуйте вручну.\n// Частоти: FrequencyWords (Hermit Dave / OpenSubtitles), CC BY-SA 4.0.\n// Формат: [довжина][літери]…, 0 — кінець; 0x80+i — i-та літера української абетки.\n#pragma once\n#include <stdint.h>\n" + a + "\n" + b + "\n", encoding="utf-8")

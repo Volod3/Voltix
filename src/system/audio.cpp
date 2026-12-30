@@ -63,13 +63,15 @@ static void auxStop() {
   auxOn = false;
 }
 
-static inline bool wantAux()    { return out != AUDIO_OUT_BUZZER; }
+static volatile bool pinsHeld = false;                    // піни EXP зараз у радіомодуля: звук мовчить
+static inline bool wantAux()    { return out != AUDIO_OUT_BUZZER && !pinsHeld; }
 static inline bool wantBuzzer() { return out != AUDIO_OUT_AUX; }
 
 // ── Буззер ────────────────────────────────────────────────────────────────────
 static bool buzAttached = false;
 static uint8_t buzAttachedPin = 255;
 static void buzWrite(uint16_t f) {
+  if (pinsHeld) return;
   if (!wantBuzzer() || vol == 0 || f == 0) {
     if (buzAttached) ledcWrite(BUZ_CH, 0);
     return;
@@ -217,7 +219,7 @@ static void audioTask(void*) {
 
 void audioBegin() {
   if (task) return;
-  q = xQueueCreate(96, sizeof(Note));
+  q = xQueueCreate(256, sizeof(Note));
   xTaskCreatePinnedToCore(audioTask, "audio", 6144, nullptr, 3, &task, 0);
 }
 
@@ -280,5 +282,9 @@ uint8_t audioLevel() { return level; }
 uint16_t audioCurrentFreq() { return curFreq; }
 void audioWavStop() { audioStop(); }
 void audioReclaimPins() { buzAttached = false; }
+void audioPinsHold(bool on) {
+  if (on) { pinsHeld = true; audioStop(); delay(45); if (buzAttached) { ledcWrite(BUZ_CH, 0); ledcDetachPin(buzAttachedPin); buzAttached = false; } }
+  pinsHeld = on;
+}
 
 int audioQueued() { return q ? uxQueueMessagesWaiting(q) : 0; }

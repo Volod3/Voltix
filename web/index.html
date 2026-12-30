@@ -3,7 +3,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#0b0e17"><meta name="format-detection" content="telephone=no">
 <title>Voltix</title>
 <style>
-:root{--bg:#0b0e17;--card:#141a28;--card2:#1b2335;--line:#263047;--tx:#e8eefc;--tx2:#93a0bd;--ac:#5ee1ff;--ac2:#ffd84d;--ok:#4ade80;--bad:#ff6b7a;--r:14px}
+:root{color-scheme:dark;--bg:#0b0e17;--card:#141a28;--card2:#1b2335;--line:#263047;--tx:#e8eefc;--tx2:#93a0bd;--ac:#5ee1ff;--ac2:#ffd84d;--ok:#4ade80;--bad:#ff6b7a;--r:14px}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 20% -10%,#1b2a4a 0,var(--bg) 55%) fixed;color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:var(--ac)}button,input,select,textarea{font:inherit;color:inherit}
 .app{display:flex;min-height:100vh}
@@ -48,7 +48,7 @@ canvas{image-rendering:pixelated;width:100%;display:block}
 @media(max-width:760px){.app{flex-direction:column}nav{width:auto;height:auto;position:sticky;top:0;z-index:5;display:flex;overflow-x:auto;padding:8px;border:0;border-bottom:1px solid var(--line)}
 nav .logo{display:none}nav button{width:auto;white-space:nowrap}main{padding:14px}}
 html{-webkit-text-size-adjust:100%}body{-webkit-tap-highlight-color:transparent;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-.app{min-height:100vh;min-height:100dvh}nav{-webkit-backdrop-filter:blur(8px);height:100vh;height:100dvh}
+.app{min-height:100vh;min-height:100dvh}nav{-webkit-backdrop-filter:blur(8px)}main{min-width:0}@media(min-width:761px){nav{height:100vh;height:100dvh}}@media(max-width:760px){#main .grid{grid-template-columns:minmax(0,1fr)!important}nav::-webkit-scrollbar{display:none}}
 select,textarea,input[type=text],input[type=number],input[type=password],button{-webkit-appearance:none;appearance:none;border-radius:10px}select{background-image:linear-gradient(45deg,transparent 50%,var(--tx2) 50%),linear-gradient(135deg,var(--tx2) 50%,transparent 50%);background-position:calc(100% - 15px) 55%,calc(100% - 10px) 55%;background-size:5px 5px;background-repeat:no-repeat;padding-right:28px}
 .pad button,.ab button,.irb button,nav button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
 .pad button,.ab button{touch-action:none}
@@ -85,6 +85,21 @@ select,textarea,input[type=text],input[type=number],input[type=password],button{
 <div class="prog" style="margin:8px 0"><i id="upP"></i></div>
 <div class="list" id="flist"></div>
 <div class="bar" title="Заповненість"><i id="fsbar"></i></div><p class="sub" id="fsinfo"></p>
+</div>
+</template>
+<template id="t-apps">
+<h1>Додатки</h1>
+<div class="grid" style="grid-template-columns:minmax(260px,1fr) minmax(300px,2fr)">
+<div class="card"><h2>На приставці</h2>
+<div class="drop" id="apDrop">Перетягни сюди <b>.vap</b> (або натисни)</div><input type="file" id="apF" accept=".vap,.lua,.txt" multiple hidden>
+<div class="list" id="apList"></div>
+<h2 style="margin-top:14px">Нова програма</h2><div class="row" id="apNew"></div></div>
+<div class="card"><h2>Редактор</h2>
+<div class="row"><canvas id="apIcon" width="160" height="160" style="width:112px;height:112px;border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:crosshair"></canvas>
+<div style="flex:1;min-width:150px"><input type="text" id="apName" placeholder="Назва" maxlength="24" style="width:100%"><div id="apPerm" style="margin-top:8px"></div><button class="btn" id="apClr" style="margin-top:6px">Стерти іконку</button></div></div>
+<textarea id="apCode" spellcheck="false" autocapitalize="off" autocomplete="off" style="width:100%;height:340px;margin-top:10px;font:13px/1.45 ui-monospace,Consolas,monospace;white-space:pre;tab-size:2"></textarea>
+<div class="row"><button class="btn pri" id="apRun">▶ Зберегти й запустити</button><button class="btn" id="apSave">Зберегти</button><span class="sub" id="apMsg"></span></div>
+<p class="sub">Мова Lua. Головне: <code>update(dt)</code> — рух і кнопки, <code>draw()</code> — малювання. <code>text box line circle sprite key pressed tone burst exit</code>… Опис — docs/APPS.md.</p></div>
 </div>
 </template>
 <template id="t-ab">
@@ -162,17 +177,18 @@ const post = (u, body) => api(u, { method: 'POST', body: typeof body === 'object
 const toast = t => { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 2600) };
 const size = n => n < 1024 ? n + ' Б' : n < 1048576 ? (n / 1024).toFixed(1) + ' КБ' : (n / 1048576).toFixed(2) + ' МБ';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const PAGES = [['home', '🏠', 'Огляд'], ['files', '📁', 'Файли'], ['ab', '🕹️', 'Ігри Arduboy'], ['ai', '🤖', 'ШІ'], ['conv', '🎞️', 'Конвертер'], ['wifi', '📶', 'Wi-Fi'], ['ir', '📡', 'ІЧ-пульт'], ['sound', '🔊', 'Звук'], ['led', '💡', 'Світлодіод'], ['set', '⚙️', 'Налаштування'], ['sys', '🔧', 'Система']];
+const PAGES = [['home', '🏠', 'Огляд'], ['files', '📁', 'Файли'], ['apps', '🧩', 'Додатки'], ['ab', '🕹️', 'Ігри Arduboy'], ['ai', '🤖', 'ШІ'], ['conv', '🎞️', 'Конвертер'], ['wifi', '📶', 'Wi-Fi'], ['ir', '📡', 'ІЧ-пульт'], ['sound', '🔊', 'Звук'], ['led', '💡', 'Світлодіод'], ['set', '⚙️', 'Налаштування'], ['sys', '🔧', 'Система']];
 let timers = [];
 function go(p) {
 timers.forEach(clearInterval); timers = []; window._cvStop && window._cvStop();
 if (!$('#t-' + p)) p = 'home';
 $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
 $('#main').replaceChildren($('#t-' + p).content.cloneNode(true));
-({ home, files, ab, ai, conv, wifi, ir, sound, led, set: settings, sys })[p]();
+({ home, files, apps, ab, ai, conv, wifi, ir, sound, led, set: settings, sys })[p]();
 location.hash = p;
 }
 PAGES.forEach(([p, i, n]) => { const b = document.createElement('button'); b.dataset.p = p; b.innerHTML = `<span class="ico">${i}</span>${n}`; b.onclick = () => go(p); $('#nav').append(b) });
+api('/api/status').then(s => { if (s.arduboy === false) $('nav button[data-p=ab]').remove() }).catch(() => { });
 // ─── огляд ───
 async function home() {
 const st = async () => {
@@ -352,6 +368,60 @@ $('#sets').append(c);
 });
 }
 // ─── ігри Arduboy ───
+// ─── власні додатки ───
+const AP_PERM = { pins: 'піни EXP і світлодіод', sensors: 'датчики', files: 'файли', net: 'інтернет', background: 'робота у фоні' };
+const AP_TPL = {
+'Привіт': 'local n = 0\n\nfunction update(dt)\n  if pressed("a") then n = n + 1; tone(600 + n * 20, 30); burst(64, 40, 12) end\n  if pressed("b") then exit() end\nend\n\nfunction draw()\n  header("Hello")\n  font("big"); center(24, tostring(n))\n  font("small"); center(56, "A: count   B: exit")\nend\n',
+'Гра': 'local x, bx, by, score, speed = 54, 64, 10, 0, 34\n\nfunction update(dt)\n  if key("left") then x = math.max(0, x - 95 * dt) end\n  if key("right") then x = math.min(108, x + 95 * dt) end\n  if pressed("b") then exit() end\n  by = by + speed * dt\n  if by > 55 then\n    if bx > x - 3 and bx < x + 23 then\n      score = score + 1; speed = speed + 2; burst(bx, 55, 10); tone(880, 30)\n    else\n      shake(4); tone(180, 200); score, speed = 0, 34\n    end\n    bx, by = math.random(4, 122), 10\n  end\nend\n\nfunction draw()\n  box(x, 58, 20, 4, 1)\n  circle(bx, by, 3, true)\n  font("small"); text(1, 1, "score " .. score)\nend\n',
+'Порожня': 'function update(dt)\n  if pressed("b") then exit() end\nend\n\nfunction draw()\n  center(28, "My app")\nend\n'
+};
+let apFile = '', apBits = new Uint8Array(256);
+function apParse(t) {
+const r = { name: '', needs: '', icon: null, code: t }, m = t.match(/^\s*--\[\[([\s\S]*?)\]\]\r?\n?/); if (!m) return r;
+r.code = t.slice(m[0].length).replace(/^\s*\n/, ''); const L = m[1].split('\n').map(x => x.trim()), i = L.findIndex(x => /^icon\s*=/.test(x));
+for (const l of L) { const k = l.match(/^(name|needs)\s*=\s*(.*)$/i); if (k) r[k[1].toLowerCase()] = k[2] }
+if (i >= 0) { r.icon = new Uint8Array(256); for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if ((L[i + 1 + y] || '')[x] === '#') r.icon[y * 16 + x] = 1 }
+return r;
+}
+const apDraw = (c, b, k) => { const g = c.getContext('2d'); g.fillStyle = '#05070d'; g.fillRect(0, 0, 16 * k, 16 * k); for (let i = 0; i < 256; i++) { const x = i % 16, y = i >> 4; g.fillStyle = b[i] ? '#8ee6ff' : k > 4 ? '#101728' : '#05070d'; g.fillRect(x * k, y * k, k > 4 ? k - 1 : k, k > 4 ? k - 1 : k) } };
+async function apps() {
+const code = $('#apCode'), ic = $('#apIcon'), msg = t => $('#apMsg').textContent = t;
+$('#apPerm').innerHTML = Object.entries(AP_PERM).map(([k, t]) => `<label style="display:block"><input type="checkbox" value="${k}"> ${t}</label>`).join('');
+const show = (file, r) => { apFile = file; $('#apName').value = r.name; code.value = r.code; apBits = r.icon || new Uint8Array(256); $$('#apPerm input').forEach(e => e.checked = r.needs.includes(e.value)); apDraw(ic, apBits, 10); msg(file || 'нова') };
+let pen = null; const at = e => { const b = ic.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * 16 | 0, y = (e.clientY - b.top) / b.height * 16 | 0; return x >= 0 && y >= 0 && x < 16 && y < 16 ? y * 16 + x : -1 };
+const put = e => { const i = at(e); if (i >= 0 && pen !== null) { apBits[i] = pen; apDraw(ic, apBits, 10) } };
+ic.onpointerdown = e => { const i = at(e); if (i < 0) return; pen = apBits[i] ? 0 : 1; ic.setPointerCapture(e.pointerId); put(e) }; ic.onpointermove = put; ic.onpointerup = ic.onpointercancel = () => pen = null;
+$('#apClr').onclick = () => { apBits.fill(0); apDraw(ic, apBits, 10) };
+code.onkeydown = e => { if (e.key === 'Tab') { e.preventDefault(); code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end') } if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(false) } };
+const build = () => {
+const need = $$('#apPerm input:checked').map(e => e.value), any = apBits.some(x => x); let h = `--[[ GameOS app\nname = ${$('#apName').value.trim() || 'My app'}\n`;
+if (need.length) h += `needs = ${need.join(', ')}\n`;
+if (any) { h += 'icon =\n'; for (let y = 0; y < 16; y++) h += [...apBits.slice(y * 16, y * 16 + 16)].map(v => v ? '#' : '.').join('') + '\n' }
+return h + ']]\n\n' + code.value.replace(/\r/g, '').trimEnd() + '\n';
+};
+const save = async run => {
+const name = apFile || ($('#apName').value.trim() || 'My app').replace(/[\\/:*?"<>|]/g, '_') + '.vap';
+try { await upload(new File([build()], name), '/apps', p => msg(`${p * 100 | 0}%`)); apFile = name; msg('збережено: ' + name); if (run) { await post('/api/app/run?file=' + encodeURIComponent(name), ''); msg('запущено на приставці') } load() } catch (e) { msg('помилка: ' + e.message) }
+};
+const load = async () => {
+let l = []; try { l = await api('/api/fs/list?path=/apps') } catch { try { await post('/api/fs/mkdir?path=/apps', '') } catch { } }
+const el = $('#apList'); if (!el) return; el.innerHTML = '';
+for (const f of l.filter(f => !f.dir && /\.vap$/i.test(f.name))) {
+const p = encodeURIComponent('/apps/' + f.name); let t; try { t = await (await fetch('/api/fs/get?path=' + p)).text() } catch { continue }
+const r = apParse(t), d = document.createElement('div'); d.innerHTML = `<canvas width="32" height="32" style="width:32px;height:32px;flex:none;border-radius:5px"></canvas><span class="n">${esc(r.name || f.name)}</span><button class="btn" data-g>▶</button><a class="btn" href="/api/fs/get?dl=1&path=${p}" onclick="event.stopPropagation()">⬇</a><button class="btn bad" data-d>🗑</button>`;
+apDraw($('canvas', d), r.icon || new Uint8Array(256), 2); d.onclick = () => show(f.name, r);
+$('[data-g]', d).onclick = async e => { e.stopPropagation(); try { await post('/api/app/run?file=' + encodeURIComponent(f.name), ''); toast('Запущено: ' + (r.name || f.name)) } catch (er) { toast(er.message) } };
+$('[data-d]', d).onclick = async e => { e.stopPropagation(); if (!confirm('Видалити ' + (r.name || f.name) + '?')) return; try { await post('/api/fs/delete?path=' + p, ''); load() } catch (er) { toast(er.message) } };
+if (!$('#apList')) return; el.append(d);
+}
+if (!el.children.length) el.innerHTML = '<p class="sub">Поки порожньо: створи нову або закинь файл.</p>';
+};
+for (const n in AP_TPL) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = n; b.onclick = () => show('', { name: n === 'Гра' ? 'My game' : 'My app', needs: '', icon: null, code: AP_TPL[n] }); $('#apNew').append(b) }
+const send = async list => { for (const f of list) { const n = f.name.replace(/\.(lua|txt)$/i, '') + (/\.vap$/i.test(f.name) ? '' : '.vap'); try { await upload(new File([f], n), '/apps'); toast('Додано: ' + n) } catch (e) { toast('Помилка: ' + e.message) } } load() };
+const dz = $('#apDrop'); dz.onclick = () => $('#apF').click(); $('#apF').onchange = e => send([...e.target.files]); dz.ondragover = e => { e.preventDefault(); dz.classList.add('over') }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); send([...e.dataTransfer.files]) };
+$('#apSave').onclick = () => save(false); $('#apRun').onclick = () => save(true);
+show('', { name: 'My app', needs: '', icon: null, code: AP_TPL['Привіт'] }); load();
+}
 async function ab() {
 const load = async () => {
 let l = []; try { l = await api('/api/fs/list?path=/arduboy') } catch { }

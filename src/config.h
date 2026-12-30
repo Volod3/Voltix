@@ -21,7 +21,7 @@
 #define CFG_USE_BLE       1  // Bluetooth сканер
 #define CFG_USE_WIFI      1  // WiFi AP + веб-сервер
 #define CFG_USE_IR        1  // ІЧ-бластер
-#define CFG_USE_NRF24     1  // nRF24L01 spectrum/jammer
+#define CFG_USE_NRF24     1  // nRF24L01 spectrum
 // ── Ігри ─────────────────────────────────────────────────────
 #define CFG_GAME_SNAKE    1
 #define CFG_GAME_PONG     1
@@ -146,7 +146,7 @@ static_assert(pincheck::allowed(pincheck::N), "Використано забор
 
 // ── Версія системи ───────────────────────────────────────────────────────────
 #define VOLTIX_NAME    "GameOS"   // назва системи; пристрій/проєкт — Voltix
-#define VOLTIX_VERSION "5.0"
+#define VOLTIX_VERSION "5.1"
 
 // ── Карта EEPROM (512 байт) ──────────────────────────────────────────────────
 //   0..19   налаштування системи (vmain.cpp: saveSettings/loadSettings)
@@ -167,6 +167,12 @@ static_assert(pincheck::allowed(pincheck::N), "Використано забор
 #endif
 #ifndef HAS_PROMICRO
 #define HAS_PROMICRO 0
+#endif
+// Ігри Arduboy — лише на Ultra: там справжній чип Pro Micro; на ESP32 WROOM емуляція забирала пам'ять і йшла погано
+#if defined(BOARD_ULTRA)
+#define HAS_ARDUBOY 1
+#else
+#define HAS_ARDUBOY 0
 #endif
 #ifndef HAS_PSRAM
 #define HAS_PSRAM 0

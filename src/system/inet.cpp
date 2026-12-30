@@ -45,7 +45,7 @@ static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) {
   return code;
 }
 
-static String urlEncode(const char* s) {
+String urlEncode(const char* s) {
   String r; char b[4];
   for (; *s; s++) {
     unsigned char c = *s;
@@ -175,22 +175,24 @@ static void jobPing() {
   if (!p.n) setErr(IJ_PING, "No response"); else status[IJ_PING] = IS_OK;
 }
 
-// Запит власної програми: адресу дає вона, відповідь забирає inetBody()
-static char appUrl[256]; static String appBody;
-static void jobApp() {
-  HTTPClient http; WiFiClient plain; WiFiClientSecure tls; bool https = !strncmp(appUrl, "https", 5); appBody = String();
+// Довільний запит: адресу дає програма, відповідь забирає inetBody(). Канали незалежні: програма у фоні не чекає екрана
+static String fUrl[2], fBody[2];
+static void jobFetch(InetJob j) {
+  String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP];
+  HTTPClient http; WiFiClient plain; WiFiClientSecure tls; bool https = url.startsWith("https"); body = String();
   if (https) { tls.setInsecure(); tls.setTimeout(9); }
-  if (!(https ? http.begin(tls, appUrl) : http.begin(plain, appUrl))) { setErr(IJ_APP, "Bad address"); return; }
-  http.setTimeout(8000); http.setConnectTimeout(8000); http.setReuse(false); http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); http.setUserAgent("Voltix/" VOLTIX_VERSION);
+  if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { setErr(j, "Bad address"); return; }
+  http.setTimeout(8000); http.setConnectTimeout(8000); http.setReuse(false); http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setUserAgent("GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)");      // Вікіпедія відмовляє безіменним клієнтам
   int code = http.GET(); char e[24];
-  if (code != 200) { snprintf(e, sizeof e, code < 0 ? "No connection" : "HTTP error %d", code); setErr(IJ_APP, e); }
-  else if (http.getSize() > 48 * 1024) setErr(IJ_APP, "Answer is too big");
-  else { appBody = http.getString(); if (appBody.length() > 48 * 1024) { appBody = String(); setErr(IJ_APP, "Answer is too big"); } else status[IJ_APP] = IS_OK; }
+  if (code != 200) { snprintf(e, sizeof e, code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e); }
+  else if (http.getSize() > 48 * 1024) setErr(j, "Answer is too big");
+  else { body = http.getString(); if (body.length() > 48 * 1024) { body = String(); setErr(j, "Answer is too big"); } else status[j] = IS_OK; }
   http.end();
 }
-bool inetFetch(const char* url) { if (status[IJ_APP] == IS_BUSY || strlen(url) >= sizeof appUrl) return false; strcpy(appUrl, url); inetRequest(IJ_APP); return true; }
-const char* inetBody() { return appBody.c_str(); }
-size_t inetBodyLen() { return appBody.length(); }
+bool inetFetch(const char* url, InetJob j) { if (j < IJ_APP || status[j] == IS_BUSY || strlen(url) > 1000) return false; fUrl[j - IJ_APP] = url; inetRequest(j); return true; }
+const char* inetBody(InetJob j) { return fBody[j - IJ_APP].c_str(); }
+size_t inetBodyLen(InetJob j) { return fBody[j - IJ_APP].length(); }
 
 static void worker(void*) {
   for (;;) {
@@ -202,7 +204,7 @@ static void worker(void*) {
       case IJ_RATES: jobRates(); break;
       case IJ_IPINFO: if (fetchIp()) status[IJ_IPINFO] = IS_OK; break;
       case IJ_PING: jobPing(); break;
-      case IJ_APP: jobApp(); break;
+      case IJ_APP: case IJ_WEB: jobFetch((InetJob)j); break;
     }
   }
 }

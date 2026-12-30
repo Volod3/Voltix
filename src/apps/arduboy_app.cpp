@@ -12,6 +12,7 @@
 #include "../voltix.h"
 #include "../system/board.h"
 #include "../system/promicro.h"
+#if HAS_ARDUBOY
 #pragma GCC optimize("O2")             // гарячий цикл інтерпретатора — найшвидший код
 // У IRAM лежить лише runCycles (зібраний з -Os, ~7 КБ) — без промахів кешу флешу. Якщо лінкер скаже
 // «iram0_0_seg overflowed» — додайте у build_flags: -DARDUBOY_NO_IRAM
@@ -824,3 +825,9 @@ bool arduboyRunning() {
 #endif
   return running && !paused;
 }
+#else
+void arduboyOpen(const char*) { uiMessage("Arduboy game", "Needs GameOS Ultra", "with a Pro Micro chip", 1800); }
+void arduboyService() {}
+void appArduboyRun() { navBack(); }
+bool arduboyRunning() { return false; }
+#endif
