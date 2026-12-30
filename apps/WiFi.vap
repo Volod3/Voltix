@@ -1,0 +1,61 @@
+--[[ GameOS app
+name = WiFi
+needs = net
+icon =
+................
+....########....
+..##........##..
+.#....####....#.
+#...##....##...#
+...#........#...
+.....######.....
+....#......#....
+......####......
+.....#....#.....
+.......##.......
+......####......
+......####......
+.......##.......
+................
+................
+]]
+-- Які мережі довкола і наскільки сильні. A — шукати ще, стрілки — гортати, B — вихід.
+local list, top, spin, shown = nil, 0, 0, 0
+
+function init() wifi_scan() end
+
+function update(dt)
+  spin = spin + dt
+  if not list then
+    list = wifi_networks()                    -- nil, доки пошук іде
+    if list then
+      table.sort(list, function(a, b) return a.rssi > b.rssi end)
+      shown = 0; tone(1200, 40)
+    end
+  else
+    shown = math.min(1, shown + dt * 2)       -- смужки плавно виростають
+    if repeated("down") and top < #list - 4 then top = top + 1 end
+    if repeated("up") and top > 0 then top = top - 1 end
+    if pressed("a") then list = nil; top = 0; wifi_scan() end
+  end
+  if pressed("b") then exit() end
+end
+
+function draw(dt)
+  header("Wi-Fi")
+  if not list then                            -- радар
+    for i = 0, 2 do circle(64, 38, (spin * 14 + i * 8) % 24) end
+    line(64, 38, 64 + math.cos(spin * 4) * 22, 38 + math.sin(spin * 4) * 22)
+    return
+  end
+  if #list == 0 then center(30, "No networks"); return end
+  font("small")
+  for i = 1, 4 do
+    local n = list[top + i]; if not n then break end
+    local y = 6 + i * 13
+    text(2, y, (string.sub(n.ssid ~= "" and n.ssid or "(hidden)", 1, 17):gsub("[\xC0-\xFF]$", "")) .. (n.lock and "" or " *"))
+    local p = math.max(0, math.min(1, (n.rssi + 95) / 55)) * shown
+    frame(76, y - 5, 34, 6); box(76, y - 5, 34 * p, 6)
+    text(113, y, n.rssi)
+  end
+end

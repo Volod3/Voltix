@@ -6,7 +6,7 @@
 #pragma once
 #include <Arduino.h>
 
-enum ShellAct : uint8_t { SA_NONE, SA_CLEAR, SA_EXIT, SA_SUDO, SA_MATRIX, SA_TRAIN, SA_PASSWD };   // що екран має зробити після команди
+enum ShellAct : uint8_t { SA_NONE, SA_CLEAR, SA_EXIT, SA_SUDO, SA_MATRIX, SA_TRAIN, SA_PASSWD, SA_AI };   // що екран має зробити після команди
 enum ShellWho : uint8_t { SW_USER, SW_AI };            // ШІ: ключі /ai недоступні навіть із sudo, бо відповідь іде в інтернет
 
 String shellRun(const char* line, ShellWho who = SW_USER);   // виконати рядок, повернути текст

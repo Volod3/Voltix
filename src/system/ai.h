@@ -12,15 +12,15 @@
 #include "../config.h"
 
 enum AiState : uint8_t { AI_IDLE, AI_BUSY, AI_DONE, AI_ERROR };
-struct AiMsg { bool me; uint8_t bot; uint32_t t; const char* text; };   // t — коли з'явилось (для анімації)
+struct AiMsg { bool me; uint8_t bot; uint32_t t; const char* text; bool tool; };   // t — коли з'явилось (для анімації)
 
-enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_FREE, AP_COUNT };
-struct AiBot { const char* name; const char* by; const uint8_t* logo; const uint8_t* big; AiProv prov; const char* model; };   // logo 16×16, big 32×32
+enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_FREE, AP_CLAUDE, AP_COUNT };
+struct AiBot { const char* name; const char* by; const uint8_t* logo; const uint8_t* big; AiProv prov; const char* model; bool eyes; };   // eyes — розуміє картинки; logo 16×16, big 32×32
 
 #if HAS_PSRAM
 #define AI_CHATS 8          // розмов
 #define AI_MSGS 40          // повідомлень у кожній
-#define AI_TEXT 7000        // байтів у відповіді
+#define AI_TEXT 14000       // байтів у відповіді
 #else
 #define AI_CHATS 4
 #define AI_MSGS 14
@@ -37,6 +37,13 @@ void aiSetKey(AiProv p, const char* key);
 String aiGetKey(AiProv p);
 
 void aiAsk(const char* text);          // додає повідомлення і надсилає розмову поточному асистенту
+// Картинка до наступного запитання: знімок .vxi, .png, .jpg або .webp. У розмові вона лишається рядком «[pic /шлях]»
+bool aiAttach(const char* path);       // false — такого файлу немає або він завеликий; nullptr — прибрати
+const char* aiAttached();              // шлях або ""
+// Продовжити розмову самому: результат команди чи перевірки програми йде до ШІ як повідомлення приставки
+bool aiContinue(const char* result, const uint8_t* shots = nullptr);   // shots — два кадри 128×64 (2 КБ) або nullptr
+int  aiWaitLeft();                     // скільки секунд безкоштовний сервіс просить зачекати
+bool aiSees();                         // поточний асистент розуміє картинки
 void aiRetry();                        // ще раз спитати про останнє повідомлення
 void aiCancel();                       // зупинити відповідь; написане лишається
 AiState aiState();
@@ -50,6 +57,7 @@ void aiClear();
 // Помічник: ШІ може прислати програму або команди. Нічого не відбувається саме — екран чату питає дозволу
 const char* aiPendingApp();            // текст програми .vap або nullptr
 const char* aiPendingAppName();
+bool aiPendingAppNew();                // програма щойно надійшла (питання скидає прапорець)
 void aiPendingAppDone();
 bool aiPendingCmd(char* out, size_t n);    // наступна команда з останньої відповіді; false — більше немає
 void aiNote(const char* text);         // дописати результат у розмову від імені приставки

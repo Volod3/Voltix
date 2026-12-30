@@ -176,7 +176,7 @@ static void jobPing() {
 }
 
 // Довільний запит: адресу дає програма, відповідь забирає inetBody(). Канали незалежні: програма у фоні не чекає екрана
-static String fUrl[2], fBody[2];
+static String fUrl[2], fBody[2], fPost[2], fType[2];
 static void jobFetch(InetJob j) {
   String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP];
   HTTPClient http; WiFiClient plain; WiFiClientSecure tls; bool https = url.startsWith("https"); body = String();
@@ -184,13 +184,14 @@ static void jobFetch(InetJob j) {
   if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { setErr(j, "Bad address"); return; }
   http.setTimeout(8000); http.setConnectTimeout(8000); http.setReuse(false); http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setUserAgent("GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)");      // Вікіпедія відмовляє безіменним клієнтам
-  int code = http.GET(); char e[24];
-  if (code != 200) { snprintf(e, sizeof e, code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e); }
+  String& post = fPost[j - IJ_APP]; if (post.length()) http.addHeader("Content-Type", fType[j - IJ_APP]);
+  int code = post.length() ? http.POST(post) : http.GET(); char e[24]; const bool good = code == 200 || (post.length() && code > 200 && code < 300); post = String();
+  if (!good) { snprintf(e, sizeof e, code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e); }
   else if (http.getSize() > 48 * 1024) setErr(j, "Answer is too big");
   else { body = http.getString(); if (body.length() > 48 * 1024) { body = String(); setErr(j, "Answer is too big"); } else status[j] = IS_OK; }
   http.end();
 }
-bool inetFetch(const char* url, InetJob j) { if (j < IJ_APP || status[j] == IS_BUSY || strlen(url) > 1000) return false; fUrl[j - IJ_APP] = url; inetRequest(j); return true; }
+bool inetFetch(const char* url, InetJob j, const char* post, size_t n, const char* type) { if (j < IJ_APP || status[j] == IS_BUSY || strlen(url) > 1000) return false; fUrl[j - IJ_APP] = url; String& p = fPost[j - IJ_APP]; p = String(); if (post) { p.concat(post, n); fType[j - IJ_APP] = type ? type : "text/plain"; } inetRequest(j); return true; }
 const char* inetBody(InetJob j) { return fBody[j - IJ_APP].c_str(); }
 size_t inetBodyLen(InetJob j) { return fBody[j - IJ_APP].length(); }
 

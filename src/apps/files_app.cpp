@@ -201,9 +201,9 @@ void appFilesRun() {
     u8g2.setFont(UI_FONT); uiCenterStr(30, "Empty folder");
     u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, clipFile()[0] ? "A: new file, hold A: paste" : "A: new file, or upload by web");
     // скільки пам'яті зайнято — підписана смужка
-    char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)(fsUsedCached() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
+    char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)(fsUsedCached() / 1024), (unsigned)(fsTotalCached() / 1024));
     uiCenterStr(54, b);
-    uiBar(24, 57, 80, 5, (float)fsUsedCached() / max((size_t)1, LittleFS.totalBytes()));
+    uiBar(24, 57, 80, 5, (float)fsUsedCached() / max((size_t)1, fsTotalCached()));
   } else uiListDraw(fl, item);
   if (nEnts && runMenu()) return;
   u8g2.sendBuffer();

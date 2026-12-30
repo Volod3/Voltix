@@ -116,7 +116,7 @@ static void drawMain() {
   }
   // вказівник «тицяє» в кнопку
   int bob = (int)roundf(sinf(now / 220.0f) * 1.5f);
-  u8g2.drawXBM(17 + bob, 29 + bob, GOS_POINTER_W, GOS_POINTER_H, GOS_POINTER);
+  if (netState() != NET_CONNECTED && netState() != NET_CONNECTING && !netApOn()) u8g2.drawXBM(17 + bob, 29 + bob, GOS_POINTER_W, GOS_POINTER_H, GOS_POINTER);
   // кнопка Scan Wifi: у фокусі — заливається; при скануванні — біжить смужка
   bool bf = focus == 1;
   uiButton(30, 41, 92, 16, netScanning() ? "Scanning..." : "Scan Wi-Fi", bf, bf && keyDown(BTN_A));

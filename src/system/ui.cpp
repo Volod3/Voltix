@@ -1,5 +1,6 @@
 // Voltix — бібліотека інтерфейсу (див. ui.h)
 #include "../voltix.h"
+#include "sleep.h"
 #include "ui.h"
 #include "icons.h"
 #include "settings.h"
@@ -51,7 +52,7 @@ void uiFrameBegin() {
   static uint32_t prevUs = 0; uint32_t us = micros();      // мікросекунди: рух рівний, без «сходинок» у 1 мс
   float d = prevUs ? (us - prevUs) / 1000000.0f : 0.016f; prevUs = us;
   if (d > 0.1f) d = 0.1f;
-  if (d < 0.001f) d = 0.001f;
+  if (d < 0.0001f) d = 0.0001f;                            // було 0.001: на дуже коротких кадрах час набігав, і все пришвидшувалось
   dtS = d;
   if (prevMs > 8000 && now - prevMs > 700) uiSlowNote(now - prevMs); prevMs = now;   // хто завмирав: команда dmesg у терміналі
   static const uint16_t repDelay[3] = {450, 320, 220};
@@ -114,17 +115,29 @@ float easeOutBack(float t) { t = constrain(t, 0.0f, 1.0f); const float c1 = 1.70
 float easeInOutQuad(float t) { t = constrain(t, 0.0f, 1.0f); return t < 0.5f ? 2 * t * t : 1 - powf(-2 * t + 2, 2) / 2; }
 
 // LittleFS::usedBytes() обходить усю файлову систему (десятки–сотні мс) — у кадрі малювання це давало лаги.
-// Кеш на 2 с; fsInvalidate() скидає його після запису/видалення.
-// На диску 16 МБ обхід ще довший, тож чим довше рахували, тим рідше перераховуємо.
-static size_t fsUsedC = 0; static uint32_t fsUsedT = 0, fsUsedEvery = 2000; static bool fsUsedOk = false;
+// Тому рахує окрема задача на другому ядрі, а екран одразу отримує останнє відоме число.
+// Перший підрахунок іде під час заставки. fsInvalidate() просить перерахувати після запису/видалення.
+static volatile size_t fsUsedC = 0, fsTotalC = 0; static volatile uint32_t fsUsedT = 0, fsUsedEvery = 2000; static volatile bool fsUsedOk = false, fsBusy = false;
+static void fsCount() {
+  uint32_t t = millis(); fsUsedOk = true;                       // файл, записаний під час підрахунку, скине прапорець знову
+  fsUsedC = LittleFS.usedBytes(); fsTotalC = LittleFS.totalBytes(); fsUsedT = millis();
+  fsUsedEvery = constrain((fsUsedT - t) * 400, 2000u, 60000u);
+}
 size_t fsUsedCached() {
   if (!fsUsedOk || millis() - fsUsedT > fsUsedEvery) {
-    uint32_t t = millis(); fsUsedC = LittleFS.usedBytes(); fsUsedT = millis(); fsUsedOk = true;
-    fsUsedEvery = constrain((fsUsedT - t) * 400, 2000u, 60000u);
+#if defined(GAMEOS_EMU)
+    fsCount();
+#else
+    if (!fsBusy) {
+      fsBusy = true;
+      if (xTaskCreatePinnedToCore([](void*) { fsCount(); fsBusy = false; vTaskDelete(nullptr); }, "fsinfo", 4096, nullptr, 1, nullptr, 0) != pdPASS) { fsCount(); fsBusy = false; }
+    }
+#endif
   }
   return fsUsedC;
 }
-size_t fsFreeCached() { size_t t = LittleFS.totalBytes(), u = fsUsedCached(); return t > u ? t - u : 0; }
+size_t fsTotalCached() { if (!fsTotalC) fsTotalC = LittleFS.totalBytes(); return fsTotalC; }      // totalBytes() теж обходить увесь диск: 30 мс на кожен виклик
+size_t fsFreeCached() { size_t t = fsTotalCached(), u = fsUsedCached(); return t > u ? t - u : 0; }
 void fsInvalidate() { fsUsedOk = false; }
 
 uint32_t gameTickMs(uint32_t base) {
@@ -140,19 +153,25 @@ static void screenshotKeys() {
   if (!t) t = millis();
   if (!done && millis() - t > 600) { done = true; keyConsume(BTN_UP); keyConsume(BTN_DOWN); uiScreenshot(nullptr); }
 }
-void frameLimiter(bool gamePace) {
-  static uint32_t last = 0;
-  uint32_t target;
-  if (arduboyRunning()) target = 8;       // емулятор Arduboy сам тримає темп гри; екран оновлюємо щойно є новий кадр
-  else if (gamePace) target = gameTickMs(16);             // ігри: рівні 60 кадрів, темп — із «Game speed»
-  else target = vs.fpsCap == 0 ? 33 : vs.fpsCap == 1 ? 16 : 8;      // «Max» — 120: більше екран однаково не покаже, а батарея витрачалась
+#if defined(GAMEOS_EMU)
+int emuFrameUs = 0;                                      // перевірка: змусити будь-яку частоту кадрів
+#endif
+// Дедлайни в мікросекундах і завжди від попереднього дедлайну: середня частота рівна (60 — це 60, а не 62)
+void frameLimiter(bool) {
+  static uint32_t next = 0;
+  uint32_t period = arduboyRunning() ? 8000 : vs.fpsCap == 0 ? 33333 : vs.fpsCap == 1 ? 16667 : 8333;   // емулятор Arduboy сам тримає темп гри
+  if (powerSaving()) period = max(period, (uint32_t)16667);                    // економія: ніколи не більше 60
+#if defined(GAMEOS_EMU)
+  if (emuFrameUs) period = emuFrameUs;
+#endif
   screenshotKeys();
-  uint32_t el = millis() - last;
+  int32_t wait = next - micros();
+  if (wait < -(int32_t)period || wait > 2 * (int32_t)period) { wait = 0; next = micros(); }     // щойно була довга робота — не наздоганяти
+  next += period;
   uiUnlock();
-  if (el < target) vTaskDelay(pdMS_TO_TICKS(target - el));
-  else if (target == 0 || uiWanted) vTaskDelay(1);         // дати подихати Wi-Fi, вебу і сторожовому таймеру
+  if (wait >= 1000) vTaskDelay(pdMS_TO_TICKS(wait / 1000));
+  else if (uiWanted) vTaskDelay(1);                      // дати подихати вебу
   uiLock();
-  last = millis();
 }
 
 // ══ Кнопки ════════════════════════════════════════════════════════════════════
@@ -303,7 +322,7 @@ void uiBattery(int x, int y, int w, int h) {
   float lv = pct / 100.0f * iw; if (chg) lv += (iw - lv) * ((now / 40) % 40) / 40.0f;
   if (pct <= 10 && !chg && (now / 400) & 1) lv = 0; else lv = max(lv, 1.0f);
   for (int r = 0; r < ih; r++) {
-    float e = lv; if (lv > 1.5f && lv < iw - 0.5f && vs.animSpeed != 3) e += sinf(now / 260.0f + r * 1.3f) * 0.8f;      // край рідини хвилюється
+    float e = lv; if (lv > 1.5f && lv < iw - 0.5f && vs.animSpeed != 3) e += sinf(now / 300.0f + r * 4.2f / ih) * 0.9f;      // край рідини хвилюється
     int n = constrain((int)roundf(e), 0, iw); if (n) u8g2.drawHLine(x + 2, y + 2 + r, n);
   }
   if (chg) {                                                                       // блискавка з власним чорним контуром
@@ -313,6 +332,16 @@ void uiBattery(int x, int y, int w, int h) {
   } else if (pi.state == PWR_PLUGGED) {                                            // повна й на дроті — галочка
     int cx = x + bw / 2 - 2, cy = y + h / 2; u8g2.setDrawColor(!col); for (int k = 0; k < 2; k++) { u8g2.drawLine(cx - 1, cy + k, cx + 1, cy + 2 + k - (k ? 1 : 0)); u8g2.drawLine(cx + 1, cy + 1 + k, cx + 4, cy - 2 + k); } u8g2.setDrawColor(col);
   }
+}
+// Рідина, що заливає плитку знизу: XOR, поверхня хвилюється, поки рухається. Внутрішні кути заокруглені разом із рамкою.
+void uiXorFill(int x, int y, int s, int fill, uint32_t now) {
+  uint8_t col = u8g2.getDrawColor(); u8g2.setDrawColor(2);
+  for (int c = 1; c < s - 1; c++) {
+    int cut = c == 1 || c == s - 2 ? 3 : c == 2 || c == s - 3 ? 1 : 0, top = s - fill;
+    if (fill < s) top += (int)roundf(sinf(now / 60.0f + c * 0.6f) * 1.5f);
+    top = max(top, 1 + cut); int y0 = max(0, y + top), h = y + s - 1 - cut - y0; if (h > 0) u8g2.drawVLine(x + c, y0, h);
+  }
+  u8g2.setDrawColor(col);
 }
 void uiIconLive(int x, int y, const uint8_t* ic, bool sel) {
   static const uint8_t* cur = nullptr; static uint32_t t0 = 0;
@@ -687,37 +716,71 @@ static void uiClipRBox(int x, int y, int w, int h, int r) {
 #define HOG_OWN 1
 static const uint8_t HOG_W = 40, HOG_H = 34;
 #endif
-static uint32_t hogT = 0; static int hogMa = 0; static const uint32_t HOG_MS = 5200;
-void uiHogShow(float mA) { hogT = uiStamp(); hogMa = (int)roundf(mA); audioTone(330, 90); audioTone(262, 90); audioTone(196, 160); }
+static uint32_t hogT = 0; static char hogText[96] = ""; static const uint32_t HOG_MS = 6000;
+void uiHogSay(const char* text) { hogT = uiStamp(); strlcpy(hogText, text, sizeof hogText); audioTone(330, 90); audioTone(262, 90); audioTone(196, 160); }
+void uiHogShow(float mA) { char b[96]; snprintf(b, sizeof b, "Are you f*cking crazy? The power consumption is about %d mA!", (int)roundf(mA)); uiHogSay(b); }
 bool uiHogActive() { return hogT != 0; }
-void uiHogDraw() {
-  if (!hogT) return;
-  uint32_t e = millis() - hogT; if (e > HOG_MS) { hogT = 0; return; }
-  float t = e < 450 ? easeOutBack(e / 450.0f) : e > HOG_MS - 350 ? 1 - easeInOutQuad((e - (HOG_MS - 350)) / 350.0f) : 1;
-  int ax = 128 - HOG_W, ay = (int)roundf((min(t, 1.06f) - 1) * (HOG_H + 2)) + (int)roundf(sinf(e / 210.0f) * 1.2f) - 1;   // висить і гойдається
-  bool talk = e > 500 && e < 3300 && (e / 130) & 1;
-  u8g2.setFontMode(1);
+// Точка персонажа: -1 — прозоро, 0 — чорна, 1 — біла
+static int hogPx(int x, int y, bool talk, bool blink) {
 #if HOG_OWN
   // запасний персонаж: батарейка з обличчям, догори дриґом
-  u8g2.setDrawColor(0); uiClipRBox(ax - 2, ay - 2, HOG_W + 4, HOG_H + 4, 7); u8g2.setDrawColor(1); uiClipRBox(ax, ay - 6, HOG_W, HOG_H + 4, 6); uiClipRBox(ax + 13, ay + HOG_H - 3, 14, 5, 2);
-  u8g2.setDrawColor(0);
-  if (ay > -16) { for (int k : {9, 25}) { u8g2.drawBox(ax + k, max(0, ay + 16), 6, 6); } u8g2.drawBox(ax + 13, max(0, ay + (talk ? 5 : 8)), 14, talk ? 7 : 3); }
-  u8g2.setDrawColor(1); if (ay > -14) for (int k : {11, 27}) u8g2.drawBox(ax + k, max(0, ay + 17), 2, 2);
+  auto in = [&](int bx, int by, int w, int h) { return x >= bx && x < bx + w && y >= by && y < by + h; };
+  auto rr = [&](int bx, int by, int w, int h, int r) { if (!in(bx, by, w, h)) return false; int dx = max(max(bx + r - x, x - (bx + w - 1 - r)), 0), dy = max(max(by + r - y, y - (by + h - 1 - r)), 0); return dx * dx + dy * dy <= r * r + 1; };
+  if (rr(2, -8, 36, 36, 6) || rr(14, 26, 12, 5, 2)) {
+    if (blink) { if (in(9, 18, 7, 2) || in(24, 18, 7, 2)) return 0; }
+    else { if (in(11, 17, 2, 2) || in(26, 17, 2, 2)) return 1; if (in(9, 15, 7, 7) || in(24, 15, 7, 7)) return 0; }
+    for (int k = 0; k < 6; k++) if (in(8 + k, 23 + k / 2, 2, 2) || in(30 - k, 23 + k / 2, 2, 2)) return 0;      // зведені брови
+    return talk ? !rr(14, 3, 12, 8, 3) : !in(14, 8, 12, 2);
+  }
+  return rr(0, -10, 40, 40, 8) || rr(12, 26, 16, 7, 3) ? 0 : -1;
 #else
-  const int st = (HOG_W + 7) / 8;                         // біле тіло з чорним контуром, тло навколо прозоре
-  for (int y = 0; y < HOG_H; y++) { int yy = ay + y; if (yy < 0) continue; for (int x = 0; x < HOG_W; x++) { int k = y * st + (x >> 3), b = x & 7; if (!(HOG_MASK[k] >> b & 1)) continue; u8g2.setDrawColor(HOG_ART[k] >> b & 1); u8g2.drawPixel(ax + x, yy); } }
+  (void)talk; (void)blink; if (x < 0 || y < 0 || x >= HOG_W || y >= HOG_H) return -1;
+  const int k = y * ((HOG_W + 7) / 8) + (x >> 3), b = x & 7; return HOG_MASK[k] >> b & 1 ? HOG_ART[k] >> b & 1 : -1;
 #endif
-  // хмаринка: літери з'являються по одній
-  float b = easeOutBack(constrain((e - 380.0f) / 260.0f, 0.0f, 1.0f)) * (e > HOG_MS - 350 ? t : 1); if (e < 380 || b < 0.1f) { u8g2.setDrawColor(1); return; }
-  const int bw = ax - 5, bh = (int)(45 * min(b, 1.0f)), by = 3;
-  u8g2.setDrawColor(0); uiClipRBox(0, by - 2, bw + 4, bh + 4, 5); u8g2.setDrawColor(1); if (bh > 8) u8g2.drawRFrame(1, by, bw, bh, 4);
-  if (b > 0.9f && bh > 40) {
-    for (int k = 0; k < 4; k++) u8g2.drawVLine(bw + k, by + 14 + k, 7 - 2 * k > 0 ? 7 - 2 * k : 1);                                  // хвостик до рота
-    char s[96]; snprintf(s, sizeof s, "Are you f*cking crazy? The power consumption is about %d mA!", hogMa);
-    int vis = min((int)strlen(s), (int)((e - 500) / 32)); s[max(0, vis)] = 0;
-    u8g2.setFont(u8g2_font_4x6_tf); uiDrawWrapped(6, by + 9, bw - 8, 8, s, 0, by + bh);
+}
+// Вистава: визирає — стрибає вниз, розтягуючись, — гойдається, як маятник, — говорить — присідає і злітає вгору
+void uiHogDraw() {
+  if (!hogT) return;
+  const uint32_t e = millis() - hogT; if (e > HOG_MS) { hogT = 0; return; }
+  const uint32_t OUT = HOG_MS - 420; float t;
+  if (e < 200) t = 0.34f * easeOutCubic(e / 200.0f);
+  else if (e < 620) t = 0.34f + 0.03f * sinf(e / 45.0f);                        // визирнув і роззирається
+  else if (e < 1000) t = 0.34f + 0.66f * easeOutBack((e - 620) / 380.0f);
+  else if (e < OUT) t = 1 + 0.10f * expf((1000.0f - e) / 260.0f) * sinf((e - 1000) / 48.0f);
+  else { float k = (e - OUT) / 420.0f; t = k < 0.3f ? 1 + 0.12f * sinf(k / 0.3f * 1.5708f) : 1.12f * (1 - easeInOutQuad((k - 0.3f) / 0.7f)); }
+  const float sy = max(1.0f, min(t, 1.18f)); const int ay = t < 1 ? (int)roundf((t - 1) * (HOG_H + 2)) : 0;
+  const float swing = e < 620 ? sinf(e / 90.0f) * 2 : (sinf((e - 620) / 170.0f) * 6 * expf((620.0f - e) / 700.0f) + sinf(e / 430.0f) * 1.1f);
+  const int ax = 127 - HOG_W;
+  const bool talk = e > 1100 && e < 3700 && (e / 120) & 1, blink = e % 1700 < 120;
+  u8g2.setFontMode(1);
+  for (int yy = 0; yy < 64; yy++) {
+    const int y = (int)((yy - ay) / sy); if (y >= HOG_H) break;
+    const int dx = (int)roundf(swing * y / HOG_H);                              // що нижче від стелі, то більший розмах
+    for (int x = 0; x < HOG_W; x++) { int c = hogPx(x, y, talk, blink), xx = ax + x + dx; if (c < 0 || xx < 0 || xx > 127) continue; u8g2.setDrawColor(c); u8g2.drawPixel(xx, yy); }
+  }
+  // пил зі стелі: сиплеться, коли персонаж пробивається
+  u8g2.setDrawColor(1);
+  for (int k = 0; k < 14; k++) { float q = ((int)e - 600 - k * 14) / 1000.0f; if (q <= 0 || q > 0.75f) continue; int x = ax + (k * 37) % HOG_W + (int)(((k * 13) % 9 - 4) * q * 5), y = (int)(q * 12 + q * q * 105); if (y < 64 && x >= 0 && x < 128) { u8g2.drawPixel(x, y); if (k & 1 && x < 127) u8g2.drawPixel(x + 1, y); } }
+  if (e > 200 && e < 620 && (e / 90) & 1) { u8g2.setFont(u8g2_font_7x13B_tf); u8g2.setDrawColor(0); u8g2.drawBox(ax - 11, 2, 9, 13); u8g2.setDrawColor(1); u8g2.drawStr(ax - 10, 13, "!"); }
+  // хмаринка: виростає з рота, літери з'являються по одній
+  const float b = e < 950 ? 0 : e > OUT ? 1 - min(1.0f, (e - OUT) / 150.0f) : easeOutBack(min(1.0f, (e - 950) / 260.0f)); if (b < 0.12f) return;
+  u8g2.setFont(u8g2_font_4x6_tf); const int full = ax - 7, rows = uiWrapCount(hogText, full - 8), H = min(58, rows * 8 + 9);
+  const int bw = (int)(full * min(b, 1.0f)), bh = (int)(H * min(b, 1.0f)), bx = full + 1 - bw, by = 3 + (int)roundf(sinf(e / 380.0f)); 
+  u8g2.setDrawColor(0); uiClipRBox(bx - 2, by - 2, bw + 4, bh + 4, 5); u8g2.setDrawColor(1); if (bh > 9 && bw > 9) u8g2.drawRFrame(bx, by, bw, bh, 4);
+  if (b > 0.9f && b <= 1.001f) {
+    for (int k = 0; k < 4; k++) { int y0 = by + 12 + k, n = 7 - 2 * k; u8g2.setDrawColor(0); u8g2.drawVLine(bx + bw - 1 + k, y0, n); u8g2.setDrawColor(1); u8g2.drawPixel(bx + bw - 1 + k, y0); u8g2.drawPixel(bx + bw - 1 + k, y0 + n - 1); }     // хвостик до рота
+    char s[96]; strlcpy(s, hogText, sizeof s); int vis = constrain((int)((int)e - 1100) / 28, 0, (int)strlen(s)); s[vis] = 0;
+    uiDrawWrapped(bx + 5, by + 9, full - 8, 8, s, 0, by + bh);
   }
   u8g2.setDrawColor(1);
+}
+
+// Частота кадрів — вузьким стовпчиком цифр на лівому краю: не закриває ні шапку, ні підказки, ні рахунок у грі
+static void drawFps() {
+  static const uint8_t D[10][5] = {{7,5,5,5,7},{2,3,2,2,7},{7,4,7,1,7},{7,4,6,4,7},{5,5,7,4,4},{7,1,7,4,7},{7,1,7,5,7},{7,4,4,2,2},{7,5,7,5,7},{7,5,7,4,7}};
+  char b[6]; int n = snprintf(b, sizeof b, "%u", u8g2.fps()), y = 32 - n * 3;
+  u8g2.setDrawColor(0); u8g2.drawBox(0, y - 1, 3, n * 6 + 1); u8g2.setDrawColor(1);
+  for (int i = 0; i < n; i++) for (int r = 0; r < 5; r++) for (int c = 0; c < 3; c++) if (D[b[i] - '0'][r] >> c & 1) u8g2.drawPixel(c, y + i * 6 + r);
 }
 
 void uiOverlay() {
@@ -742,18 +805,13 @@ void uiOverlay() {
       u8g2.setDrawColor(1);
     }
   }
+  if (vs.showFps && uiHogActive()) drawFps();               // бульбашка — поверх цифр
   uiHogDraw();
   drawHoldSheet();
   drawInvertRipple();
   drawReveal();
   bhDrawCursor();      // курсор Bluetooth-миші
-  if (vs.showFps) {
-    char b[6]; snprintf(b, sizeof(b), "%u", u8g2.fps());
-    u8g2.setFont(u8g2_font_4x6_tf);
-    int w = u8g2.getStrWidth(b) + 2;
-    u8g2.setDrawColor(0); u8g2.drawBox(68, 0, w + 1, 8);                 // у шапці між назвою і батареєю: внизу підказки й підписи
-    u8g2.setDrawColor(1); u8g2.drawStr(69, 7, b);
-  }
+  if (vs.showFps && !uiHogActive()) drawFps();
 }
 
 // ══ Модальні вікна ════════════════════════════════════════════════════════════

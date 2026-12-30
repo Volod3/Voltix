@@ -86,6 +86,8 @@ def one(name):
     if name != "boot": L.emu_run(5600)    # заставка
     out = os.path.join(HERE, "shots" if BOARD == "ultra" else "shots_" + BOARD, name)
     os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):                                  # старі кадри цього сценарію не змішуємо з новими
+        if f[:2].isdigit() and f.endswith(".png"): os.remove(os.path.join(out, f))
     shots = run(L, name, dict((n, s) for n, s in SCENARIOS)[name], out)
     sheet(shots, os.path.join(out, "contact.png"))
     print(name, len(shots), "кадрів →", os.path.relpath(out), flush=True)

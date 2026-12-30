@@ -1,11 +1,14 @@
 // GameOS — головне меню і верхнє меню (дизайн voltimeter, Lopaka) + списки ігор і програм
 // ──────────────────────────────────────────────────────────────────────────────
 // Головне: карусель Games / Settings / Other. ←/→ — гортати, A — відкрити,
-//          ↑ — верхнє меню (виїжджає згори, як шторка в телефоні).
+//          ↑ — верхнє меню (виїжджає згори, як шторка в телефоні), ↓ — стан системи (виїжджає знизу).
 // Верхнє:  звук (або інша функція — утримати A), ліхтарик, світлодіод, Bluetooth, Wi-Fi. ←/→ — вибір, A — дія,
 //          ↑ — батарея: A — економія, утримати A — подробиці. ↓ або B — сховати.
+// Нижнє:   батарея, температура, пам'ять, диск і швидкі кнопки: економія, яскравість, звук, подробиці. ↑ або B — сховати.
 #include "../voltix.h"
 #include "../system/net.h"
+#include "../system/board.h"
+#include "../system/sleep.h"
 #include "gameos_art.h"
 #include <time.h>
 
@@ -14,6 +17,7 @@ void saveSettings();
 void setInvert(bool on);     // vmain.cpp
 bool batteryCharging();      // apps/battery_app.cpp
 bool btEnabled();            // apps/bt_app.cpp
+float chipTemp();
 
 // ═══════════════════════ Шапка (однакова в обох меню) ═══════════════════════
 static void drawHeader(int oy) {
@@ -54,6 +58,26 @@ struct BgStar { float x, y, vx, vy; uint8_t ph; };
 static Meteor met[5];
 static BgStar bgs[12];
 static bool skyInit = false;
+static int mIdx = 0;
+static float mPos = 0, mVel = 0;                 // карусель
+static uint32_t enterT = 0, launchT = 0;         // поява після заставки; відкриття пункту
+static float phase(uint32_t t0, float from, float len) { return constrain((millis() - t0 - from) / len, 0.0f, 1.0f); }
+
+// Політ крізь зорі, яким закінчується заставка, тут плавно гальмує: заставка перетікає в меню
+static void drawWarp() {
+  float k = phase(enterT, 0, 750); if (k >= 1) return;
+  static struct { float x, y, z; } w[26]; static uint32_t seeded = 0;
+  auto seed = [](int i, float z) { float a = random(628) / 100.0f, r = 14 + random(50); w[i].x = cosf(a) * r; w[i].y = sinf(a) * r * 0.6f; w[i].z = z; };
+  if (seeded != enterT) { seeded = enterT; for (int i = 0; i < 26; i++) seed(i, 0.25f + random(75) / 100.0f); }
+  float v = 2.7f * (1 - k) * (1 - k), dt = uiDt();
+  for (int i = 0; i < 26; i++) {
+    float z0 = w[i].z; w[i].z -= v * dt; if (w[i].z < 0.12f) { if (k < 0.5f) seed(i, 0.9f); else w[i].z = 0.01f; continue; }
+    float zt = z0 + v * 0.045f; int x1 = 64 + (int)(w[i].x / w[i].z), y1 = 32 + (int)(w[i].y / w[i].z), x0 = 64 + (int)(w[i].x / zt), y0 = 32 + (int)(w[i].y / zt);
+    if (x1 < 0 || x1 > 127 || y1 < 0 || y1 > 63) continue;
+    if (k > 0.6f && ((i * 7 + (int)(k * 40)) & 3)) continue;                       // наприкінці рідшають і тануть
+    u8g2.drawLine(x0, y0, x1, y1);
+  }
+}
 
 static void spawnMeteor(Meteor& m, bool anywhere) {
   float spd = 4 + random(5);
@@ -77,15 +101,15 @@ static inline void skyPixel(int x, int y, int oy) { if (x >= 0 && x < 128 && y >
 static void drawSky(int oy) {
   if (!vs.menuStars) return;
   if (!skyInit) { for (auto& m : met) spawnMeteor(m, true); for (auto& s : bgs) spawnBg(s, true); skyInit = true; }
-  float dt = uiDt();
+  float dt = uiDt(), pan = constrain(mVel, -8.0f, 8.0f) * dt;      // небо зсувається разом із каруселлю: далекі зорі повільніше
   uint32_t now = millis();
   for (auto& s : bgs) {
-    s.x += s.vx * dt; s.y += s.vy * dt;
+    s.x += s.vx * dt - pan * 9; s.y += s.vy * dt;
     if (s.x < 0 || s.y < 11 || s.y > 52) spawnBg(s, false);
     if (((now / 150 + s.ph) & 0x0F) < 11) skyPixel((int)s.x, (int)s.y, oy);
   }
   for (auto& m : met) {
-    m.x += m.vx * dt; m.y += m.vy * dt; m.life -= dt;
+    m.x += m.vx * dt - pan * 18; m.y += m.vy * dt; m.life -= dt;
     int hx = (int)m.x, hy = (int)m.y;
     if (hx < -8 || hx > 135 || hy > 54 || m.life <= 0) { spawnMeteor(m, false); continue; }
     if (hy < 11) continue;
@@ -111,8 +135,6 @@ static void drawSky(int oy) {
 struct MainItem { const char* name; GameMode mode; };
 static const MainItem MAIN[] = {{"Games", MODE_GAMES}, {"Settings", MODE_SETTINGS}, {"Other", MODE_OTHER}};
 static const int MAIN_N = 3;
-static int mIdx = 0;
-static float mPos = 0, mVel = 0;
 static int labelPrev = 0, labelDir = 1; static uint32_t labelT = 0, selT = 0;
 
 // Іконка довільного розміру: малюнок один раз згладжено збільшується вчетверо (Scale2x двічі — діагоналі
@@ -152,19 +174,25 @@ static void drawItemIcon(int i, int cx, int cy, float scale, float t) {
     float r = 2 * scale + 0.4f, sp = 6.5f * scale;
     for (int k = 0; k < 3; k++) {
       int dx = cx + (int)roundf((k - 1) * sp), dy = cy; if (t > 0) dy -= (int)roundf(max(0.0f, sinf(t * 5 - k * 0.9f) - 0.5f) * 5);
-      for (int y = -5; y <= 5; y++) for (int x = -5; x <= 5; x++) if (x * x + y * y <= r * r) menuPixel(dx + x, dy + y);
+      const int m = (int)r + 1; for (int y = -m; y <= m; y++) for (int x = -m; x <= m; x++) if (x * x + y * y <= r * r) menuPixel(dx + x, dy + y);
     }
     return;
   }
   const BigIcon& b = bigIcon(i);
   if (i == 0 && t > 0) cy -= (int)roundf(fabsf(sinf(t * 4)) * 1.2f);   // геймпад ледь підстрибує
   int w = (int)roundf(b.w / 4 * scale), h = (int)roundf(b.h / 4 * scale); float k = 4 / scale;
+  if (i == 1 && t > 0.35f && vs.animSpeed != 3) {                      // шестерня повільно обертається (зуби повторюються кожні 45°)
+    float a = fmodf((t - 0.35f) * 0.5f, 0.7854f), c = cosf(a), s = sinf(a);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float dx = x + 0.5f - w / 2.0f, dy = y + 0.5f - h / 2.0f; if (b.at((int)floorf((dx * c + dy * s) * k + b.w / 2.0f), (int)floorf((dy * c - dx * s) * k + b.h / 2.0f))) menuPixel(cx - w / 2 + x, cy - h / 2 + y); }
+    return;
+  }
   for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (b.at((int)((x + 0.5f) * k), (int)((y + 0.5f) * k))) menuPixel(cx - w / 2 + x, cy - h / 2 + y);
 }
 static float iconW(int i, float scale) { return i == 2 ? 17 * scale : (i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W) * scale; }
 
 static float frameW = 58, frameWV = 0, frameH = 38, frameHV = 0;
 static void drawMainBody(int oy) {
+  const float en = enterT ? phase(enterT, 120, 480) : 1, born = en >= 1 ? 1 : max(0.02f, easeOutBack(en)), lz = launchT ? phase(launchT, 0, 170) : 0, zoom = lz * lz;
   drawSky(oy);
   springTo(mPos, mVel, (float)mIdx, 190, 20);
   float t = (millis() - selT) / 1000.0f;
@@ -181,24 +209,27 @@ static void drawMainBody(int oy) {
       bool center = fabsf(off) < 0.5f;
       if ((pass == 0) == center) continue;
       int ii = ((i % MAIN_N) + MAIN_N) % MAIN_N;
-      int cx = CX + (int)roundf(off * STEP), cy = CY + (int)roundf(fabsf(off) * 3);
-      float sc = 1 + easeInOutQuad(max(0.0f, 1 - fabsf(off)));       // 1 — збоку, 2 — у центрі; росте плавно
+      int cx = CX + (int)roundf(off * STEP * (1 + zoom * 2 + (1 - min(1.0f, born)) * 1.6f)), cy = CY + (int)roundf(fabsf(off) * 3);
+      float sc = (1 + easeInOutQuad(max(0.0f, 1 - fabsf(off)))) * (center ? born + zoom * 0.9f : min(1.0f, born));       // 1 — збоку, 2 — у центрі; росте плавно
       int hw = (int)(iconW(ii, sc) / 2) + 2, hh = (int)(8 * sc) + 2;
       // чорна «підкладка»: метеори пролітають позаду іконок
       u8g2.setDrawColor(0); { int x0 = max(0, cx - hw), x1 = min(128, cx + hw); if (x1 > x0) u8g2.drawBox(x0, cy - hh, x1 - x0, hh * 2); }
       if (center) {                                    // навколо рамки чисто: зоря впритул до неї виглядала брудом
-        int fw = (int)roundf(frameW) + 6; u8g2.drawBox(cx - fw / 2, 11 + oy, fw, 42);
+        int fw = min(128, (int)roundf(frameW * born + (128 - frameW) * zoom) + 6); u8g2.drawBox(max(0, cx - fw / 2), 11 + oy, fw, 42);
       }
       u8g2.setDrawColor(1);
       drawItemIcon(ii, cx, cy, sc, center ? t : 0);
       if (center) {
-        int fw = (int)roundf(frameW), fh = (int)roundf(frameH);
-        int fx = cx - fw / 2, fy = CY - fh / 2;       // y 12..49 — з відступом від ліній шапки (10) і підпису (53)
+        int fw = max(8, (int)roundf(frameW * born + (128 - frameW) * zoom)), fh = max(8, (int)roundf(min(40.0f, frameH * born) + (64 - frameH) * zoom));
+        int fx = cx - fw / 2, fy = CY - fh / 2 + (int)(zoom * 1);       // y 12..49 — з відступом від ліній шапки (10) і підпису (53)
         u8g2.drawRFrame(fx, fy, fw, fh, 4);
         u8g2.drawRFrame(fx + 1, fy + 1, fw - 2, fh - 2, 3);   // рамка товщиною 2 px — більше «повітря» навколо іконки
       }
     }
+  oy += (int)roundf((1 - easeOutCubic(enterT ? phase(enterT, 200, 380) : 1)) * 12 + zoom * 14);        // нижня смуга виїжджає знизу і ховається, коли пункт відкривається
+  if (oy > 0 && (zoom > 0 || enterT) && oy >= 11) return;
   u8g2.drawLine(0, 53 + oy, 127, 53 + oy);
+  { int b = (millis() / 500) & 1; for (int k = 0; k < 3; k++) { u8g2.drawPixel(5 - k, 58 + k - b + oy); u8g2.drawPixel(5 + k, 58 + k - b + oy); u8g2.drawPixel(122 - k, 60 - k + b + oy); u8g2.drawPixel(122 + k, 60 - k + b + oy); } }      // ↑ і ↓: там ще є меню
   // підпис виїжджає в напрямку гортання
   u8g2.setFont(u8g2_font_6x10_tf);
   float lt = min(1.0f, (millis() - labelT) / 220.0f), e = easeOutCubic(lt);
@@ -214,7 +245,7 @@ static float topY = 0, topV = 0;          // 0 — сховане, 64 — пов
 static int tIdx = 4; static float tPos = 4, tVel = 0;
 static int tLabelPrev = 4; static uint32_t tLabelT = 0; static int tLabelDir = 1;
 static bool tBat = false; static float batA = 0;            // курсор на батареї вгорі
-static const int TILE_X[5] = {4, 30, 55, 80, 105};
+static const int TILE_X[5] = {3, 28, 53, 78, 103}, TILE_W = 22, TILE_Y = 14;
 struct FirstTile { const char* name; const uint8_t* icon; };
 static const FirstTile FIRST[5] = {{"SOUND", ICON_SPEAKER}, {"TERMINAL", ICON_TERM}, {"AI CHAT", ICON_BOT}, {"MY APPS", ICON_APPS}, {"INVERT", ICON_INVERT}};      // Settings → Display → Panel button
 static const char* tileName(int i) { static const char* const N[5] = {"", "FLASHLIGHT", "LED", "BLUETOOTH", "WIFI"}; return i < 0 ? "BATTERY" : i ? N[i] : FIRST[vs.panelTile].name; }
@@ -229,40 +260,35 @@ static bool tileOn(int i) {
   }
 }
 
-// Значки панелі намальовано навколо однієї точки (cx, cy): вмикання й вимикання нічого не зсуває
+// ── Значки панелі ────────────────────────────────────────────────────────────
+// Плитки як у швидких налаштуваннях телефона: вимкнено — рамка, увімкнено — плитка заливається знизу вгору,
+// а значок на ній сам стає темним. Малюнки двопіксельні й відцентровані; цифра — шар, що оживає у вибраної плитки.
+static const char* const A_SPEAKER[] = {"......#.......", ".....##....2..", "....###.....2.", "...####..1...2", "#######...1..2", "#######...1..2", "#######...1..2", "#######...1..2", "#######...1..2", "...####..1...2", "....###.....2.", ".....##....2..", "......#......."};
+static const char* const A_MUTE[]    = {"......#.......", ".....##.......", "....###.......", "...####.......", "#######.##..##", "#######..####.", "#######...##..", "#######..####.", "#######.##..##", "...####.......", "....###.......", ".....##.......", "......#......."};
+static const char* const A_TORCH[]   = {".1....1....1.", "..1...1...1..", ".............", "..#########..", "..#########..", "...#######...", "....#####....", "....##.##....", "....##.##....", "....#####....", "....#####....", "....#####....", ".....###....."};
+static const char* const A_BULB[]    = {"....#####....", "..##.....##..", ".##.......##.", ".#...1.1...#.", ".#..1.1.1..#.", ".#..1.1.1..#.", ".##..1.1..##.", "..##.1.1.##..", "...#.1.1.#...", "...#######...", ".............", "...#######...", "....#####...."};
+static const char* const A_BT[]      = {"....##...", "....###..", "#...#.##.", "##..#..##", ".##.#.##.", "..#####..", "...###...", "..#####..", ".##.#.##.", "##..#..##", "#...#.##.", "....###..", "....##..."};
+static const char* const A_WIFI[]    = {"....3333333....", "..33333333333..", ".3333.....3333.", "333....2....333", ".3..2222222..3.", "...222222222...", "..222.....222..", "...2..###..2...", ".....#####.....", "......###......", ".......#......."};
+struct TileArt { const char* const* rows; uint8_t n; };
 static float glow[5];                                        // 0 — вимкнено, 1 — увімкнено, плавно
-static void drawTileIcon(int i, int x, int oy, bool sel) {
-  const int cx = x + 9, cy = 26 + oy; float t = millis() / 1000.0f; bool live = sel && vs.animSpeed != 3;
-  animTo(glow[i], tileOn(i) ? 1.0f : 0.0f, 0.25f); float g = glow[i];
-  switch (i) {
-    case 0:
-      if (vs.panelTile == 0) {                               // динамік: хвилі розходяться; без звуку — хрестик
-        u8g2.drawBox(cx - 8, cy - 2, 4, 5); for (int k = 0; k < 4; k++) u8g2.drawVLine(cx - 4 + k, cy - 3 - k, 7 + 2 * k);
-        if (g > 0.5f) for (int k = 0; k < 3; k++) { if (live && (int)(t * 6) % 4 < k) break; int r = 3 + k * 3; for (int a = -3; a <= 3; a++) { float f = a * 0.24f; u8g2.drawPixel(cx + (int)roundf(cosf(f) * r) , cy + (int)roundf(sinf(f) * r)); } }
-        else { u8g2.drawLine(cx + 3, cy - 2, cx + 7, cy + 2); u8g2.drawLine(cx + 3, cy + 2, cx + 7, cy - 2); }
-      } else uiIconLive(cx - 8, cy - 8, FIRST[vs.panelTile].icon, sel && oy == 0);
-      break;
-    case 1:                                                  // ліхтарик: промені по черзі
-      u8g2.drawXBM(x + 4, 20 + oy, 11, 8, GOS_TORCH_TOP);
-      u8g2.drawFrame(x + 7, 27 + oy, 5, 7);
-      if (live && fmodf(t, 1.2f) < 0.15f) { u8g2.setDrawColor(0); u8g2.drawBox(x + 4, 20 + oy, 11, 4); u8g2.setDrawColor(1); }
-      break;
-    case 2: {                                                // сонце: промені виростають із диска, диск стоїть на місці
-      u8g2.drawCircle(cx, cy, 4); if (g > 0.5f) u8g2.drawDisc(cx, cy, 2);
-      float spin = live && g > 0.9f ? t * 0.8f : 0;
-      if (g > 0.08f) for (int k = 0; k < 8; k++) { float a = k * 0.7854f + spin, c = cosf(a), s = sinf(a), r1 = 6, r2 = 6 + 2.4f * g; u8g2.drawLine(cx + (int)roundf(c * r1), cy + (int)roundf(s * r1), cx + (int)roundf(c * r2), cy + (int)roundf(s * r2)); }
-      break; }
-    case 3: {                                                // руна в «краплі»; коли працює — залита, від неї йдуть хвилі
-      if (g > 0.5f) { u8g2.drawRBox(cx - 6, cy - 8, 13, 17, 5); u8g2.setDrawColor(0); } else u8g2.drawRFrame(cx - 6, cy - 8, 13, 17, 5);
-      u8g2.drawXBM(cx - 4, cy - 6, GOS_BT_W, GOS_BT_H, GOS_BT); u8g2.setDrawColor(1);
-      if (g > 0.5f && live) { int k = (int)(t * 4) % 3; if (k) for (int s : {-1, 1}) u8g2.drawVLine(cx + s * (6 + k * 2) + (s > 0 ? 0 : 0), cy - 3 + k, 7 - 2 * k); }
-      break; }
-    case 4: {                                                // Wi-Fi: дуги з'являються знизу вгору
-      int arcs = live ? 1 + (int)(t * 4) % 5 : 9;
-      u8g2.drawDisc(cx, cy + 6, 1);
-      for (int k = 0; k < 3; k++) { if (g > 0.5f && k + 1 > arcs) break; int r = 5 + k * 4; for (int a = -14; a <= 14; a++) { float f = a * 0.056f; int px = cx + (int)roundf(sinf(f) * r), py = cy + 7 - (int)roundf(cosf(f) * r); if (g > 0.5f || (a & 3) == 0) u8g2.drawPixel(px, py); if (g > 0.5f) u8g2.drawPixel(px, py + 1); } }
-      break; }
-  }
+static void drawTileIcon(int i, int oy, bool sel) {
+  const int x = TILE_X[i], hop = sel && vs.animSpeed != 3 && millis() - tLabelT < 240 ? (int)roundf(sinf((millis() - tLabelT) / 240.0f * 3.14159f) * 2) : 0, y = TILE_Y + oy - hop;
+  animTo(glow[i], tileOn(i) ? 1.0f : 0.0f, 0.22f); const float g = glow[i];
+  const bool live = sel && vs.animSpeed != 3; const uint32_t now = millis();
+  if (y + TILE_W <= 0) return;
+  u8g2.drawRFrame(x, max(y, 0), TILE_W, y < 0 ? TILE_W + y : TILE_W, y < 0 && TILE_W + y < 12 ? 0 : 5);
+  const int fill = g > 0.98f ? TILE_W : g < 0.02f ? 0 : (int)roundf(g * TILE_W);
+  if (fill) uiXorFill(x, y, TILE_W, fill, now);
+  u8g2.setDrawColor(2);                                      // значок інвертує те, що під ним
+  if (i == 0 && vs.panelTile) { if (y >= 0) u8g2.drawXBM(x + 3, y + 3, 16, 16, FIRST[vs.panelTile].icon); u8g2.setDrawColor(1); return; }
+  static const TileArt ART[5] = {{A_SPEAKER, 13}, {A_TORCH, 13}, {A_BULB, 13}, {A_BT, 13}, {A_WIFI, 11}};
+  TileArt a = i == 0 && !tileOn(0) ? TileArt{A_MUTE, 13} : ART[i];
+  const int w = strlen(a.rows[0]), x0 = x + (TILE_W - w + 1) / 2, y0 = y + (TILE_W - a.n + 1) / 2;
+  int layers = 3;
+  if (live) layers = i == 4 || i == 0 ? (now / 260) % (i ? 4 : 3) + (i ? 1 : 0) : i == 1 ? (now / 300) % 3 > 0 : (now / 90) % 13 != 3;       // хвилі розходяться, промені блимають, нитка лампи мерехтить
+  if (i == 2 && g < 0.5f) layers = 0;                        // вимкнена лампочка — без нитки
+  for (int r = 0; r < a.n; r++) for (int c = 0; c < w; c++) { char ch = a.rows[r][c]; if (ch == '.' || (ch != '#' && ch - '0' > layers)) continue; if (y0 + r >= 0) u8g2.drawPixel(x0 + c, y0 + r); }
+  u8g2.setDrawColor(1);
 }
 
 static void drawTop(int oy) {
@@ -271,17 +297,14 @@ static void drawTop(int oy) {
   springTo(tPos, tVel, (float)tIdx, 330, 24);
   animTo(batA, tBat ? 1.0f : 0.0f, 0.3f);
   // один курсор, що їде між іконками пружиною і в русі трохи «розтягується» в бік руху; до батареї — підлітає вгору
-  float fp = constrain(tPos, 0.0f, 4.0f);
-  int lo = (int)floorf(fp), hi = min(4, lo + 1);
-  float cx = TILE_X[lo] + (TILE_X[hi] - TILE_X[lo]) * (fp - lo) + 9.5f;
-  float stretch = min(10.0f, fabsf(tVel) * 6.0f);
-  float k = batA; int cw = 23 + (int)roundf(stretch * (1 - k)), chh = 23;
-  int cxl = constrain((int)roundf(cx - cw / 2.0f - (tVel > 0 ? stretch / 2 : -stretch / 2)), 1, 127 - cw), cyt = 15;
-  if (k < 0.98f) {
-    int xx = cxl + (int)((103 - cxl) * k), yy = cyt + (int)((0 - cyt) * k) + oy, ww = cw + (int)((25 - cw) * k), hh = chh + (int)((13 - chh) * k);
-    if (yy >= 0) { u8g2.drawRFrame(xx, yy, ww, hh, 4); u8g2.drawRFrame(xx + 1, yy + 1, ww - 2, hh - 2, 3); }
-  } else if (oy == 0) { int y = 12 + ((millis() / 300) & 1); for (int i = 0; i < 4; i++) u8g2.drawHLine(118 - i, y + i, 1 + 2 * i); }      // стрілка під батареєю
-  for (int i = 0; i < 5; i++) drawTileIcon(i, TILE_X[i], oy, !tBat && i == tIdx);
+  float fp = constrain(tPos, 0.0f, 4.0f), k = batA, stretch = min(8.0f, fabsf(tVel) * 5.0f) * (1 - k);
+  float cx = TILE_X[0] + (TILE_X[1] - TILE_X[0]) * fp + TILE_W / 2.0f;
+  int cw = TILE_W + 4 + (int)roundf(stretch), cxl = constrain((int)roundf(cx - cw / 2.0f - (tVel > 0 ? stretch / 2 : -stretch / 2)), 0, 128 - cw);
+  for (int i = 0; i < 5; i++) drawTileIcon(i, oy, !tBat && i == tIdx);
+  if (k < 0.6f) {                                            // до батареї кільце стискається і гасне, а не їде поверх цифр
+    int in = (int)(k * 18), yy = TILE_Y - 2 + oy + in; if (yy >= 0 && cw - 2 * in > 10) u8g2.drawRFrame(cxl + in, yy, cw - 2 * in, TILE_W + 4 - 2 * in, 6);
+  }
+  if (k > 0.5f && oy == 0) { int y = 12 + ((millis() / 300) & 1); for (int i = 0; i < 4; i++) u8g2.drawHLine(118 - i, y + i, 1 + 2 * i); }      // стрілка під батареєю
   // підпис вибраної плитки (як «WIFI» у макеті) — виїжджає збоку
   u8g2.setFont(u8g2_font_helvB08_tr);
   int now_ = tBat ? -1 : tIdx; const char *nw = tileName(now_), *pv = tileName(tLabelPrev);
@@ -316,7 +339,7 @@ static void topActivate(bool longPress) {
         case 1: audioEvent(SND_SELECT); navGo(MODE_TERMINAL); break;
         case 2: audioEvent(SND_SELECT); navGo(MODE_AI); break;
         case 3: audioEvent(SND_SELECT); navGo(MODE_APPS); break;
-        case 4: setInvert(!invertColors); uiInvertAnimate(invertColors, TILE_X[0] + 9, 26); audioEvent(invertColors ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
+        case 4: setInvert(!invertColors); uiInvertAnimate(invertColors, TILE_X[0] + 11, 25); audioEvent(invertColors ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
       }
       break;
     case 1: audioEvent(SND_SELECT); navGo(MODE_FLASHLIGHT); break;
@@ -329,10 +352,74 @@ static void topActivate(bool longPress) {
   }
 }
 
+// ═══════════════════════ Нижнє меню: стан системи ═══════════════════════════
+static bool shOpen = false; static float shY = 0, shV = 0;   // 0 — сховане, 64 — повністю
+static int sIdx = 0; static float sPos = 0, sVel = 0, sFill[4], sBar[3]; static uint32_t shT = 0;
+bool launcherSheetOpen() { return shOpen && currentMode == MODE_MENU; }
+static int brightPct() { return constrain(((displayBrightness - 50) * 100 + 102) / 205, 0, 100); }
+
+static void drawSheet(int oy) {                              // oy — верх аркуша, 0..64
+  const PowerInfo& pi = powerInfo(); const bool chg = pi.state == PWR_CHARGING; char b[24];
+  u8g2.setDrawColor(0); u8g2.drawBox(0, oy, 128, 64 - oy); u8g2.setDrawColor(1);
+  u8g2.setClipWindow(0, oy, 128, 64);
+  u8g2.drawHLine(0, oy, 128); u8g2.setDrawColor(0); u8g2.drawHLine(54, oy, 20); u8g2.setDrawColor(1); u8g2.drawRBox(57, oy, 14, 3, 1);      // «ручка» шторки
+  // батарея
+  static float pct = 0; animTo(pct, (float)getBatteryPercent(), 0.15f);
+  uiBattery(3, 5 + oy, 38, 16);
+  snprintf(b, sizeof b, "%d", (int)roundf(pct)); u8g2.setFont(u8g2_font_logisoso16_tn); u8g2.drawStr(45, 21 + oy, b); int w = u8g2.getStrWidth(b);
+  u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(47 + w, 21 + oy, "%");
+  u8g2.setFont(u8g2_font_4x6_tf);
+  auto right = [&](int y, const char* s) { u8g2.drawStr(126 - u8g2.getStrWidth(s), y + oy, s); };
+  if (pi.meter && pi.state != PWR_PLUGGED) { snprintf(b, sizeof b, "%s%.0f mA", chg ? "+" : "", fabsf(pi.mA)); right(11, b); } else if (pi.state == PWR_PLUGGED) right(11, "on cable"); else { snprintf(b, sizeof b, "%.2f V", pi.volts); right(11, b); }
+  uint32_t up = millis() / 1000;
+  if (pi.meter && pi.minutes >= 0 && (up / 4) % 2 == 0 && pi.state != PWR_PLUGGED) snprintf(b, sizeof b, chg ? "full %dh%02d" : "%dh%02d left", pi.minutes / 60, pi.minutes % 60);
+  else snprintf(b, sizeof b, up < 360000 ? "up %uh%02u" : "up %uh", (unsigned)(up / 3600), (unsigned)(up / 60 % 60));
+  right(20, b);
+  // шкали
+  static const char* const G[3] = {"CPU", "RAM", "DISK"}; float v[3]; static float ram = 0, dsk = 0, tmp = 0; static uint32_t gt = 0;
+  if (!gt || millis() - gt > 700) { gt = uiStamp(); size_t tot = fsTotalCached(), heap = ESP.getHeapSize(); tmp = chipTemp(); ram = heap ? 1 - (float)memFreeInternal() / heap : 0; dsk = tot ? (float)fsUsedCached() / tot : 0; }
+  v[0] = tmp / 90; v[1] = ram; v[2] = dsk;
+  for (int k = 0; k < 3; k++) {
+    int x = 2 + k * 43; animTo(sBar[k], millis() - shT > 120u + k * 90 ? constrain(v[k], 0.0f, 1.0f) : 0, 0.16f);
+    if (k == 0) snprintf(b, sizeof b, "%.0fC", tmp); else snprintf(b, sizeof b, "%d%%", (int)roundf(v[k] * 100));
+    u8g2.drawStr(x, 31 + oy, G[k]); u8g2.drawStr(x + 38 - u8g2.getStrWidth(b), 31 + oy, b); uiBar(x, 33 + oy, 38, 5, sBar[k]);
+  }
+  // кнопки
+  springTo(sPos, sVel, (float)sIdx, 330, 24);
+  static const char* const N[4] = {"SAVE", "LIGHT", "SOUND", "MORE"};
+  const float to[4] = {vs.powerSave == 2 ? 1.0f : 0.0f, brightPct() / 100.0f, buzVol / 5.0f, 0};
+  for (int k = 0; k < 4; k++) {
+    float in = easeOutBack(constrain((millis() - shT - 90 - k * 55.0f) / 260.0f, 0.0f, 1.0f)); int x = 3 + k * 32, y = 45 + oy + (int)roundf((1 - in) * 22);
+    if (y > 63) continue;
+    animTo(sFill[k], to[k], 0.25f); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawRFrame(x, y, 26, 15, 3);
+    snprintf(b, sizeof b, k == 0 ? (vs.powerSave == 2 ? "on" : "auto") : k == 3 ? "info" : k == 2 && !buzVol ? "off" : "%d%%", k == 1 ? max(1, brightPct()) : buzVol * 20);
+    if (k == 1 || k == 2) {                                  // яскравість і гучність — повзунок; вибрана кнопка показує число
+      const char* s = k == sIdx ? b : N[k]; u8g2.drawStr(x + 13 - u8g2.getStrWidth(s) / 2, y + 7, s);
+      u8g2.drawHLine(x + 4, y + 11, 18); u8g2.drawBox(x + 4, y + 10, (int)roundf(18 * sFill[k]), 3); continue;
+    }
+    u8g2.drawStr(x + 13 - u8g2.getStrWidth(N[k]) / 2, y + 7, N[k]); u8g2.drawStr(x + 13 - u8g2.getStrWidth(b) / 2, y + 13, b);
+    int fw = (int)roundf(24 * sFill[k]); if (fw > 0) { u8g2.setDrawColor(2); u8g2.drawBox(x + 1, y + 1, fw, 13); u8g2.setDrawColor(1); }
+  }
+  if (oy < 8) { float st = min(6.0f, fabsf(sVel) * 4); u8g2.drawRFrame((int)roundf(1 + sPos * 32 - (sVel < 0 ? 0 : st)), 43 + oy, 30 + (int)st, 19, 5); }
+  u8g2.setMaxClipWindow();
+}
+
+static void sheetActivate() {
+  switch (sIdx) {
+    case 0: vs.powerSave = vs.powerSave == 2 ? 1 : 2; settingsSave(); audioEvent(vs.powerSave == 2 ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
+    case 1: { int p = brightPct(); p = p < 25 ? 25 : p < 50 ? 50 : p < 75 ? 75 : p < 100 ? 100 : 5; displayBrightness = 50 + (205 * p + 50) / 100; u8g2.setContrast(displayBrightness); saveSettings(); audioEvent(SND_NAV); break; }
+    case 2: buzVol = (buzVol + 1) % 6; audioSetVolume(buzVol); saveSettings(); audioEvent(SND_TOGGLE_ON); break;
+    case 3: audioEvent(SND_SELECT); navGo(MODE_BATTERY_INFO); break;
+  }
+}
+
 // ═══════════════════════ Цикл головного екрана ══════════════════════════════
 void launcherMainRun() {
   if (navJustEntered()) { mPos = mIdx; mVel = 0; selT = millis(); }
   springTo(topY, topV, topOpen ? 64.0f : 0.0f, 210, 20);
+  springTo(shY, shV, shOpen ? 64.0f : 0.0f, 230, 25);
+  if (enterT && millis() - enterT > 900) enterT = 0;
+  if (launchT && millis() - launchT > 170) { launchT = 0; navGo(MAIN[mIdx].mode); return; }
 
   if (topOpen) {
     int old = tIdx;
@@ -345,7 +432,14 @@ void launcherMainRun() {
     if (h >= 600) { keyConsume(BTN_A); topActivate(true); }
     else if (keyTapped(BTN_A, 600)) topActivate(false);
     if (keyPressed(BTN_DOWN) || keyPressed(BTN_B)) { topOpen = false; audioEvent(SND_BACK); }
-  } else if (topY < 2) {
+  } else if (shOpen) {
+    int old = sIdx;
+    if (keyRepeat(BTN_LEFT) && sIdx > 0) sIdx--;
+    if (keyRepeat(BTN_RIGHT) && sIdx < 3) sIdx++;
+    if (sIdx != old) audioEvent(SND_NAV);
+    if (keyPressed(BTN_A)) sheetActivate();
+    if (keyPressed(BTN_UP) || keyPressed(BTN_B)) { shOpen = false; audioEvent(SND_BACK); }
+  } else if (topY < 2 && shY < 2 && !launchT) {
     int old = mIdx;
     if (keyRepeat(BTN_RIGHT)) mIdx = (mIdx + 1) % MAIN_N;
     if (keyRepeat(BTN_LEFT)) mIdx = (mIdx + MAIN_N - 1) % MAIN_N;
@@ -356,23 +450,29 @@ void launcherMainRun() {
       audioEvent(SND_NAV);
     }
     if (keyPressed(BTN_UP)) { topOpen = true; tBat = false; tLabelT = 0; audioEvent(SND_SELECT); }
-    if (keyPressed(BTN_A) || keyPressed(BTN_DOWN)) { audioEvent(SND_SELECT); navGo(MAIN[mIdx].mode); return; }
+    else if (keyPressed(BTN_DOWN)) { shOpen = true; shT = millis(); sIdx = 0; sPos = 0; for (float& f : sBar) f = 0; audioEvent(SND_SELECT); }
+    else if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); if (vs.animSpeed == 3) { navGo(MAIN[mIdx].mode); return; } launchT = uiStamp(); enterT = 0; }
   }
   if (currentMode != MODE_MENU) return;
 
   u8g2.clearBuffer();
   u8g2.setFontMode(1); u8g2.setBitmapMode(1);
   int ty = (int)roundf(topY);
-  if (ty < 63) {
-    drawHeader(ty);
+  const int sy = constrain((int)roundf(shY), 0, 64);
+  if (ty < 63 && sy < 64) {
+    if (enterT) drawWarp();
+    int hy = ty - (int)roundf((1 - easeOutCubic(enterT ? phase(enterT, 200, 380) : 1)) * 12 + (launchT ? phase(launchT, 0, 170) : 0) * 12);     // шапка виїжджає після заставки, ховається при відкритті
+    if (hy > -11) drawHeader(hy);
     drawMainBody(ty);
   }
   if (ty > 0) drawTop(ty - 64);
+  if (sy > 0) drawSheet(64 - sy);
   u8g2.sendBuffer();
 }
 
 // Відкрити одразу верхнє меню (повернення з Wi-Fi / ліхтарика)
 void launcherOpenPanel() { topOpen = true; topY = 64; }
+void launcherEnter() { if (vs.animSpeed != 3) { enterT = uiStamp(); skyInit = false; } }      // одразу після заставки
 bool launcherScreenOff() { return false; }
 
 // ═════════════════════════ Списки ════════════════════════════════════════════
@@ -451,4 +551,4 @@ void launcherGamesRun() {
 void launcherAppsRun() { runList(appsL, APPS, sizeof(APPS) / sizeof(APPS[0]), "Other", ICON_APPS); }
 
 // Скинути позиції курсорів (емулятор перед кожним сценарієм)
-void launcherReset() { extern void luaAppsReset(); luaAppsReset(); mIdx = 0; mPos = 0; topOpen = false; topY = 0; tIdx = 4; tPos = 4; tBat = false; gamesL = UiList(); appsL = UiList(); }
+void launcherReset() { extern void luaAppsReset(); luaAppsReset(); mIdx = 0; mPos = 0; topOpen = false; topY = 0; shOpen = false; shY = 0; launchT = 0; enterT = 0; tIdx = 4; tPos = 4; tBat = false; gamesL = UiList(); appsL = UiList(); }

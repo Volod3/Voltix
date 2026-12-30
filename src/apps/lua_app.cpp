@@ -9,6 +9,7 @@
 #include "../system/ai.h"
 #include "../system/board.h"
 #include "../system/expmod.h"
+#include "../system/shell.h"
 #include <time.h>
 extern "C" {
 #include <lua.h>
@@ -23,9 +24,9 @@ bool editorOpen(const char* p, bool create); bool editorRun();
 float chipTemp();
 
 // ═══════════ Файл програми ═══════════════════════════════════════════════════
-enum Perm : uint8_t { P_PINS = 1, P_SENSORS = 2, P_FILES = 4, P_NET = 8, P_BACK = 16 };
-static const char* const PERM_KEY[5] = {"pins", "sensors", "files", "net", "background"};
-static const char* const PERM_NAME[5] = {"EXP pins, LED", "Sensors", "Files", "Internet", "Background"};
+enum Perm : uint8_t { P_PINS = 1, P_SENSORS = 2, P_FILES = 4, P_NET = 8, P_BACK = 16, P_SYS = 32 }; static const int NPERM = 6;
+static const char* const PERM_KEY[NPERM] = {"pins", "sensors", "files", "net", "background", "system"};
+static const char* const PERM_NAME[NPERM] = {"EXP pins, LED", "Sensors", "Files", "Wi-Fi, internet", "Background", "Commands"};
 struct App { char file[FS_NAME]; char name[25]; uint8_t icon[32]; uint8_t want; uint8_t allow; bool asked, hasIcon; };
 static const int MAX_APPS = HAS_PSRAM ? 40 : 16;
 static App* app = nullptr; static int nApps = 0;
@@ -47,7 +48,7 @@ static void readHeader(File& f, App& a) {
     }
     char* e = strchr(s, '='); if (!e) continue; *e = 0; char* key = trim(s); char* val = trim(e + 1);
     if (!strcasecmp(key, "name") && *val) strlcpy(a.name, val, sizeof a.name);
-    else if (!strcasecmp(key, "needs")) { for (int i = 0; i < 5; i++) if (strstr(val, PERM_KEY[i])) a.want |= 1 << i; }
+    else if (!strcasecmp(key, "needs")) { for (int i = 0; i < NPERM; i++) if (strstr(val, PERM_KEY[i])) a.want |= 1 << i; }
     else if (!strcasecmp(key, "icon")) { memset(a.icon, 0, 32); a.hasIcon = true; row = 0; }
   }
 }
@@ -110,7 +111,8 @@ static bool call(Run* r, const char* fn, float dt = 0) {      // false — по�
 static bool hasFn(Run* r, const char* fn) {
   lua_pushcfunction(r->L, hasFnC); lua_pushlightuserdata(r->L, (void*)fn); bool y = lua_pcall(r->L, 1, 1, 0) == LUA_OK && lua_toboolean(r->L, -1); lua_settop(r->L, 0); return y;
 }
-static void need(lua_State* L, uint8_t p) { if (!(cur->allow & p)) { int i = 0; while (!(p >> i & 1)) i++; luaL_error(L, "no permission: %s", PERM_KEY[i]); } }
+static bool testing = false; static uint8_t tKeys = 0, tPrev = 0; static uint32_t tNow = 0;      // перевірка програми ШІ: кнопки й час несправжні, назовні нічого не йде
+static void need(lua_State* L, uint8_t p) { if (testing) return; if (!(cur->allow & p)) { int i = 0; while (!(p >> i & 1)) i++; luaL_error(L, "no permission: %s", PERM_KEY[i]); } }
 
 // ── Функції для програм ─────────────────────────────────────────────────────
 #define I(n) ((int)luaL_checknumber(L, n))
@@ -138,15 +140,16 @@ FN(l_sprite) {                                                 // sprite(x, y, "
   return 0;
 }
 static uint8_t keyOf(lua_State* L) { static const char* const N[] = {"up", "down", "left", "right", "a", "b", nullptr}; static const uint8_t P[] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}; return P[luaL_checkoption(L, 1, nullptr, N)]; }
-FN(l_key) { uint8_t k = keyOf(L); lua_pushboolean(L, cur == front && keyDown(k)); return 1; }
-FN(l_pressed) { uint8_t k = keyOf(L); lua_pushboolean(L, cur == front && keyPressed(k)); return 1; }
-FN(l_repeat) { uint8_t k = keyOf(L); lua_pushboolean(L, cur == front && keyRepeat(k)); return 1; }
-FN(l_tone) { audioTone(constrain(I(1), 0, 12000), constrain((int)luaL_optnumber(L, 2, 60), 1, 2000)); return 0; }
-FN(l_play) { lua_pushboolean(L, audioPlayRtttl(luaL_checkstring(L, 1))); return 1; }
-FN(l_millis) { lua_pushinteger(L, millis() - cur->t0); return 1; }
+static bool tBit(uint8_t set, uint8_t pin) { static const uint8_t P[] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}; for (int i = 0; i < 6; i++) if (P[i] == pin) return set >> i & 1; return false; }
+FN(l_key) { uint8_t k = keyOf(L); if (testing) { lua_pushboolean(L, tBit(tKeys, k)); return 1; } lua_pushboolean(L, cur == front && keyDown(k)); return 1; }
+FN(l_pressed) { uint8_t k = keyOf(L); if (testing) { lua_pushboolean(L, tBit(tKeys & ~tPrev, k)); return 1; } lua_pushboolean(L, cur == front && keyPressed(k)); return 1; }
+FN(l_repeat) { uint8_t k = keyOf(L); if (testing) { lua_pushboolean(L, tBit(tKeys & ~tPrev, k)); return 1; } lua_pushboolean(L, cur == front && keyRepeat(k)); return 1; }
+FN(l_tone) { if (testing) { luaL_checknumber(L, 1); return 0; } audioTone(constrain(I(1), 0, 12000), constrain((int)luaL_optnumber(L, 2, 60), 1, 2000)); return 0; }
+FN(l_play) { if (testing) { luaL_checkstring(L, 1); lua_pushboolean(L, 1); return 1; } lua_pushboolean(L, audioPlayRtttl(luaL_checkstring(L, 1))); return 1; }
+FN(l_millis) { if (testing) { lua_pushinteger(L, tNow); return 1; } lua_pushinteger(L, millis() - cur->t0); return 1; }
 FN(l_clock) { if (!netTimeValid()) return 0; time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); lua_pushinteger(L, m.tm_hour); lua_pushinteger(L, m.tm_min); lua_pushinteger(L, m.tm_sec); return 3; }
 FN(l_exit) { if (cur == front) wantExit = true; return 0; }
-FN(l_toast) { uiToast(luaL_checkstring(L, 1)); return 0; }
+FN(l_toast) { if (testing) { luaL_checkstring(L, 1); return 0; } uiToast(luaL_checkstring(L, 1)); return 0; }
 FN(l_burst) { gBurst(F(1), F(2), constrain((int)luaL_optnumber(L, 3, 10), 1, 56), luaL_optnumber(L, 4, 45)); return 0; }
 FN(l_pop) { gPop(F(1), F(2), luaL_checkstring(L, 3)); return 0; }
 FN(l_shake) { gShake(constrain(F(1), 0.0f, 6.0f)); return 0; }
@@ -157,12 +160,12 @@ static const uint8_t EXPP[] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5}
 static const uint8_t EXPP[] = {PIN_EXTRA_DEFAULT, PIN_SERVO_DEFAULT};
 #endif
 static uint8_t pinUsed = 0;
-static int expPin(lua_State* L) { need(L, P_PINS); int n = I(1); luaL_argcheck(L, n >= 1 && n <= (int)sizeof EXPP, 1, "EXP pin number"); pinUsed |= 1 << (n - 1); return EXPP[n - 1]; }
+static int expPin(lua_State* L) { need(L, P_PINS); int n = I(1); luaL_argcheck(L, n >= 1 && n <= (int)sizeof EXPP, 1, "EXP pin number"); if (!testing) pinUsed |= 1 << (n - 1); return EXPP[n - 1]; }
 static void pinsFree() { for (unsigned i = 0; i < sizeof EXPP; i++) if (pinUsed >> i & 1) { ledcDetachPin(EXPP[i]); pinMode(EXPP[i], INPUT); } if (pinUsed) audioReclaimPins(); pinUsed = 0; }
-FN(l_pwrite) { int p = expPin(L); bool v = lua_isboolean(L, 2) ? lua_toboolean(L, 2) : I(2) != 0; pinMode(p, OUTPUT); digitalWrite(p, v); return 0; }
-FN(l_pread) { int p = expPin(L); pinMode(p, lua_toboolean(L, 2) ? INPUT_PULLUP : INPUT); lua_pushinteger(L, digitalRead(p)); return 1; }
+FN(l_pwrite) { int p = expPin(L); if (testing) return 0; bool v = lua_isboolean(L, 2) ? lua_toboolean(L, 2) : I(2) != 0; pinMode(p, OUTPUT); digitalWrite(p, v); return 0; }
+FN(l_pread) { int p = expPin(L); if (testing) { lua_pushinteger(L, 0); return 1; } pinMode(p, lua_toboolean(L, 2) ? INPUT_PULLUP : INPUT); lua_pushinteger(L, digitalRead(p)); return 1; }
 FN(l_analog) { int p = expPin(L); if (p != EXPP[0]) return luaL_error(L, "analog works only on EXP1"); lua_pushinteger(L, analogRead(p)); return 1; }
-FN(l_led) { need(L, P_PINS); if (ledEnabled) setLed(constrain(I(1), 0, 255), constrain(I(2), 0, 255), constrain(I(3), 0, 255)); return 0; }
+FN(l_led) { need(L, P_PINS); if (testing) { luaL_checknumber(L, 3); return 0; } if (ledEnabled) setLed(constrain(I(1), 0, 255), constrain(I(2), 0, 255), constrain(I(3), 0, 255)); return 0; }
 // Датчики
 FN(l_battery) { need(L, P_SENSORS); const PowerInfo& p = powerInfo(); lua_pushinteger(L, p.percent); lua_pushnumber(L, p.volts); lua_pushnumber(L, p.mA); return 3; }
 FN(l_temp) { need(L, P_SENSORS); lua_pushnumber(L, chipTemp()); return 1; }
@@ -171,22 +174,34 @@ static uint8_t imuSt = 0;                                      // 0 — ще н�
 FN(l_tilt) { need(L, P_SENSORS); if (!imuSt) imuSt = imuBegin() ? 1 : 2; ImuData d; if (imuSt != 1 || !imuRead(d)) return 0; for (float v : {d.ax, d.ay, d.az, d.gx, d.gy, d.gz}) lua_pushnumber(L, v); return 6; }
 // Файли: власні дані (save/load) — завжди; решта диска — з дозволом files
 static void dataPath(char* o, size_t n) { snprintf(o, n, "/apps/data/%s", cur->file); }
-FN(l_save) { size_t n; const char* s = luaL_checklstring(L, 1, &n); if (n > 32768) return luaL_error(L, "save: 32 KB at most"); char p[FS_PATH]; LittleFS.mkdir("/apps"); LittleFS.mkdir("/apps/data"); dataPath(p, sizeof p); File f = LittleFS.open(p, "w"); bool ok = f && f.write((const uint8_t*)s, n) == n; if (f) f.close(); lua_pushboolean(L, ok); return 1; }
+FN(l_save) { size_t n; const char* s = luaL_checklstring(L, 1, &n); if (n > 32768) return luaL_error(L, "save: 32 KB at most"); if (testing) { lua_pushboolean(L, 1); return 1; } char p[FS_PATH]; LittleFS.mkdir("/apps"); LittleFS.mkdir("/apps/data"); dataPath(p, sizeof p); File f = LittleFS.open(p, "w"); bool ok = f && f.write((const uint8_t*)s, n) == n; if (f) f.close(); lua_pushboolean(L, ok); return 1; }
 static int pushFile(lua_State* L, const char* p) {
   if (!LittleFS.exists(p)) return 0;
   File f = LittleFS.open(p); size_t n = f ? f.size() : 0; if (!f || f.isDirectory() || n > 65536) { if (f) f.close(); return 0; }
   luaL_Buffer b; char* d = luaL_buffinitsize(L, &b, n + 1); n = f.read((uint8_t*)d, n); f.close(); luaL_pushresultsize(&b, n); return 1;
 }
-FN(l_load) { char p[FS_PATH]; dataPath(p, sizeof p); return pushFile(L, p); }
+FN(l_load) { if (testing) return 0; char p[FS_PATH]; dataPath(p, sizeof p); return pushFile(L, p); }
 static const char* userPath(lua_State* L) { need(L, P_FILES); const char* p = luaL_checkstring(L, 1); luaL_argcheck(L, *p == '/' && strlen(p) < FS_PATH && !strstr(p, "/.") && strncmp(p, "/ai/", 4), 1, "this path is not allowed"); return p; }   // без ключів ШІ і службових файлів
 FN(l_fread) { return pushFile(L, userPath(L)); }
-FN(l_fwrite) { const char* p = userPath(L); size_t n; const char* s = luaL_checklstring(L, 2, &n); File f = LittleFS.open(p, lua_toboolean(L, 3) ? "a" : "w"); bool ok = f && f.write((const uint8_t*)s, n) == n; if (f) f.close(); fsInvalidate(); lua_pushboolean(L, ok); return 1; }
-FN(l_fdel) { const char* p = userPath(L); lua_pushboolean(L, LittleFS.remove(p)); fsInvalidate(); return 1; }
+FN(l_fwrite) { const char* p = userPath(L); size_t n; const char* s = luaL_checklstring(L, 2, &n); if (testing) { lua_pushboolean(L, 1); return 1; } File f = LittleFS.open(p, lua_toboolean(L, 3) ? "a" : "w"); bool ok = f && f.write((const uint8_t*)s, n) == n; if (f) f.close(); fsInvalidate(); lua_pushboolean(L, ok); return 1; }
+FN(l_fdel) { const char* p = userPath(L); if (testing) { lua_pushboolean(L, 1); return 1; } lua_pushboolean(L, LittleFS.remove(p)); fsInvalidate(); return 1; }
 FN(l_flist) { const char* p = userPath(L); lua_newtable(L); File d = LittleFS.open(p); if (!d || !d.isDirectory()) return 1; char n[FS_NAME + 1]; int k = 0;
   for (;;) { { File f = d.openNextFile(); if (!f) break; const char* b = strrchr(f.name(), '/'); snprintf(n, sizeof n, "%s%s", b ? b + 1 : f.name(), f.isDirectory() ? "/" : ""); } if (*n == '.') continue; lua_pushstring(L, n); lua_rawseti(L, -2, ++k); if (k >= 200) break; } return 1; }
 // Інтернет: запит іде у фоні; answer() поверне nil, доки чекаємо, а потім текст або false і причину
-FN(l_get) { need(L, P_NET); const char* u = luaL_checkstring(L, 1); luaL_argcheck(L, !strncmp(u, "http://", 7) || !strncmp(u, "https://", 8), 1, "http(s) address"); lua_pushboolean(L, inetFetch(u)); return 1; }
-FN(l_answer) { need(L, P_NET); InetStatus s = inetStatus(IJ_APP); if (s == IS_OK) { lua_pushlstring(L, inetBody(), inetBodyLen()); return 1; } if (s == IS_ERROR) { lua_pushboolean(L, false); lua_pushstring(L, inetError(IJ_APP)); return 2; } return 0; }
+FN(l_get) { need(L, P_NET); const char* u = luaL_checkstring(L, 1); luaL_argcheck(L, !strncmp(u, "http://", 7) || !strncmp(u, "https://", 8), 1, "http(s) address"); if (testing) { lua_pushboolean(L, 1); return 1; } lua_pushboolean(L, inetFetch(u)); return 1; }
+// http_post(адреса, текст, [тип]) — те саме, але надсилає дані; відповідь теж забирає http_answer()
+FN(l_post) { need(L, P_NET); const char* u = luaL_checkstring(L, 1); size_t n; const char* d = luaL_checklstring(L, 2, &n); const char* ty = luaL_optstring(L, 3, "application/json");
+  luaL_argcheck(L, !strncmp(u, "http://", 7) || !strncmp(u, "https://", 8), 1, "http(s) address"); luaL_argcheck(L, n <= 16384, 2, "16 KB at most"); luaL_argcheck(L, !strpbrk(ty, "\r\n") && strlen(ty) < 60, 3, "content type");
+  lua_pushboolean(L, testing || inetFetch(u, IJ_APP, d, n, ty)); return 1; }
+// Wi-Fi: wifi() → назва, сигнал дБм, IP (або nil); wifi_scan() починає пошук; wifi_networks() → nil, доки шукає, далі список {ssid, rssi, channel, lock}
+FN(l_wifi) { need(L, P_NET); if (netState() != NET_CONNECTED) return 0; lua_pushstring(L, netSsid()); lua_pushinteger(L, netRssi()); lua_pushstring(L, netIp().c_str()); return 3; }
+FN(l_wscan) { need(L, P_NET); if (!testing && !netScanning()) netScanStart(); return 0; }
+FN(l_wlist) { need(L, P_NET); if (!testing && (netScanning() || netScanCount() < 0)) return 0; lua_newtable(L); int n = testing ? 0 : netScanCount(), k = 0;
+  for (int i = 0; i < n; i++) { const NetAP* a = netScanResult(i); if (!a) continue; lua_newtable(L); lua_pushstring(L, a->ssid); lua_setfield(L, -2, "ssid"); lua_pushinteger(L, a->rssi); lua_setfield(L, -2, "rssi"); lua_pushinteger(L, a->channel); lua_setfield(L, -2, "channel"); lua_pushboolean(L, a->enc != 0); lua_setfield(L, -2, "lock"); lua_rawseti(L, -2, ++k); } return 1; }
+// shell("df") — команда термінала, повертає її вивід. sudo і ключі /ai програмам недоступні
+FN(l_shell) { need(L, P_SYS); const char* c = luaL_checkstring(L, 1); while (*c == ' ') c++; luaL_argcheck(L, !strstr(c, "sudo") && strncmp(c, "lua", 3) && strcmp(c, "su") && strlen(c) < 200, 1, "this command is not allowed"); if (testing) { lua_pushstring(L, "ok"); return 1; }
+  static int depth = 0; if (depth) return luaL_error(L, "shell inside shell"); depth++; if (shellIsRoot()) shellDeauth(); Run* me = cur; lua_State* s = L; String r = shellRun(c, SW_AI); shellAct(); cur = me; depth--; lua_pushlstring(s, r.c_str(), r.length()); return 1; }
+FN(l_answer) { need(L, P_NET); if (testing) return 0; InetStatus s = inetStatus(IJ_APP); if (s == IS_OK) { lua_pushlstring(L, inetBody(), inetBodyLen()); return 1; } if (s == IS_ERROR) { lua_pushboolean(L, false); lua_pushstring(L, inetError(IJ_APP)); return 2; } return 0; }
 FN(l_online) { lua_pushboolean(L, netState() == NET_CONNECTED); return 1; }
 #undef I
 #undef F
@@ -195,13 +210,13 @@ static const luaL_Reg API[] = {{"cls", l_cls}, {"clear", l_cls}, {"color", l_col
   {"text", l_text}, {"center", l_center}, {"width", l_width}, {"header", l_header}, {"bar", l_bar}, {"sprite", l_sprite}, {"key", l_key}, {"pressed", l_pressed}, {"repeated", l_repeat},
   {"tone", l_tone}, {"play", l_play}, {"millis", l_millis}, {"clock", l_clock}, {"exit", l_exit}, {"toast", l_toast}, {"burst", l_burst}, {"pop", l_pop}, {"shake", l_shake},
   {"pin_write", l_pwrite}, {"pin_read", l_pread}, {"pin_analog", l_analog}, {"led", l_led}, {"battery", l_battery}, {"temperature", l_temp}, {"tilt", l_tilt}, {"save", l_save}, {"load_data", l_load},
-  {"file_read", l_fread}, {"file_write", l_fwrite}, {"file_delete", l_fdel}, {"file_list", l_flist}, {"http_get", l_get}, {"http_answer", l_answer}, {"online", l_online}, {nullptr, nullptr}};
+  {"file_read", l_fread}, {"file_write", l_fwrite}, {"file_delete", l_fdel}, {"file_list", l_flist}, {"http_get", l_get}, {"http_answer", l_answer}, {"http_post", l_post}, {"wifi", l_wifi}, {"wifi_scan", l_wscan}, {"wifi_networks", l_wlist}, {"shell", l_shell}, {"online", l_online}, {nullptr, nullptr}};
 
 // ── Запуск і зупинка ────────────────────────────────────────────────────────
 static void appStop(Run* r) { if (!r->L) return; lua_State* L = r->L; lua_close(L); r->L = nullptr; bool any = false; for (Run& x : runs) any |= x.L && (x.allow & P_PINS); if (!any) pinsFree(); any = false; for (Run& x : runs) any |= x.L != nullptr; if (!any && imuSt) { if (imuSt == 1) imuEnd(); imuSt = 0; } if (front == r) front = nullptr; }
 static Run* findRun(const char* file) { for (Run& r : runs) if (r.L && !strcmp(r.file, file)) return &r; return nullptr; }
-struct Rd { File* f; char b[256]; };
-static const char* reader(lua_State*, void* ud, size_t* n) { Rd* r = (Rd*)ud; *n = r->f->read((uint8_t*)r->b, sizeof r->b); return *n ? r->b : nullptr; }
+struct Rd { File* f; char b[256]; const char* mem = nullptr; size_t left = 0; };       // код із файлу або просто з пам'яті
+static const char* reader(lua_State*, void* ud, size_t* n) { Rd* r = (Rd*)ud; if (r->mem) { *n = r->left; r->left = 0; return *n ? r->mem : nullptr; } *n = r->f->read((uint8_t*)r->b, sizeof r->b); return *n ? r->b : nullptr; }
 static int setup(lua_State* L) {                              // бібліотеки, функції, текст програми та її перший прохід
   static const luaL_Reg LIBS[] = {{LUA_GNAME, luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8}, {LUA_COLIBNAME, luaopen_coroutine}};
   Rd* rd = (Rd*)lua_touserdata(L, 1);
@@ -220,11 +235,46 @@ static bool appStart(const App& a) {
   if (!r) { uiToast("Stop another app first"); return false; }
   memset(r, 0, sizeof *r); strlcpy(r->file, a.file, sizeof r->file); strlcpy(r->name, a.name, sizeof r->name); r->allow = a.allow & a.want; r->t0 = millis();
   lua_State* L = lua_newstate(luaMem, r); if (!L) { uiToast("Out of memory"); return false; }
-  r->L = L; char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s", a.file); File f = LittleFS.open(p); Rd rd = {&f, {}};
+  r->L = L; char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s", a.file); File f = LittleFS.open(p); Rd rd; rd.f = &f;
   arm(r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &rd); bool ok = f && finish(r, lua_pcall(L, 1, 0, 0)); if (!f) { cur = nullptr; strcpy(r->err, "cannot open the file"); } else f.close(); lua_settop(L, 0);
   if (ok) ok = call(r, "init");
   if (!ok) { errRun = *r; errRun.L = nullptr; appStop(r); return false; }
   front = r; wantExit = false; gFxClear(); fnt = 1; return true;
+}
+
+// ── Перевірка програми, яку написав ШІ ──────────────────────────────────────
+// Працює прямо на екрані: 8 секунд часу програми, кнопки натискає сама приставка, а мережа, файли, піни й звук — несправжні.
+// Помилка — у err; у shots два кадри (по 1 КБ), щоб ШІ побачив, що вийшло. B — перервати (вважаємо, що все гаразд).
+bool luaAppTest(const char* code, char* err, size_t en, uint8_t* shots) {
+  static Run r; memset(&r, 0, sizeof r); strcpy(r.file, "test"); r.allow = 0xFF; r.t0 = millis(); err[0] = 0;
+  lua_State* L = lua_newstate(luaMem, &r); if (!L) return true; r.L = L;
+  Rd rd; rd.f = nullptr; rd.mem = code; rd.left = strlen(code);
+  Run* was = front; front = &r; testing = true; tKeys = tPrev = 0; tNow = 0; wantExit = false; fnt = 1; gFxClear(); memset(shots, 0, 2048);
+  arm(&r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &rd); bool ok = finish(&r, lua_pcall(L, 1, 0, 0)), stop = false; lua_settop(L, 0); if (ok) ok = call(&r, "init");
+  if (ok && !hasFn(&r, "draw")) { ok = false; strcpy(r.err, "there is no function draw()"); }
+  const int N = 240; const float dt = 1 / 30.0f; int lit = 0, early = -1; uint8_t held = 0;
+  for (int k = 0; ok && !stop && k < N + 18; k++) {
+    esp_task_wdt_reset(); tPrev = tKeys; tNow = (uint32_t)(k * 1000L / 30);
+    if (k >= N) tKeys = k % 6 < 3 ? 1 << 5 : 0;                                              // наприкінці — B: програма має завершитись
+    else { if (k % 14 == 0) { static const uint8_t M[] = {1 << 4, 1 << 2, 1 << 3, 1, 2, 1 << 3 | 1 << 4, 1 << 2 | 1 << 4, 0}; held = M[random(8)]; } tKeys = k % 14 < 10 ? held : 0; }
+    ok = call(&r, "update", dt); if (!ok) break;
+    u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); fnt = 1; drawing = true; ok = call(&r, "draw", dt); drawing = false; u8g2.setDrawColor(1); u8g2.setFontMode(1); u8g2.setMaxClipWindow(); if (!ok) break;
+    gFxDraw(dt);
+    if (k == 70 || k == 190) { uint8_t* o = shots + (k == 70 ? 0 : 1024); memcpy(o, u8g2.getBufferPtr(), 1024); for (int i = 0; i < 1024; i++) lit += o[i] != 0; }
+    if (wantExit) { if (k < N) early = k; break; }
+    if (k & 1) continue;                                                                     // показуємо кожен другий кадр: перевірка йде швидше за гру
+    int y = 53 + max(0, 6 - k); u8g2.setDrawColor(0); u8g2.drawBox(0, y - 1, 128, 65 - y); u8g2.setDrawColor(1); u8g2.drawRBox(0, y, 128, 11, 2); u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(4, y + 8, (k / 24) & 1 ? "AI is testing the app.." : "AI is testing the app."); u8g2.drawFrame(98, y + 3, 26, 5); u8g2.drawBox(99, y + 4, min(24, 24 * k / N), 3); u8g2.setDrawColor(1); u8g2.sendBuffer();
+    static uint32_t shownT; uint32_t d = millis() - shownT; if (d < 20) delay(20 - d); shownT = millis();                 // 8 секунд гри за ~2,5 с: видно, що перевірка робить
+    if (digitalRead(BTN_B) == LOW) stop = true;
+  }
+  if (ok && !stop) {
+    if (early >= 0) { ok = false; snprintf(r.err, sizeof r.err, "exit() was called without pressing B, %d s after the start", early / 30); }
+    else if (!wantExit) { ok = false; strcpy(r.err, "pressing B does not call exit()"); }
+    else if (!lit) { ok = false; strcpy(r.err, "the screen stays empty"); }
+  }
+  if (!ok) { strlcpy(err, r.err, en); Serial.printf("[ai] test: %s\n", err); }
+  lua_close(L); r.L = nullptr; testing = false; tKeys = tPrev = 0; wantExit = false; front = was; gFxClear(); u8g2.setDrawColor(1); u8g2.clearBuffer(); return ok;
 }
 
 // Програми у фоні: функція background(dt) до 10 разів на секунду
@@ -275,9 +325,9 @@ static void launch(int i) {
 }
 void luaAppOpen(const char* path) { const char* b = strrchr(path, '/'); strlcpy(pendingFile, b ? b + 1 : path, sizeof pendingFile); navGo(MODE_APPS); }   // з Files
 
-static int permRow[5]; static int nPerm;
+static int permRow[NPERM]; static int nPerm;
 static void permScreen() {
-  App& a = app[sel]; nPerm = 0; for (int i = 0; i < 5; i++) if (a.want >> i & 1) permRow[nPerm++] = i;
+  App& a = app[sel]; nPerm = 0; for (int i = 0; i < NPERM; i++) if (a.want >> i & 1) permRow[nPerm++] = i;
   pl.count = nPerm + 1; pl.top = 12; pl.rowH = 13; pl.visible = 4; pl.wrap = true; uiListInput(pl);
   if (keyPressed(BTN_A)) {
     if (pl.idx < nPerm) { a.allow ^= 1 << permRow[pl.idx]; audioEvent(a.allow >> permRow[pl.idx] & 1 ? SND_TOGGLE_ON : SND_TOGGLE_OFF); }

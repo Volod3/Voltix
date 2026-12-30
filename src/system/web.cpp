@@ -86,7 +86,7 @@ static void hStatus() {
   d["heap"] = ESP.getFreeHeap(); d["heapTotal"] = ESP.getHeapSize();
   d["uptime"] = millis() / 1000; d["fps"] = u8g2.fps();
   d["temp"] = serialized(String(temperatureRead(), 0));
-  d["arduboy"] = (bool)HAS_ARDUBOY; d["fsUsed"] = fsUsedCached(); d["fsTotal"] = LittleFS.totalBytes();
+  d["arduboy"] = (bool)HAS_ARDUBOY; d["fsUsed"] = fsUsedCached(); d["fsTotal"] = fsTotalCached();
   d["mode"] = (int)currentMode;
   JsonObject w = d["wifi"].to<JsonObject>();
   w["radio"] = netRadioOn(); w["state"] = (int)netState(); w["ssid"] = netSsid();
@@ -239,7 +239,7 @@ static const WebSet WSETS[] = {
   {"showClock", 0, &vs.showClock, 0, 1}, {"bootLogo", 0, &vs.bootLogo, 0, 1}, {"toastTime", 1, &vs.toastTime, 0, 2},
   {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
   {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
-  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 7}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
+  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 8}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
 };
 
 static void hGetSettings() {
@@ -332,6 +332,18 @@ static void hAppRun() {                                         // запуст�
   if (server.arg("file").indexOf('/') >= 0 || !p.endsWith(".vap") || !LittleFS.exists(p)) return fail("no such app", 404);
   sysWake(); luaAppOpen(p.c_str()); ok();
 }
+// Чат з телефона: {"q": "питання", "pic": "/photos/a.jpg"} — розмова відкривається й на екрані приставки
+static void hAiGet() {
+  JsonDocument d; AiState s = aiState(); d["busy"] = s == AI_BUSY; if (s == AI_ERROR) d["error"] = aiError(); d["bot"] = aiBot(vs.aiBot).name; d["eyes"] = aiSees();
+  if (s == AI_BUSY) { String l = aiLive(); d["live"] = l.substring(0, 6000); }
+  JsonArray a = d["msgs"].to<JsonArray>(); for (int i = max(0, aiCount() - 12); i < aiCount(); i++) { AiMsg m = aiMsg(i); JsonObject o = a.add<JsonObject>(); o["who"] = m.me ? "me" : m.tool ? "tool" : "ai"; String t = m.text; o["text"] = t.substring(0, 6000); }
+  sendJson(d);
+}
+static void hAiAsk() {
+  JsonDocument d; if (deserializeJson(d, server.arg("plain"))) return fail("bad json"); if (aiState() == AI_BUSY) return fail("ШІ ще відповідає", 409);
+  const char* pic = d["pic"] | ""; const char* q = d["q"] | ""; if (*pic && !aiAttach(pic)) return fail("картинка завелика", 413); if (!*pic) aiAttach(nullptr); if (!*q && !*pic) return fail("порожнє питання");
+  sysWake(); extern void aiChatSend(const char*); aiChatSend(q); ok();
+}
 static void hIrSend() {
   String path = "/ir/" + server.arg("file");
   int idx = server.arg("idx").toInt();
@@ -387,6 +399,8 @@ void webBegin() {
   server.on("/api/sound/play", HTTP_POST, ui<hPlay>);
   server.on("/api/led", HTTP_POST, ui<hLed>);
   server.on("/api/app/run", HTTP_POST, ui<hAppRun>);
+  server.on("/api/ai", HTTP_GET, ui<hAiGet>);
+  server.on("/api/ai", HTTP_POST, ui<hAiAsk>);
   server.on("/api/reboot", HTTP_POST, io<hReboot>);
   server.onNotFound([]() { fail("not found", 404); flushResp(); });
 }

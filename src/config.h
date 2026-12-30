@@ -146,7 +146,7 @@ static_assert(pincheck::allowed(pincheck::N), "Використано забор
 
 // ── Версія системи ───────────────────────────────────────────────────────────
 #define VOLTIX_NAME    "GameOS"   // назва системи; пристрій/проєкт — Voltix
-#define VOLTIX_VERSION "5.2"
+#define VOLTIX_VERSION "5.3"
 
 // ── Карта EEPROM (512 байт) ──────────────────────────────────────────────────
 //   0..19   налаштування системи (vmain.cpp: saveSettings/loadSettings)

@@ -304,7 +304,8 @@ static const Item BAT_ITEMS[] = {
 
 // ═══════════ System ══════════════════════════════════════════════════════════
 static const char* lStorage(int) {
-  static char b[24]; snprintf(b, sizeof b, "%uK / %uK", (unsigned)(fsUsedCached() / 1024), (unsigned)(LittleFS.totalBytes() / 1024)); return b;
+  static char b[24]; unsigned u = fsUsedCached() / 1024, t = fsTotalCached() / 1024;
+  if (t < 10000) snprintf(b, sizeof b, "%uK / %uK", u, t); else if (u < 1000) snprintf(b, sizeof b, "%uK / %uM", u, t / 1024); else snprintf(b, sizeof b, "%.1fM / %uM", u / 1024.0f, t / 1024); return b;
 }
 static const char* lRam(int) { static char b[16]; snprintf(b, sizeof b, "%uK free", (unsigned)(ESP.getFreeHeap() / 1024)); return b; }
 static const char* lVer(int) { return "GameOS " VOLTIX_VERSION; }

@@ -116,8 +116,13 @@ select,textarea,input[type=text],input[type=number],input[type=password],button{
 <template id="t-ai">
 <h1>ШІ-асистент</h1>
 <div class="grid">
+<div class="card" style="grid-column:1/-1"><h2>Розмова <span class="chip" id="aiWho"></span></h2>
+<div id="aiLog" style="max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px"></div>
+<div id="aiPic" class="sub" hidden style="margin-top:8px"></div>
+<div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="aiAdd" title="Фото або знімок">🖼️</button><input type="file" id="aiF" accept="image/*" hidden>
+<input type="text" id="aiQ" placeholder="Спитай або попроси програму…" style="flex:1;min-width:0"><button class="btn" id="aiGo">➤</button></div></div>
 <div class="card"><h2>Асистент</h2><div class="list" id="aiBots"></div></div>
-<div class="card"><h2>Безкоштовні ключі</h2><p class="sub">Асистент «GameOS AI» працює без ключа. Для інших — вставте сюди безкоштовний ключ їхнього сервісу.</p><div id="aiKeys"></div>
+<div class="card"><h2>Ключі</h2><p class="sub">Assistant працює без ключа. Найрозумніші — <b>Gemini</b> (безкоштовний ключ Google: aistudio.google.com) і <b>Claude</b> (платний ключ: platform.claude.com). Решта — теж безкоштовні ключі.</p><div id="aiKeys"></div>
 <div class="set"><span>Сервіс для Custom</span><select id="aiProv"><option value="0">Pollinations</option><option value="1">OpenRouter</option><option value="2">Groq</option><option value="3">Google</option><option value="4">Mistral</option><option value="5">Free (без ключа)</option></select></div>
 <div class="set"><span>Модель для Custom</span><input type="text" id="aiModel" style="width:170px"></div></div>
 </div>
@@ -439,7 +444,35 @@ d.ondrop = e => { e.preventDefault(); d.classList.toggle('over', false); send([.
 load();
 }
 // ─── ШІ ───
+// фото з телефона: до 1024 точок і до 380 КБ — стільки приставка передає ШІ
+async function shrink(file) {
+const b = await createImageBitmap(file); let m = 1024;
+for (let q = .85; ; q -= .15) {
+const k = Math.min(1, m / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.max(1, b.width * k | 0); c.height = Math.max(1, b.height * k | 0);
+c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); const o = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+if (o.size < 380000 || m < 400) return o; if (q < .5) { m = m * .7 | 0; q = .85 } }
+}
+let aiPicPath = '', aiSeen = '';
+async function aiTalk() {
+const pic = $('#aiPic'), clear = () => { aiPicPath = ''; pic.hidden = true };
+const show = async () => {
+if (!$('#aiLog')) return; let d; try { d = await api('/api/ai') } catch { return setTimeout(show, 3000) }
+if (!$('#aiLog')) return; $('#aiWho').textContent = d.bot + (d.eyes ? ' · бачить фото' : ''); const l = [...d.msgs]; if (d.busy) l.push({ who: 'ai', text: d.live || '…' }); if (d.error) l.push({ who: 'tool', text: 'Помилка: ' + d.error });
+const h = l.map(m => { const p = /^\[pic ([^\]]+)\]\s*/.exec(m.text), t = p ? m.text.slice(p[0].length) : m.text;
+return `<div style="${m.who === 'me' ? 'align-self:flex-end;background:var(--ac);color:#001018' : m.who === 'tool' ? 'border-left:3px solid var(--ac);font:12px monospace;opacity:.75' : 'background:var(--card2)'};padding:8px 12px;border-radius:12px;max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere">${p && !/\.vxi$/i.test(p[1]) ? `<img src="/api/fs/get?path=${encodeURIComponent(p[1])}" style="max-width:180px;border-radius:8px;display:block;margin-bottom:6px">` : p ? '🖼️ ' : ''}${esc(t)}</div>` }).join('') || '<p class="sub">Тут та сама розмова, що й на приставці. Фото можна додати кнопкою ліворуч.</p>';
+if (h !== aiSeen || !$('#aiLog').innerHTML) { aiSeen = h; $('#aiLog').innerHTML = h; $('#aiLog').scrollTop = 1e9 }
+setTimeout(show, d.busy ? 700 : 2500);
+};
+$('#aiAdd').onclick = () => $('#aiF').click();
+$('#aiF').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; pic.hidden = false; pic.textContent = 'Готую фото…';
+try { const b = await shrink(f), n = 'photo_' + Date.now().toString(36) + '.jpg'; await upload(new File([b], n), '/photos', p => pic.textContent = `Надсилаю ${p * 100 | 0}%`); aiPicPath = '/photos/' + n; pic.innerHTML = `<img src="${URL.createObjectURL(b)}" style="height:64px;border-radius:8px;vertical-align:middle"> <button class="btn" id="aiNo">прибрати</button>`; $('#aiNo').onclick = clear }
+catch (x) { clear(); toast('Помилка: ' + x.message) } };
+const go = async () => { const q = $('#aiQ').value.trim(); if (!q && !aiPicPath) return; try { await post('/api/ai', { q, pic: aiPicPath }); $('#aiQ').value = ''; clear() } catch (x) { toast(x.message) } };
+$('#aiGo').onclick = go; $('#aiQ').onkeydown = e => { if (e.key === 'Enter') go() };
+aiSeen = ''; show();
+}
 async function ai() {
+aiTalk();
 const s = await api('/api/settings');
 const draw = () => {
 $('#aiBots').innerHTML = s.aiBots.map((b, i) => `<div data-i="${i}" style="${i === s.aiBot ? 'background:var(--card2);box-shadow:inset 3px 0 var(--ac)' : ''}"><span class="n"><b>${esc(b.name)}</b><br><span class="sub">${esc(b.by)}</span></span>${i === s.aiBot ? '<span class="chip">вибрано</span>' : ''}</div>`).join('');

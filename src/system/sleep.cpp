@@ -92,7 +92,7 @@ void powerSaveLoop(uint32_t idleMs) {
   if (now - t > 1000) {
     t = now;
     bool want = bat && (vs.powerSave == 2 || (vs.powerSave == 1 && pi.percent >= 0 && pi.percent <= (saving ? 23 : 20)));
-    if (want != saving) { saving = want; uiToast(want ? "Power saving on" : "Power saving off", ICON_BATTERY); }
+    if (want != saving) { saving = want; extern bool launcherSheetOpen(); if (!launcherSheetOpen()) uiToast(want ? "Power saving on" : "Power saving off", ICON_BATTERY); }
     // автовимкнення: лише від акумулятора і лише коли справді нічого не відбувається
     static const uint8_t MIN[5] = {0, 5, 10, 30, 60};
     uint32_t lim = MIN[vs.autoOff > 4 ? 0 : vs.autoOff] * 60000UL;

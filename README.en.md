@@ -20,6 +20,7 @@ Games, multiplayer, a real Arduboy chip, your own apps, AI chat, Wi-Fi, Bluetoot
 - **Internet:** weather, Wikipedia, translator, crypto, live ISS map.
 - **Modules, if attached:** microphone (dictation, recorder), gyroscope (tilt mouse, level), nRF24 and CC1101 (receive-only spectrum), PN532 (put a link on your own NFC tag).
 - **From a PC:** web menu, USB terminal, media converter, and a full emulator of the firmware.
+- **AI (Ultra):** it writes an app, the console runs it, sends errors and screenshots back until it works, and only then asks to install it. It reads your screenshots and photos, and answers in the terminal: `dmesg | ai explain`. Works without a key; Gemini (free key) or Claude (paid key) write much better code.
 
 ## Quick start
 
@@ -27,6 +28,7 @@ Games, multiplayer, a real Arduboy chip, your own apps, AI chat, Wi-Fi, Bluetoot
 git clone https://github.com/Volod3/Voltix && cd Voltix
 pio run -t upload                       # Voltix NEO Ultra (ESP32-S3); old ESP32 WROOM board: -e esp32dev
 python3 tools/emulator/emulator.py      # or try it on a PC: http://127.0.0.1:8765
+python3 tools/voltix.py                 # the console's shell on your PC over USB (--emu: no console needed)
 ```
 
 The detailed docs are in Ukrainian: [guide](docs/GUIDE.md), [writing apps](docs/APPS.md), [Ultra pinout](docs/ULTRA.md), [WROOM pinout](docs/PINOUT.md).

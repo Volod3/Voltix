@@ -6,6 +6,7 @@
 #include "sleep.h"
 #include "clip.h"
 #include "expmod.h"
+#include "pcterm.h"
 #include <time.h>
 extern "C" {
 #include <lua.h>
@@ -108,7 +109,8 @@ static void cTree() { String p = path(arg(0)); if (denied(p, false)) return; put
 static void cFind() { const char *a = arg(0), *b = arg(1); if (a && strcmp(a, ".") && *a != '/') { b = a; a = "."; } String w = b ? b : ""; w.replace("*", ""); String p = path(a); if (!denied(p, false)) walk(p, 0, w.length() ? w.c_str() : nullptr, false); }
 static void cEcho() { bool n = ac > 1 && !strcmp(av[1], "-n"); put(rest(n ? 2 : 1).c_str()); if (!n) put("\n"); }
 static void cTouch() { if (!needArg(1)) return; String p = path(arg(0)); if (denied(p, true)) return; File f = LittleFS.open(p.c_str(), "a"); if (!f) put("touch: cannot create\n"); f.close(); fsInvalidate(); }
-static void cMkdir() { if (!needArg(1)) return; String p = path(arg(0)); if (denied(p, true)) return; if (!LittleFS.mkdir(p.c_str())) put("mkdir: cannot create\n"); fsInvalidate(); }
+static void cMkdir() { if (!needArg(1)) return; String p = path(arg(0)); if (denied(p, true)) return; for (int i = p.indexOf('/', 1); i > 0; i = p.indexOf('/', i + 1)) if (!LittleFS.exists(p.substring(0, i).c_str())) LittleFS.mkdir(p.substring(0, i).c_str());      // як mkdir -p
+  if (!LittleFS.mkdir(p.c_str())) put("mkdir: cannot create\n"); fsInvalidate(); }
 static void cRm() {
   if (!needArg(1)) return; bool r = flag('r'), f = flag('f');
   for (int k = 0; const char* a = arg(k); k++) {
@@ -133,7 +135,7 @@ static void cpmv(bool mv) {
 static void cCp() { cpmv(false); } static void cMv() { cpmv(true); }
 
 // ── Система ─────────────────────────────────────────────────────────────────
-static void cDf() { uint32_t t = LittleFS.totalBytes() / 1024, u = fsUsedCached() / 1024; putf("Disk   %s\nSize   %uK\nUsed   %uK (%u%%)\nFree   %uK\n", boardDiskName(), (unsigned)t, (unsigned)u, (unsigned)(t ? u * 100 / t : 0), (unsigned)(t - u)); }
+static void cDf() { uint32_t t = fsTotalCached() / 1024, u = fsUsedCached() / 1024; putf("Disk   %s\nSize   %uK\nUsed   %uK (%u%%)\nFree   %uK\n", boardDiskName(), (unsigned)t, (unsigned)u, (unsigned)(t ? u * 100 / t : 0), (unsigned)(t - u)); }
 static void cDu() { String p = path(arg(0)); if (denied(p, false)) return; char b[12]; human(fileTreeSize(p.c_str()), b, sizeof b); putf("%s  %s\n", b, p.c_str()); }
 static void cFree() { putf("RAM    %uK free\n", (unsigned)(memFreeInternal() / 1024)); if (memPsramSize()) putf("PSRAM  %uK of %uK free\n", (unsigned)(memFreePsram() / 1024), (unsigned)(memPsramSize() / 1024)); }
 static void cUptime() { uint32_t s = millis() / 1000; const PowerInfo& p = powerInfo(); putf("up %uh %um %us, battery %d%%", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60), getBatteryPercent()); if (p.meter) putf(", %.0f mA", fabsf(p.mA)); put("\n"); }
@@ -241,6 +243,18 @@ static void cMatrix() { act = SA_MATRIX; } static void cSl() { act = SA_TRAIN; }
 static void cRick() { put("We're no strangers to love\nYou know the rules and so do I\nNever gonna give you up!\n"); audioPlayRtttl("rick:d=16,o=5,b=114:c,d,f,d,8a.,8a.,4g.,c,d,f,d,8g.,8g.,8f.,e,8d"); }
 static void cSudo(); static void cSu() { act = SA_SUDO; if (shellIsRoot()) { act = SA_NONE; rootShell = true; } } static void cHelp();
 
+// ai <питання> — відповідь пише термінал (pcterm.h); у конвеєрі ШІ бачить вихід попередньої команди: dmesg | ai що це?
+static void cAi() {
+  if (who == SW_AI) { put("ai: not for the assistant\n"); return; } String q = rest(1); q.trim();
+  if (!q.length() && !in) { if (HAS_PSRAM) put("ai <question>\n"); navGo(MODE_AI); return; }
+#if HAS_PSRAM
+  if (in) { q += "\n\n"; q += String(in).substring(0, 3000); }
+  if (aiTermStart(q.c_str())) act = SA_AI; else put("ai: still busy with the last question\n");
+#else
+  put("ai: open AI chat\n");
+#endif
+}
+
 struct Cmd { const char* name; void (*fn)(); const char* help; bool safe; };
 static const Cmd CMDS[] = {
   {"help", cHelp, "this list; help <cmd>", true}, {"ls", cLs, "list files: ls -l -a", true}, {"cd", cCd, "change folder", true}, {"pwd", cPwd, "where am I", true}, {"cat", cCat, "show a file", true},
@@ -250,7 +264,7 @@ static const Cmd CMDS[] = {
   {"fastfetch", cFetch, "system card", true}, {"dmesg", cDmesg, "pauses and crashes", true}, {"lsmod", cLsmod, "attached modules", true}, {"history", cHistory, "last commands", true},
   {"wifi", cWifi, "wifi on|off", false}, {"bt", cBt, "bt on|off", false}, {"ip", cIp, "addresses", true}, {"ping", cPing, "ping host", true}, {"open", cOpen, "open Snake | x.vap", false}, {"apps", cApps, "what can be opened", true},
   {"beep", cBeep, "beep 880 200", false}, {"play", cPlay, "play RTTTL", false}, {"vol", cVol, "volume 0..5", false}, {"bright", cBright, "brightness 5..100", false}, {"led", cLed, "led 255 0 80", false}, {"invert", cInvert, "invert the screen", false}, {"shot", cShot, "screenshot", false}, {"sleep", cSleep, "wait seconds", true},
-  {"lua", cLua, "run Lua code", true}, {"bc", cBc, "calculator", true}, {"seq", cSeq, "numbers 1..n", true}, {"cowsay", cCow, "cow says", true}, {"fortune", cFortune, "wisdom", true}, {"cmatrix", cMatrix, "the Matrix", true}, {"sl", cSl, "steam train", true}, {"rickroll", cRick, "you know", true},
+  {"ai", cAi, "ask AI: ai why is it hot?", false}, {"lua", cLua, "run Lua code", true}, {"bc", cBc, "calculator", true}, {"seq", cSeq, "numbers 1..n", true}, {"cowsay", cCow, "cow says", true}, {"fortune", cFortune, "wisdom", true}, {"cmatrix", cMatrix, "the Matrix", true}, {"sl", cSl, "steam train", true}, {"rickroll", cRick, "you know", true},
   {"sudo", cSudo, "run as root", false}, {"su", cSu, "become root", false}, {"passwd", cPasswd, "set sudo password", false}, {"reboot", cReboot, "root: restart", false}, {"poweroff", cOff, "root: turn off", false}, {"mkfs", cMkfs, "root: erase disk", false}, {"clear", cClear, "clear screen", true}, {"exit", cExit, "leave root / terminal", true},
 };
 static const int NC = sizeof CMDS / sizeof CMDS[0];
@@ -272,7 +286,7 @@ static void parse(char* s) {
 }
 static char* cut(char* s, char c) { char q = 0; for (; *s; s++) { if (q) { if (*s == q) q = 0; } else if (*s == '"' || *s == '\'') q = *s; else if (*s == c) { *s = 0; return s + 1; } } return nullptr; }
 static void one(char* s) {
-  while (*s == ' ') s++; bool isLua = !strncmp(s, "lua ", 4) || !strncmp(s, "bc ", 3);
+  while (*s == ' ') s++; bool isLua = !strncmp(s, "lua ", 4) || !strncmp(s, "bc ", 3) || !strncmp(s, "ai ", 3);
   if (isLua) { char* a = strchr(s, ' '); *a++ = 0; int n = strlen(a); if (n > 1 && (*a == '"' || *a == '\'') && a[n - 1] == *a) { a[n - 1] = 0; a++; } av[0] = s; av[1] = a; ac = 2; }      // код лишаємо як є, з лапками всередині
   else parse(s);
   if (!ac) return; if (!strcmp(av[0], "ll")) { av[0] = (char*)"ls"; av[ac < MAXA ? ac++ : ac - 1] = (char*)"-l"; }
@@ -290,7 +304,7 @@ String shellRun(const char* line, ShellWho w) {
   out = ""; act = SA_NONE; who = w; in = nullptr; char* s = strdup(line); if (!s) { busy = false; return "no memory\n"; }
   char* t = s; while (*t == ' ') t++; int n = strlen(t); while (n && isspace((uint8_t)t[n - 1])) t[--n] = 0;
   if (*t && w == SW_USER && (!histN || hist[(histN - 1) % HIST] != t)) hist[histN++ % HIST] = t;
-  bool code = !strncmp(t, "lua ", 4) || !strncmp(t, "bc ", 3); char* file = nullptr; bool app = false;
+  bool code = !strncmp(t, "lua ", 4) || !strncmp(t, "bc ", 3) || !strncmp(t, "ai ", 3); char* file = nullptr; bool app = false;
   if (!code && (file = cut(t, '>'))) { if (*file == '>') { app = true; file++; } while (*file == ' ') file++; }
   String carry; bool elevated = false;
   while (t) {

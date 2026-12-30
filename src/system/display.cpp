@@ -149,7 +149,7 @@ void VoltixDisplay::sendBuffer() {
   // лічильник кадрів (рахуємо всі виклики — це і є частота інтерфейсу)
   fpsCount++;
   uint32_t now = millis();
-  if (now - fpsT >= 1000) { fpsValue = fpsCount > 255 ? 255 : fpsCount; fpsCount = 0; fpsT = now; }
+  if (now - fpsT >= 1000) { fpsValue = min<uint32_t>(255, (fpsCount * 1000UL + (now - fpsT) / 2) / (now - fpsT)); fpsCount = 0; fpsT = now; }
 }
 
 // Кадр одразу з емулятора: u8g2 ділить передачу на пакети по 32 байти (+ окремі команди на кожну плитку),

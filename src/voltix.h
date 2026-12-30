@@ -10,6 +10,8 @@
 #include <EEPROM.h>
 #include <LittleFS.h>
 #include <esp_task_wdt.h>
+void loopAlive();                              // «головний цикл живий»: crash.cpp стежить і перезапускає завислу приставку
+#define esp_task_wdt_reset() loopAlive()
 #include <math.h>
 #include "config.h"
 #include "system/audio.h"
@@ -173,5 +175,6 @@ void hwToolStop();               // звільнити піни і звук
 // ── Чорний ящик (system/crash.cpp) ───────────────────────────────────────────
 void crashTrack();
 void crashCheckOnBoot();
+void crashGuardBegin();
 void crashShowToast();
 const char* modeName(int m);

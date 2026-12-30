@@ -1363,7 +1363,7 @@ static void serialDiagnostics() {
   // ── LittleFS ───────────────────────────────────────────────────────────────
   if (diagLfsOk) {
     snprintf(val, sizeof(val), "%lu KB used / %lu KB total",
-             fsUsedCached()/1024, LittleFS.totalBytes()/1024);
+             fsUsedCached()/1024, fsTotalCached()/1024);
     _modOk("LittleFS", val);
   } else {
     _modFail("LittleFS", "mount failed — flash error?");
@@ -1544,6 +1544,7 @@ void setup() {
 
  // ── LittleFS — ініціалізуємо ДО serialDiagnostics() ────────────────────────
  diagLfsOk = boardDiskBegin();
+ fsInvalidate(); fsUsedCached();   // скільки зайнято — рахується у фоні, поки йде заставка
  crashCheckOnBoot();   // попередній запуск упав? — запис у /logs/crash.log
 
  // ── OLED дисплей ─────────────────────────────────────────────────────────────
@@ -1599,6 +1600,7 @@ void setup() {
  gameSpaceInit();
  bootIntro();
  crashShowToast();
+ crashGuardBegin();
  { static const GameMode SS[3] = {MODE_MENU, MODE_GAMES, MODE_OTHER}; if (!bootSafeMode) currentMode = SS[vs.startScreen % 3]; }   // екран після запуску (Settings → System)
  ssLastActivity = millis(); // починаємо відлік після інтро
 }

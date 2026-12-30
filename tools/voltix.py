@@ -3,39 +3,67 @@
 
   python3 tools/voltix.py                 оболонка: логотип, стан, командний рядок
   python3 tools/voltix.py ls /arduboy     одна команда і вихід
-Усередині: help. Живий екран і керування стрілками: live.
+  python3 tools/voltix.py --emu           те саме без приставки: з емулятором (tools/emulator)
+Усередині: help. Живий екран і керування стрілками: live. Питання до ШІ: ai <текст>.
 """
-import os, re, shlex, sys, time
-try:
-    import serial                                   # noqa: F401
-except ImportError:                                 # pyserial є в PlatformIO — перезапускаємось його Python-ом
-    alt = os.path.expanduser("~/.platformio/penv/bin/python")
-    if os.path.exists(alt) and not os.environ.get("VOLTIX_ALT"):
-        os.environ["VOLTIX_ALT"] = "1"; os.execv(alt, [alt] + sys.argv)
-    sys.exit("Потрібен pyserial: pip install pyserial")
+import os, re, shlex, shutil, sys, time
+EMU = "--emu" in sys.argv[1:2]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import usb
+if EMU:                                             # емулятор: до USB-порту не звертаємось узагалі
+    del sys.argv[1]
+    from emulator import pcdev
+    LOST = (OSError,)
+else:
+    try: import serial
+    except ImportError:                             # pyserial є в PlatformIO — перезапускаємось його Python-ом
+        alt = os.path.expanduser("~/.platformio/penv/bin/python")
+        if os.path.exists(alt) and not os.environ.get("VOLTIX_ALT"):
+            os.environ["VOLTIX_ALT"] = "1"; os.execv(alt, [alt] + sys.argv)
+        sys.exit("Потрібен pyserial: pip install pyserial")
+    import usb
+    LOST = (OSError, serial.SerialException)
 
 TTY = sys.stdout.isatty()
 def c(n, s): return f"\x1b[{n}m{s}\x1b[0m" if TTY else s
 def cyan(s): return c("1;36", s)
 def dim(s): return c("2", s)
 
-ART = r"""
-   .--------------------------------.
-  /  .----------------------------.  \
- |   |   ___                ___  _ |   |
- |   |  / __|__ _ _ __  ___/ _ \/ \|   |
- |   | | (_ / _` | '  \/ -_) (_) \_ \  |
- |   |  \___\__,_|_|_|_\___|\___/|__/  |
- |   '----------------------------'    |
- |      _                              |
- |    _| |_                    ___     |
- |   |_   _|             ___  ( B )    |
- |     |_|              ( A )  '-'     |
- |                       '-'           |
-  \        ====      ====             /
-   '--------------------------------'""".strip("\n").split("\n")
+ART = """
+  ╭──────────────────────────────────╮
+ ╭╯ ╭──────────────────────────────╮ ╰╮
+ │  │  ▄▀▀ ▄▀▄ █▄ ▄█ █▀▀ ▄▀▄ ▄▀▀   │  │
+ │  │  █ █ █▀█ █ ▀ █ █▀  █ █ ▀▀▄   │  │
+ │  │   ▀▀ ▀ ▀ ▀   ▀ ▀▀▀  ▀  ▀▀    │  │
+ │  ╰──────────────────────────────╯  │
+ │     ▄                              │
+ │   ▄▄█▄▄                   ╭───╮    │
+ │   ▀▀█▀▀            ╭───╮  │ B │    │
+ │     ▀              │ A │  ╰───╯    │
+ │                    ╰───╯           │
+ ╰╮           ━━━━    ━━━━           ╭╯
+  ╰──────────────────────────────────╯""".strip("\n").split("\n")
+GRAD = [51, 51, 45, 45, 39, 39, 75, 75, 111, 111, 147, 147, 183, 183, 219, 219, 219, 219, 219]
+ICONS = {"OS": "◆", "Host": "▣", "Kernel": "⚙", "Uptime": "◷", "Screen": "▤", "CPU": "◼", "Memory": "▦", "PSRAM": "▦", "Disk": "◉", "Battery": "▮", "Network": "≋", "Bluetooth": "ᛒ", "Mode": "☾"}
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+def width(s): return len(ANSI.sub("", s))
+
+
+def bar(part, good_low=True, n=12):                  # смужка: зелена, жовта, червона
+    part = min(1, max(0, part)); bad = part if good_low else 1 - part
+    k = round(part * n); return c("32" if bad < .6 else "33" if bad < .85 else "31", "━" * k) + dim("━" * (n - k))
+
+
+def braille(raw, step=1):                            # екран 128×64 → 64×16 знаків
+    px = lambda x, y: raw[y // 8 * 128 + x] >> (y & 7) & 1
+    D = ((0, 0, 1), (0, 1, 2), (0, 2, 4), (1, 0, 8), (1, 1, 16), (1, 2, 32), (0, 3, 64), (1, 3, 128))
+    return ["".join(chr(0x2800 + sum(b for dx, dy, b in D if px(x + dx, y + dy))) for x in range(0, 128, 2)) for y in range(0, 64, 4)]
+
+
+def device(raw):                                     # корпус приставки з тим, що зараз справді на екрані
+    w = 64; o = ["╭" + "─" * (w + 4) + "╮", "│ ╭" + "─" * w + "╮ │"]
+    o += ["│ │" + "\x1b[0;96m" + l + "\x1b[0m\0│ │" for l in braille(raw)]
+    pad = lambda s: "│ " + s.ljust(w + 2) + " │"
+    return o + ["│ ╰" + "─" * w + "╯ │", pad("     ▄"), pad("   ▄▄█▄▄" + " " * 34 + "╭───╮   ╭───╮"), pad("   ▀▀█▀▀" + " " * 34 + "│ B │   │ A │"), pad("     ▀" + " " * 36 + "╰───╯   ╰───╯"), "╰" + "─" * (w + 4) + "╯"]
 
 HELP = """
   Команди виконує сама приставка — ті самі, що в її терміналі (Other → Terminal): ls, cat, grep, find, df, ps,
@@ -43,6 +71,8 @@ HELP = """
 
   Лише з ПК:
   live                          екран приставки тут, у терміналі: стрілки, Enter = A, Backspace = B, q — вихід
+  ai <питання>                  спитати ШІ приставки; він може й виконувати команди. Ctrl+C — зупинити
+  dmesg | ai поясни             вихід команди — до ШІ         watch <команда>   повторювати щосекунди
   put <файл на ПК> [куди]       закинути файл        get <файл> [куди на ПК]   забрати файл
   shot <файл.png>               знімок екрана        fetch                     логотип і стан
   key <up|down|left|right|a|b>  натиснути кнопку     type <текст>              ввести текст у клавіатуру на екрані
@@ -50,11 +80,12 @@ HELP = """
   pm run <файл.hex> | pause | resume | stop          гра в чипі Pro Micro
   bench  crash  power           швидкість диска, останні збої, живлення
   raw <команда прошивки>        службові команди     exit                      вийти
+  Tab доповнює команди й файли, ↑ — попередні команди (пам'ятаються між запусками).
 """
 
 
 class Shell:
-    def __init__(self): self.d = usb.Dev(); self.cwd = "/"; self.sync()
+    def __init__(self): self.d = pcdev.Dev() if EMU else usb.Dev(); self.words = []; self.cwd = "/"; self.sync()
 
     def path(self, p):
         p = p if p.startswith("/") else self.cwd.rstrip("/") + "/" + p
@@ -63,13 +94,60 @@ class Shell:
     def info(self): return dict(l.split("\t", 1) for l in self.d.cmd("info") if "\t" in l)
 
     def fetch(self):
-        i = self.info(); rows = [cyan("player") + "@" + cyan("voltix"), "-" * 13]
-        rows += [cyan(k) + ": " + v for k, v in i.items()] + ["", "".join(f"\x1b[4{n}m   " for n in range(8)) + "\x1b[0m" if TTY else ""]
-        w = max(map(len, ART)) + 3; print()
-        for k in range(max(len(ART), len(rows))):
-            a = ART[k] if k < len(ART) else ""
-            print(cyan(a) + " " * (w - len(a)) + (rows[k] if k < len(rows) else ""))
+        i = self.info(); cols = shutil.get_terminal_size((100, 30)).columns
+        rows = [cyan("player") + "@" + cyan("voltix"), dim("─" * 30)]
+        for k, v in i.items():
+            m = re.match(r"(\d+) / (\d+) KB", v); b = re.match(r"(\d+)%", v)
+            if m: v = f"{bar(int(m[1]) / max(1, int(m[2])))} {v}"
+            elif b: v = f"{bar(int(b[1]) / 100, False)} {v}"
+            rows.append(f"{c('36', ICONS.get(k, '·'))} {c('1', k.ljust(10))} {v}")
+        rows += ["", "".join(f"\x1b[4{n}m   " for n in range(8)) + "\x1b[0m" if TTY else ""]
+        raw = self.d.shot() if TTY and cols >= 72 + max(map(width, rows)) else None
+        art = device(raw) if raw else ART; w = max(width(a.replace("\0", "")) for a in art) + 3; print()
+        for k in range(max(len(art), len(rows))):
+            a = art[k] if k < len(art) else ""; g = f"38;5;{GRAD[min(k, len(GRAD) - 1)]}"
+            print(" ".join(["", "".join(c(g, x) if n != 1 or "\0" not in a else x for n, x in enumerate(self.cutart(a)))]) + " " * (w - width(a.replace("\0", ""))) + (rows[k - (1 if raw else 0)] if 0 <= k - (1 if raw else 0) < len(rows) else ""))
         print()
+
+    @staticmethod
+    def cutart(a):                                   # рамка | екран | рамка
+        m = re.match(r"(.*?)(\x1b\[0;96m.*?\x1b\[0m)\0(.*)", a); return [m[1], m[2], m[3]] if m else [a]
+
+    # ── ШІ: відповідь друкується, команди виконує приставка, небезпечні — лише після «так»
+    def ai(self):
+        spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"; n = 0; line = lambda s: TTY and (sys.stdout.write("\r\x1b[K" + s), sys.stdout.flush())
+        try:
+            while True:
+                r = self.d.cmd("ai-poll", 90); ev, body = (r[0], "\n".join(r[1:])) if r else ("idle", "")
+                if ev == "wait":
+                    got, pause = (body.split() + ["0", "0"])[:2]; n += 1
+                    line(cyan(spin[n % 10]) + dim(" чекаю паузу сервісу, %s с" % pause if pause != "0" else " пише… %s знаків" % got if got != "0" else " думає…")); time.sleep(0.12); continue
+                line("")
+                if ev == "text":
+                    for w in re.findall(r"\s*\S+|\s+$", body): sys.stdout.write(w); sys.stdout.flush(); TTY and time.sleep(0.012)
+                    print()
+                elif ev == "ask":
+                    try: ok = input(f"{c('33', 'ШІ хоче виконати:')} {body.strip()}  [y/N] ").strip().lower() in ("y", "yes", "т", "так")
+                    except EOFError: print(); ok = False
+                    print("\n".join(self.d.cmd("ai-answer " + ("y" if ok else "n"), 60)))
+                else: return
+        except KeyboardInterrupt: line(""); print("^C"); self.d.cmd("ai-stop")
+
+    # ── Tab
+    def complete(self, text, state):
+        import readline
+        if state == 0:
+            head = readline.get_line_buffer()[:readline.get_begidx()]; first = not head.strip() or head.rstrip().endswith("|") or head.strip() == "sudo"
+            if first:
+                if not self.words: self.words = [w for l in self.d.cmd("sh help")[:-1] for w in l.split()]
+                own = "live put get shot fetch key type home join pm bench crash power raw watch exit ai".split()
+                self.found = sorted({w + " " for w in self.words + own if w.startswith(text)})
+            else:
+                d, _, f = text.rpartition("/"); base = self.path((d + "/") if d or text.startswith("/") else ".")
+                try: ls = [l.split(" ", 2) for l in self.d.cmd("ls " + base)]
+                except (OSError, ValueError): ls = []
+                pre = text[:len(text) - len(f)]; self.found = sorted(pre + x[2] + ("/" if x[0] == "d" else " ") for x in ls if len(x) == 3 and x[0] in "df" and x[2].startswith(f))
+        return self.found[state] if state < len(self.found) else None
 
     def sync(self):
         r = [x for x in self.d.cmd("sh pwd") if x.startswith("/")]; self.cwd = r[0].strip() if r else "/"
@@ -82,7 +160,10 @@ class Shell:
             ok = self.d.cmd("sh-pass " + getpass.getpass("пароль sudo: "))
             if not ok or "granted" not in ok[-1]: print("sudo: неправильний пароль"); return
             r = self.d.cmd("sh " + line, 90)
-        print("\n".join(r))
+        ask = bool(r) and r[-1].strip() == "AI"
+        if ask: r = r[:-1]
+        if r: print("\n".join(re.sub(r"\S+/(?=\s|$)", lambda m: c("1;34", m[0]), l) if line.split()[0] in ("ls", "ll", "tree") else l for l in r))
+        if ask: self.ai(); return
         if line.split()[0] in ("cd", "sudo", "su", "exit"): self.sync()
 
     def read(self, p):
@@ -99,10 +180,12 @@ class Shell:
             while True:
                 raw = self.d.shot()
                 if raw:
-                    px = lambda x, y: raw[y // 8 * 128 + x] >> (y & 7) & 1
-                    out = ["\x1b[H" + "┌" + "─" * 128 + "┐"]
-                    for y in range(0, 64, 2): out.append("│\x1b[96m" + "".join(" ▀▄█"[px(x, y) | px(x, y + 1) << 1] for x in range(128)) + "\x1b[0m│")
-                    out.append("└" + "─" * 128 + "┘\r\n стрілки · Enter = A · Backspace = B · q — вихід"); sys.stdout.write("\r\n".join(out)); sys.stdout.flush()
+                    px = lambda x, y: raw[y // 8 * 128 + x] >> (y & 7) & 1; tc, tr = shutil.get_terminal_size()
+                    if tc < 130 or tr < 36: sys.stdout.write("\x1b[H" + "\r\n".join(["╭" + "─" * 64 + "╮"] + [f"│\x1b[96m{l}\x1b[0m│" for l in braille(raw)] + ["╰" + "─" * 64 + "╯", " стрілки · Enter = A · Backspace = B · q — вихід"])); sys.stdout.flush()
+                    else: out = ["\x1b[H" + "┌" + "─" * 128 + "┐"]
+                    if tc >= 130 and tr >= 36:
+                      for y in range(0, 64, 2): out.append("│\x1b[96m" + "".join(" ▀▄█"[px(x, y) | px(x, y + 1) << 1] for x in range(128)) + "\x1b[0m│")
+                      out.append("└" + "─" * 128 + "┘\r\n стрілки · Enter = A · Backspace = B · q — вихід"); sys.stdout.write("\r\n".join(out)); sys.stdout.flush()
                 if select.select([0], [], [], 0.02)[0]:
                     k = os.read(0, 8).decode("utf-8", "replace")
                     if k in ("q", "\x1b"): break
@@ -119,6 +202,11 @@ class Shell:
         if k in ("fetch", "neofetch", "fastfetch"): self.fetch(); return True
         if k == "clear": print("\x1b[2J\x1b[H", end=""); return True
         if k == "live": self.live(); return True
+        if k == "watch" and rest:
+            try:
+                while True:
+                    r = d.cmd("sh " + rest, 60); print("\x1b[2J\x1b[H" + dim(f"щосекунди: {rest}   Ctrl+C — досить") + "\n" + "\n".join(r)); time.sleep(1)
+            except KeyboardInterrupt: print(); return True
         if k in ("cmatrix", "sl"): print("це мультфільм — він на екрані приставки: Other → Terminal → " + k); return True
         if k in ("put", "get", "shot"):
             try: v = shlex.split(rest)
@@ -136,7 +224,7 @@ class Shell:
                 else: open(out, "wb").write(b); print("збережено", out, len(b), "байт")
             return True
         if k == "off" or re.fullmatch(r"(sudo )?(reboot|poweroff)", line) and self.prompt.startswith("root"):
-            d.s.write((("off" if k == "off" else "sh " + line) + "\n").encode()); print("готово; увімкнути знову — утримати A"); return False
+            d.send("off" if k == "off" else "sh " + line); print("готово; увімкнути знову — утримати A"); return False
         if k == "raw": print("\n".join(d.cmd(rest, 60)))
         elif k == "join": print("\n".join(d.cmd("wifi " + rest, 60)))
         elif k == "power": print("\n".join(d.cmd("pwr")))
@@ -148,15 +236,19 @@ class Shell:
 def main():
     sh = Shell()
     if len(sys.argv) > 1: sh.run(" ".join(sys.argv[1:]) if len(sys.argv) == 2 else shlex.join(sys.argv[1:])); return
-    try: import readline                            # noqa: F401  історія та редагування рядка
-    except ImportError: pass
+    try:                                            # історія, стрілки, Tab
+        import readline; hist = os.path.expanduser("~/.cache/voltix/history"); os.makedirs(os.path.dirname(hist), exist_ok=True)
+        if os.path.exists(hist): readline.read_history_file(hist)
+        readline.set_history_length(500); readline.set_completer_delims(" |>"); readline.set_completer(sh.complete); readline.set_completion_append_character("") if hasattr(readline, "set_completion_append_character") else None; readline.parse_and_bind("tab: complete")
+        import atexit; atexit.register(readline.write_history_file, hist)
+    except (ImportError, OSError): pass
     sh.fetch(); print(dim("help — список команд, exit — вийти"))
     while True:
         try: line = input(f"\x01\x1b[1;{'31' if sh.prompt.startswith('root') else '36'}m\x02{sh.prompt}\x01\x1b[0m\x02" if TTY else sh.prompt)
         except (EOFError, KeyboardInterrupt): print(); break
         try:
             if not sh.run(line): break
-        except (OSError, serial.SerialException) as e: print("зв'язок із приставкою втрачено:", e); break
+        except LOST as e: print("зв'язок із приставкою втрачено:", e); break
 
 
 if __name__ == "__main__":

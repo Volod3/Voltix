@@ -34,6 +34,8 @@ class Dev:
             if b.endswith(b"\n"): return b.decode("utf-8", "replace").rstrip()
         return None
 
+    def send(self, text): self.s.write(text.encode() + b"\n")
+
     def cmd(self, text, timeout=8.0):
         self.s.write(text.encode() + b"\n")
         out, end, head = [], time.time() + timeout, "> " + text.split(" ")[0]
@@ -47,7 +49,9 @@ class Dev:
         return out
 
     def shot(self, path=None):
-        raw = b"".join(bytes.fromhex(l) for l in self.cmd("shot") if len(l) == 128)
+        for _ in range(3):                                           # рядок по USB інколи губиться — питаємо ще раз
+            raw = b"".join(bytes.fromhex(l) for l in self.cmd("shot") if len(l) == 128)
+            if len(raw) == 1024: break
         if len(raw) != 1024: print("знімок не вдався:", len(raw)); return None
         S = 4; rows = []
         for y in range(64):

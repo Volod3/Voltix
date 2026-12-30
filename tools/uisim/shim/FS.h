@@ -29,6 +29,7 @@ class File {
   void close() { if (f) fclose(f); if (d) closedir(d); f = nullptr; d = nullptr; }
   bool isDirectory() const { return dir; }
   const char* name() const { return nm.c_str(); }
+  time_t getLastWrite() const { struct stat st; return stat(path.c_str(), &st) == 0 ? st.st_mtime : 0; }
   File openNextFile() {
     File r; if (!d) return r;
     while (dirent* e = readdir(d)) {

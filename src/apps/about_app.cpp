@@ -160,7 +160,7 @@ static void pageDevice(int ox) {
 #endif
   snprintf(b, sizeof b, "%s, %u MHz", chip, (unsigned)ESP.getCpuFreqMHz()); row(ox, 20, "CPU", b);
   snprintf(b, sizeof b, "%uK free / %uK", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getHeapSize() / 1024)); row(ox, 28, "RAM", b);
-  snprintf(b, sizeof b, "%u MB, files %uK", (unsigned)(ESP.getFlashChipSize() >> 20), (unsigned)(LittleFS.totalBytes() / 1024)); row(ox, 36, "Flash", b);
+  snprintf(b, sizeof b, "%u MB, files %uK", (unsigned)(ESP.getFlashChipSize() >> 20), (unsigned)(fsTotalCached() / 1024)); row(ox, 36, "Flash", b);
   uint32_t up = millis() / 1000;
   snprintf(b, sizeof b, "%uh %02um %02us", up / 3600, (up / 60) % 60, up % 60); row(ox, 44, "Uptime", b);
   snprintf(b, sizeof b, "%.2f V, %.0f C", readBattery(), temperatureRead()); row(ox, 52, "Power", b);

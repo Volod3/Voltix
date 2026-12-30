@@ -169,13 +169,18 @@ static void savePrefs() {
   for (auto& kv : Preferences::db()) { o << kv.first << ' '; char h[3]; for (uint8_t b : kv.second) { snprintf(h, 3, "%02x", b); o << h; } if (kv.second.empty()) o << "00"; o << '\n'; }
 }
 
+// Термінал ПК (tools/voltix.py --emu, сторінка емулятора): рядок виконує потік прошивки між кадрами
+#include "../../src/system/pcterm.h"
+static std::mutex pcMu; static std::string pcIn, pcOut; static std::atomic<int> pcSt{0};            // 1 — просять, 2 — готово
+static void pcPoll() { if (pcSt != 1) return; pcOut = HAS_PSRAM ? pcCommand(pcIn.c_str()).c_str() : "only for Ultra\n"; pcSt = 2; }
+
 // ── потік прошивки ───────────────────────────────────────────────────────────
 static void firmware() {
   while (running) {
     try {
       setup();
       while (running) {
-        loop();
+        pcPoll(); loop();
         if (NimBLEDevice::srv()) NimBLEDevice::srv()->poll();
         static uint32_t saveT = 0;
         if (simMillis() - saveT > 2000) { saveT = simMillis(); savePrefs(); }
@@ -189,6 +194,7 @@ static void firmware() {
 
 void launcherReset(); void toolsReset(); void btReset(); void settingsReset();
 
+extern uint32_t emuSteps; static uint32_t emuSteps_() { return emuSteps; }
 extern "C" {
 int emu_start(const char* dir, int rt) {
   if (running) return 0;
@@ -210,7 +216,7 @@ static void virtualFw() {
     try {
       inLoop = true;
       if (!started) { started = true; setup(); }
-      while (vus < untilUs) { loop(); if (NimBLEDevice::srv()) NimBLEDevice::srv()->poll(); }
+      while (vus < untilUs) { pcPoll(); loop(); if (NimBLEDevice::srv()) NimBLEDevice::srv()->poll(); }
     } catch (EmuRestart&) { started = false; }
     catch (EmuHome&) { u8g2.setMaxClipWindow(); u8g2.setDrawColor(1); u8g2.setFontMode(0); continue; }
     inLoop = false; homeReq = false;
@@ -231,15 +237,28 @@ void emu_key(int idx, int down, int delayMs) {
   std::lock_guard<std::mutex> l(schedMu);
   sched.push_back({vus + (uint64_t)delayMs * 1000, (uint8_t)idx, (bool)down});
 }
+int emu_pc(const char* line, char* out, int n) {
+  std::lock_guard<std::mutex> l(pcMu); pcIn = line; pcSt = 1;
+  for (int i = 0; i < 3000 && pcSt != 2; i++) { if (realtime) std::this_thread::sleep_for(std::chrono::milliseconds(2)); else emu_run(10); }
+  bool ok = pcSt == 2; pcSt = 0; return snprintf(out, n, "%s", ok ? pcOut.c_str() : "(no answer)");
+}
+uint32_t emu_steps() { return emuSteps_(); }
 uint32_t emu_frame(uint8_t* out) { memcpy(out, u8g2.lastFrame(), 1024); return u8g2.frameSeq(); }
 void emu_type(const char* s) { kbInputText(s); }              // текст у відкриту клавіатуру
 void emu_set(const char* what, int v) {
   if (!strcmp(what, "battery")) battery = v;
   else if (!strcmp(what, "enter")) kbInputEnter();
+  else if (!strcmp(what, "fps")) { extern int emuFrameUs; emuFrameUs = v ? 1000000 / v : 0; }
+  else if (!strcmp(what, "cap")) vs.fpsCap = v;                                  // 0 — 30, 1 — 60, 2 — 120 кадрів
+  else if (!strcmp(what, "showfps")) vs.showFps = v;
+  else if (!strcmp(what, "oops")) uiHogSay("Ouch! I crashed in Files. I am back, sorry!");
+  else if (!strcmp(what, "save")) vs.powerSave = v;
+  else if (!strcmp(what, "pad")) vs.padMode = v;
   else if (!strcmp(what, "charge")) charge = v;
   else if (!strcmp(what, "load")) emuLoad = v;              // навантаження батареї, мА (0 — звичайне)
   else if (!strcmp(what, "ble")) emuBleConnected = v;
   else if (!strcmp(what, "ir")) irPending = v;
+  else if (!strcmp(what, "bot")) vs.aiBot = v;                                   // номер ШІ
   else if (!strcmp(what, "wifi")) { v ? netConnect("Home", "12345678") : netDisconnect(); }
   else if (!strcmp(what, "home")) {
     currentMode = MODE_MENU; keys = 0; homeReq = inLoop;
@@ -253,9 +272,9 @@ int emu_state(char* out, int n) {
   c = strip.getPixelColor(0);
 #endif
   return snprintf(out, n,
-    "{\"led\":[%u,%u,%u],\"contrast\":%d,\"invert\":%d,\"sleep\":%d,\"tone\":%u,\"d2\":%d,\"mode\":%d,\"fps\":%u,\"battery\":%d,\"ble\":%d,\"ir\":%d,\"irLast\":\"%s\",\"t\":%u}",
+    "{\"led\":[%u,%u,%u],\"contrast\":%d,\"invert\":%d,\"sleep\":%d,\"tone\":%u,\"d2\":%d,\"mode\":%d,\"name\":\"%s\",\"fps\":%u,\"battery\":%d,\"ble\":%d,\"ir\":%d,\"irLast\":\"%s\",\"t\":%u}",
     (unsigned)(c >> 16 & 255), (unsigned)(c >> 8 & 255), (unsigned)(c & 255), (int)contrast, (int)inverted, (int)sleeping,
-    audioCurrentFreq(), (int)d2, (int)currentMode, u8g2.fps(), (int)battery, (int)emuBleConnected,
+    audioCurrentFreq(), (int)d2, (int)currentMode, modeName(currentMode), u8g2.fps(), (int)battery, (int)emuBleConnected,
     (int)(simMillis() - irSentAt < 300), irLast, simMillis());
 }
 }

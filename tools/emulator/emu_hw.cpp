@@ -142,7 +142,7 @@ InetStatus inetStatus(InetJob j) {
 }
 static std::string webUrl;
 String urlEncode(const char* s) { return String(s); }
-bool inetFetch(const char* u, InetJob j) { if (j == IJ_WEB) webUrl = u; inetRequest(j); return true; }
+bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j == IJ_WEB) webUrl = u; inetRequest(j); return true; }
 const char* inetBody(InetJob j) {
   if (j == IJ_APP) return "{\"demo\": 1}";
   if (webUrl.find("wikipedia") != std::string::npos) return "{\"query\":{\"pages\":[{\"title\":\"Космос\",\"extract\":\"Ко́смос (дав.-гр. κόσμος — «упорядкованість») — відносно порожні ділянки Всесвіту, які лежать поза межами атмосфер небесних тіл.\\nУ космосі надзвичайно низька щільність речовини, переважно водню.\"}]}}";

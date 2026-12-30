@@ -13,6 +13,7 @@
 #include "clip.h"
 #include "board.h"
 #include "shell.h"
+#include "pcterm.h"
 #include "net.h"
 #include <WiFi.h>
 #include "blehost.h"
@@ -23,7 +24,7 @@
 #include <esp_core_dump.h>
 #include <esp_partition.h>
 
-static char line[256]; static uint16_t len = 0;
+static char line[640]; static uint16_t len = 0;
 static float frameMaxMs = 0, frameSumMs = 0; static uint32_t frameN = 0, slowN = 0;
 
 // Викликає loop(): скільки триває корисна робота кадру (без очікування)
@@ -114,24 +115,6 @@ static void selfHttp(char* arg) {
 }
 #endif
 
-// Паспорт системи для tools/voltix.py: рядки «назва<TAB>значення»
-bool btEnabled();
-static void info() {
-  const PowerInfo& p = powerInfo(); uint32_t up = millis() / 1000; static const char* const PWS[] = {"on battery", "plugged in", "charging"};
-  Serial.printf("OS\tGameOS %s (built %s)\n", VOLTIX_VERSION, __DATE__);
-  Serial.printf("Host\tVoltix Ultra, ESP32-S3 + ATmega32U4\n");
-  Serial.printf("Kernel\tFreeRTOS %s, %u tasks\n", tskKERNEL_VERSION_NUMBER, (unsigned)uxTaskGetNumberOfTasks());
-  Serial.printf("Uptime\t%uh %um %us\n", (unsigned)(up / 3600), (unsigned)(up / 60 % 60), (unsigned)(up % 60));
-  Serial.printf("Screen\tSH1106 128x64, %u fps, %s\n", u8g2.fps(), modeName(currentMode));
-  Serial.printf("CPU\tXtensa LX7 x2, %u MHz, %.0f C\n", (unsigned)getCpuFrequencyMhz(), temperatureRead());
-  Serial.printf("Memory\t%u / %u KB, PSRAM %u / %u KB\n", (unsigned)((heap_caps_get_total_size(MALLOC_CAP_INTERNAL) - memFreeInternal()) / 1024), (unsigned)(heap_caps_get_total_size(MALLOC_CAP_INTERNAL) / 1024),
-    (unsigned)((memPsramSize() - memFreePsram()) / 1024), (unsigned)(memPsramSize() / 1024));
-  Serial.printf("Disk\t%u / %u KB, %s\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024), boardDiskName());
-  Serial.printf("Battery\t%d%%, %.2f V, %.0f mA, %s\n", p.percent, p.volts, fabsf(p.mA), PWS[p.state + 1]);
-  Serial.printf("Network\t%s\n", netState() == NET_CONNECTED ? netIp().c_str() : netApOn() ? netApIp().c_str() : netRadioOn() ? "not connected" : "off");
-  Serial.printf("Bluetooth\t%s\n", btEnabled() ? "on" : "off");
-}
-
 static void copyFile(char* arg, bool move) {
   char* to = strchr(arg, '|'); if (!to) { Serial.println("cp <from>|<to>"); return; } *to++ = 0;
   if (LittleFS.exists(to)) { Serial.println("already exists"); return; }
@@ -177,16 +160,13 @@ static void run(char* s) {
   } else if (!strcmp(s, "type")) { kbInputText(arg); }
   else if (!strcmp(s, "shot")) hexOut(u8g2.lastFrame(), 1024);
   else if (!strcmp(s, "mode")) { if (*arg) { int m = atoi(arg); if (!isdigit(*arg)) { m = -1; for (int i = 0; i < MODE_COUNT; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; } if (m >= 0 && m < MODE_COUNT) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
-  else if (!strcmp(s, "sh")) {                                          // та сама оболонка, що й на екрані; власник кабелю підтверджує sudo сам, а пароль питає ПК
-    String r = shellRun(arg); if (shellAct() == SA_SUDO) { if (!shellNeedPass()) { shellAuth(""); r = shellRun(!strcmp(arg, "su") ? "sudo -s" : arg); shellAct(); } else r = "PASSWORD\n"; }
+  else if (!strcmp(s, "sh") || !strncmp(s, "sh-", 3) || !strncmp(s, "ai-", 3) || !strcmp(s, "info")) {
+    String r = pcCommand((String(s) + " " + arg).c_str());
     for (int i = 0; i < (int)r.length(); i += 200) { for (uint32_t t = millis(); Serial.availableForWrite() < 220 && millis() - t < 200;) delay(1); Serial.print(r.substring(i, i + 200)); }
     if (!r.endsWith("\n")) Serial.println();
   }
-  else if (!strcmp(s, "sh-pass")) Serial.println(shellAuth(arg) ? "granted" : "wrong password");
-  else if (!strcmp(s, "sh-prompt")) Serial.println(shellPrompt());
   else if (!strcmp(s, "home")) { extern void launcherReset(), toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }
   else if (!strcmp(s, "mem")) mem();
-  else if (!strcmp(s, "info")) info();
   else if (!strcmp(s, "apps")) { for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }
   else if (!strcmp(s, "cp") || !strcmp(s, "mv")) copyFile(arg, *s == 'm');
   else if (!strcmp(s, "pwr")) { const PowerInfo& p = powerInfo(); Serial.printf("meter %d, %.3f V, %.1f mA (avg %.1f), state %d, %d%%, %d min, cap %u mAh\n", p.meter, p.volts, p.mA, p.mAavg, p.state, p.percent, p.minutes, vs.batCap); }

@@ -96,7 +96,7 @@ SCENARIOS = [
                      ("shot", "mouse"), ("hold", "right", 500), ("shot", "mouse_moving"), ("set", "home", 1), ("wait", 100)]
          + other("Bluetooth") + [("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "media"), ("key", "a"), ("wait", 50), ("shot", "media_play")]
          + other("Bluetooth") + [("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "keys")]
-         + other("Bluetooth") + [("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 800), ("shot", "scan")] + [("set", "ble", 0)]
+         + other("Bluetooth") + [("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 800), ("shot", "phrases")] + [("set", "ble", 0)]
          + other("Bluetooth") + [("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 1200), ("shot", "host_list"), ("key", "a"), ("wait", 400), ("shot", "host_connected"), ("hold", "b", 1200), ("wait", 300)]),
   ("wifi", other("Wi-Fi") + [("shot", "main"), ("key", "right", 90), ("shot", "moving"), ("wait", 60), ("shot", "moving2"), ("wait", 700), ("key", "left"), ("wait", 700), ("key", "up"), ("wait", 300), ("shot", "focus_toggle"), ("key", "a"), ("wait", 500), ("shot", "ap_on"),
             ("key", "down"), ("wait", 300), ("key", "a"), ("wait", 800), ("shot", "scanning"), ("wait", 1800), ("shot", "list"),
@@ -112,8 +112,7 @@ SCENARIOS = [
                + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "led")]
                + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "controls")]
                + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "battery")]
-               + [("key", "down"), ("key", "a"), ("wait", 500), ("shot", "calibrate"), ("hold", "b", 900), ("wait", 300), ("key", "b"), ("wait", 400)]
-               + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "system")]
+               + [("key", "down"), ("key", "a"), ("wait", 500), ("shot", "calibrate")] + H + [("key", "right"), ("key", "a"), ("wait", 500), ("key", "up"), ("wait", 300), ("shot", "last_cat"), ("key", "a"), ("wait", 500), ("shot", "system")]
                + [("hold", "b", 400), ("wait", 0), ("shot", "hold_sheet")]),
   ("about", other("About") + [("wait", 900), ("shot", "logo"), ("key","right"), ("wait", 1400), ("shot", "model0")] + sum([[("key","right"),("wait",700),("shot","p%d"%k)] for k in range(2,8)], [])
             + [("wait", 2500), ("shot", "credits2"), ("wait", 3000), ("shot", "credits3"), ("key", "a")] + other("About") + [("key", "right"), ("wait", 900), ("shot", "model1"), ("wait", 1100), ("shot", "model2"), ("hold", "up", 500), ("wait", 700), ("shot", "model3"), ("key", "a"), ("wait", 200), ("shot", "model4")]),
@@ -122,7 +121,7 @@ SCENARIOS = [
           ("key", "down"), ("key", "down"), ("key", "a"), ("key", "right"), ("key", "a"), ("wait", 200), ("shot", "kb_typed"), ("key", "up"), ("key", "up"), ("key", "up"), ("wait", 200), ("shot", "kb_caret"),
           ("key", "up"), ("key", "right"), ("key", "right"), ("wait", 300), ("shot", "kb_special"), ("key", "a"), ("wait", 600), ("shot", "kb_phone"), ("key", "b"), ("key", "right"), ("key", "right"), ("key", "right"), ("key", "a"), ("wait", 5000), ("shot", "answer2"),
           ("key", "up"), ("key", "up"), ("wait", 400), ("shot", "scrolled_up"), ("key", "right"), ("wait", 90), ("shot", "menu_moving"), ("wait", 500), ("shot", "menu"),
-          ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "chats"), ("key", "b"), ("wait", 400), ("key", "right"), ("wait", 300), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "picker")]
+          ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "chats"), ("key", "b"), ("wait", 400), ("key", "right"), ("wait", 300), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "picker")]
           + sum([[("key", "right"), ("wait", 700), ("shot", "bot%d" % k)] for k in range(1, 8)], [])
           + [("key", "down"), ("wait", 600), ("shot", "keys"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "down"), ("wait", 400), ("shot", "keys_custom")]),
   ("music", [("file", "/music/Ode to Joy.rtttl", "Ode:d=4,o=5,b=140:" + ",".join(["e,e,f,g,g,f,e,d,c,c,d,e,e.,8d,2d", "e,e,f,g,g,f,e,d,c,c,d,e,d.,8c,2c"] * 4)), ("file", "/music/Короткий.rtttl", "x:d=8,o=5,b=180:c,e,g,c6"), ("file", "/music/Дуже довга назва моєї улюбленої пісні.rtttl", "x:d=8,o=5,b=180:c,e,g,c6")]

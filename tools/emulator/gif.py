@@ -19,6 +19,8 @@ TOURS = {
     "boot": [("rec", 4600)],
     "terminal": [("file", "/apps/%s.vap" % n, open(os.path.join(HERE, "../../apps/%s.vap" % n), encoding="utf-8").read()) for n in ("Hello", "Cube", "Dodge")] + sc.other("Terminal") + [("rec", 1300)]
                 + sum([[("key", "a"), ("wait", 250), ("say", c), ("rec", ms)] for c, ms in (("ls -l /apps", 1300), ("ls /apps | grep C", 1200), ("lua print(2^10)", 1100), ("cat /ai/groq.key", 1400), ("cowsay privit", 1800), ("cmatrix", 2200))], []),
+    "aiapp": [("set", "wifi", 1), ("wait", 2200), ("file", "/ai/claude.key", "demo"), ("set", "bot", 8)] + sc.other("AI chat") + [("rec", 700), ("key", "a"), ("wait", 300), ("say", "make a catch game"), ("rec", 31000), ("key", "right"), ("rec", 300), ("key", "a"), ("rec", 700), ("key", "right"), ("rec", 500), ("key", "left"), ("rec", 1500)],
+    "sheet": sc.H + [("rec", 700), ("key", "down"), ("rec", 1300)] + [("key", "right"), ("rec", 350)] * 2 + [("key", "a"), ("rec", 500)] * 2 + [("key", "left"), ("rec", 300)] * 2 + [("key", "a"), ("rec", 900), ("key", "a"), ("rec", 400), ("key", "b"), ("rec", 600), ("key", "up"), ("rec", 900), ("key", "left"), ("rec", 400), ("key", "a"), ("rec", 700), ("key", "a"), ("rec", 500)],
     "cube": [("file", "/apps/Cube.vap", open(os.path.join(HERE, "../../apps/Cube.vap"), encoding="utf-8").read())] + sc.other("My apps") + [("key", "a"), ("wait", 500), ("rec", 2500), ("key", "a"), ("rec", 2500)],
     "music": [("file", "/music/Ode to Joy.rtttl", ODE)] + sc.other("Music") + [("key", "down"), ("rec", 900), ("key", "a"), ("rec", 5000)],
 }

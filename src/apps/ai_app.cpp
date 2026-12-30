@@ -4,12 +4,14 @@
 //          Відповідь з'являється слово за словом; поки ШІ пише, A або B його зупиняє.
 //          У порожній розмові — готові запитання: вибрати стрілками й натиснути A.
 // Асистент: карусель логотипів; ←/→ — гортати, A — вибрати, ↓ — ключі.
+// Картинка: меню → «Picture»: останні знімки екрана й фото з /photos (їх кладе веб-меню). Її бачать Gemini, Qwen, Mistral, Claude.
+// Програми: ШІ пише → приставка сама запускає код на кілька секунд із «руками» замість гравця → помилка й знімки йдуть назад до ШІ.
 // Ключі:   Google / Groq / OpenRouter / Mistral / Pollinations, свій сервіс і модель.
 #include "../voltix.h"
 #include "../system/ai.h"
 #include "../system/board.h"
 
-enum Scr : uint8_t { CHAT, PICK, KEYS, CHATS };
+enum Scr : uint8_t { CHAT, PICK, KEYS, CHATS, PICS };
 static Scr scr = CHAT;
 static bool typing = false, editing = false;
 static char input[400];
@@ -256,12 +258,27 @@ static int block(const char* t, int x, int y, bool draw, int* lines, int* w1, in
   if (lines) *lines = ln;
   return h;
 }
+// Службові повідомлення для ШІ людині показуємо коротко
+static const char* view(const AiMsg& m) {
+  if (!m.tool) return m.text;
+  if (!strncmp(m.text, "The console tested it", 21)) return "Test passed. Now checking how it looks.";
+  if (!strncmp(m.text, "There was no code", 17)) return "No code came. Asking again.";
+  if (!strncmp(m.text, "TEST FAILED: ", 13)) { static char b[200]; const char* e = strchr(m.text, '\n'); snprintf(b, sizeof b, "Test failed: %.*s", min(140, (int)(e ? e - m.text - 13 : strlen(m.text) - 13)), m.text + 13); return b; }
+  return m.text;
+}
+// Поки ШІ пише програму, замість стіни коду — лічильник рядків
+static const char* liveView(const char* s) {
+  const char* a = strstr(s, "```"); if (!a) a = strstr(s, "--[["); if (!a) return s;
+  const char* e = strncmp(a, "```", 3) ? nullptr : strstr(a + 3, "```"); int lines = 0; for (const char* p = a; *p && p != e; p++) lines += *p == '\n';
+  static char b[420]; int k = min(300, (int)(a - s)); while (k && (s[k] & 0xC0) == 0x80) k--;
+  snprintf(b, sizeof b, "%.*sWriting the app: %d lines%s", k, s, lines, e ? ", done" : ""); return b;
+}
 
 struct MInfo { const char* p; uint32_t t; int16_t h, lines, w1; };
 static MInfo miC[AI_MSGS];
 static const MInfo& msgInfo(int i, const AiMsg& m) {      // розкладка з кешем: тексти готових повідомлень не змінюються
   MInfo& c = miC[i % AI_MSGS];
-  if (c.p != m.text || c.t != m.t || !c.h) { int l, w; c.h = block(m.text, 0, 0, false, &l, &w); c.lines = l; c.w1 = w; c.p = m.text; c.t = m.t; }
+  if (c.p != m.text || c.t != m.t || !c.h) { int l, w; c.h = block(view(m), 0, 0, false, &l, &w); c.lines = l; c.w1 = w; c.p = m.text; c.t = m.t; }
   return c;
 }
 
@@ -309,7 +326,7 @@ static void drawIdeas() {
   u8g2.setFont(UI_FONT);
   for (int i = 0; i < IDEAS_N; i++) {
     float d = i - l.cur; int y = 32 + (int)roundf(d * 14);
-    if (y < 4 || y > 64) continue;
+    if (y < 4 || y > 52) continue;                    // рядок, що не вміщається цілком, не показуємо
     int x = 50 + (int)roundf(min(3.0f, fabsf(d)) * 2);
     uiTextFit(x, y + 9, IDEAS[i], 126 - x);
   }
@@ -331,7 +348,7 @@ static void drawChat() {
   for (int i = 0; i < n; i++) {
     AiMsg m = aiMsg(i);
     bool typingNow = reveal && !busy && i == n - 1 && !m.me;
-    int h, w, ex = 0, ey = 0; const char* txt = m.text;
+    int h, w, ex = 0, ey = 0; const char* txt = view(m);
     if (typingNow) { txt = typed(m.text); if (shownN >= strlen(m.text)) reveal = false; int l, w1; h = block(txt, 0, 0, false, &l, &w1) + 4; w = l == 1 ? min(BW, w1 + 9) : BW; }
     else { const MInfo& mf = msgInfo(i, m); h = mf.h + 4; w = mf.lines == 1 ? min((int)BW, mf.w1 + 9) : BW; }
     if (!m.me) answerTop = y - y0;
@@ -341,7 +358,8 @@ static void drawChat() {
       if (a >= 1.0f || x + w + (int)((1 - a) * 30) <= 128 || m.me) {
         if (m.me) { int up = (int)roundf((1 - a) * 12); y += up; u8g2.drawRBox(x, y, w, h, 4); u8g2.setDrawColor(0); block(txt, x + 4, y + 1, true, nullptr, nullptr); u8g2.setDrawColor(1); y -= up; }
         else {
-          u8g2.drawRFrame(x, y, w, h, 4);
+          if (m.tool) { for (int yy = max(12, y); yy < min(64, y + h); yy++) if (yy & 1) u8g2.drawPixel(x, yy); u8g2.drawVLine(x + 1, max(12, y), max(0, min(64, y + h) - max(12, y))); }      // вивід команди чи перевірки — без рамки, зі смужкою
+          else u8g2.drawRFrame(x, y, w, h, 4);
           block(txt, x + 4, y + 1, true, nullptr, nullptr, &ex, &ey);
           if (typingNow && ey > 12) u8g2.drawBox(ex + 2, ey - 7, 3, 7);
         }
@@ -350,7 +368,7 @@ static void drawChat() {
     y += h + 4;
   }
   if (busy) {
-    const char* txt = typed(aiLive());
+    const char* txt = typed(liveView(aiLive()));
     answerTop = y - y0;
     if (txt[0]) {
       int l, w1, ex = 0, ey = 0, h = block(txt, 0, 0, false, &l, &w1) + 4, w = l == 1 ? min(BW, w1 + 14) : BW;
@@ -360,7 +378,8 @@ static void drawChat() {
       if (y < 64) {
         u8g2.drawRFrame(1, y, 50, 20, 6);
         u8g2.drawXBM(6, y + 2 + (int)roundf(sinf(now / 260.0f)), 16, 16, bot.logo);
-        for (int k = 0; k < 3; k++) u8g2.drawDisc(30 + k * 7, y + 10 - (int)roundf(max(0.0f, sinf(now / 170.0f - k * 0.9f)) * 3), 1);
+        if (int w = aiWaitLeft()) { char b[12]; snprintf(b, sizeof b, "%d s", w); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(28, y + 13, b); }      // безкоштовний сервіс просить паузу між запитами
+        else for (int k = 0; k < 3; k++) u8g2.drawDisc(30 + k * 7, y + 10 - (int)roundf(max(0.0f, sinf(now / 170.0f - k * 0.9f)) * 3), 1);
       }
       y += 24;
     }
@@ -409,7 +428,7 @@ static void drawPick() {
   u8g2.setMaxClipWindow();
   u8g2.setFont(u8g2_font_4x6_tf);
   bool ok = aiHasKey(b.prov); char s[40];
-  if (ok) strlcpy(s, aiNeedsKey(b.prov) ? "key saved, ready" : b.by, sizeof s); else snprintf(s, sizeof s, "needs a free %s key", aiProvName(b.prov));
+  if (ok) strlcpy(s, aiNeedsKey(b.prov) ? "key saved, ready" : b.by, sizeof s); else snprintf(s, sizeof s, b.prov == AP_CLAUDE ? "needs a paid %s key" : "needs a free %s key", aiProvName(b.prov));
   uiCenterStr(63, s);
 }
 
@@ -432,9 +451,9 @@ static void runPick() {
 }
 
 // ═══════════════════════════ Ключі й налаштування ═══════════════════════════
-#define NK 5
-static const AiProv KEY_P[NK] = {AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_POLL, AP_OPENROUTER};
-static const char* const KEY_FOR[NK] = {"ChatGPT, Llama, Qwen", "Gemini", "Mistral", "DeepSeek", "for Custom"};
+#define NK 6
+static const AiProv KEY_P[NK] = {AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_POLL, AP_OPENROUTER, AP_CLAUDE};
+static const char* const KEY_FOR[NK] = {"ChatGPT, Llama, Qwen", "Gemini", "Mistral", "DeepSeek", "for Custom", "Claude: paid, writes best code"};
 static void keysItem(int i, int y, bool, void*) {
   const char* name; const char* v; char b[24];
   if (i < NK) {
@@ -466,7 +485,7 @@ static void runKeys() {
   else if (a) { strlcpy(textBuf, vs.aiModel, sizeof textBuf); editWhat = NK + 1; kbOpen("Model id", textBuf, sizeof vs.aiModel); editing = true; return; }
   if (keyPressed(BTN_B)) { go(PICK, -1); return; }
   u8g2.clearBuffer();
-  uiHeader("Free keys");
+  uiHeader("AI keys");
   uiListDraw(keysL, keysItem);
   // внизу — для кого ключ і де його взяти
   u8g2.drawHLine(0, 50, 128);
@@ -505,13 +524,53 @@ static void runChats() {
   u8g2.sendBuffer();
 }
 
+// ═══════════════════════════ Картинки ═══════════════════════════════════════
+struct PicF { char path[FS_NAME + 10]; uint32_t t; }; static PicF* pics = nullptr; static int nPics = 0; static UiList picsL; static uint8_t* thumb = nullptr; static int thumbI = -1; static bool thumbOk = false;
+static void picsScan() {
+  const int MAX = 40; if (!pics) pics = (PicF*)bigCalloc(sizeof(PicF) * MAX); nPics = 0; picsL = UiList(); thumbI = -1; if (!pics) return;
+  for (const char* dir : {"/photos", "/shots", "/images"}) {
+    File d = LittleFS.open(dir); if (!d || !d.isDirectory()) continue;
+    for (File f = d.openNextFile(); f && nPics < MAX; f = d.openNextFile()) {
+      const char* b = strrchr(f.name(), '/'); b = b ? b + 1 : f.name(); const char* e = strrchr(b, '.'); if (f.isDirectory() || !e) continue;
+      bool ok = false; for (const char* x : {".vxi", ".png", ".jpg", ".jpeg", ".webp"}) ok |= !strcasecmp(e, x); if (!ok) continue;
+      PicF& p = pics[nPics++]; snprintf(p.path, sizeof p.path, "%s/%s", dir, b); p.t = f.getLastWrite();
+    }
+  }
+  for (int i = 1; i < nPics; i++) { PicF t = pics[i]; int j = i; while (j && pics[j - 1].t < t.t) { pics[j] = pics[j - 1]; j--; } pics[j] = t; }     // найновіші — зверху
+}
+static void picItem(int i, int y, bool, void*) { char b[FS_NAME + 10]; strlcpy(b, strrchr(pics[i].path, '/') + 1, sizeof b); if (char* e = strrchr(b, '.')) *e = 0; u8g2.setFont(UI_FONT); uiTextFit(4, y + UI_BASE(13), b, 62); }
+static void runPics() {
+  picsL.count = nPics; picsL.top = 12; picsL.rowH = 13; picsL.visible = 4;
+  if (nPics) uiListInput(picsL);
+  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { go(CHAT, -1); return; }
+  if (nPics && keyPressed(BTN_A)) {
+    if (!aiAttach(pics[picsL.idx].path)) { uiToast("Too big for AI"); audioEvent(SND_ERROR); return; }
+    if (!aiSees()) uiToast("Better with Gemini or Claude", ICON_CHAT, 2200);
+    go(CHAT, -1); input[0] = 0; kbOpen("Ask about it", input, sizeof input, KB_SMART); typing = true; return;
+  }
+  u8g2.clearBuffer(); u8g2.setFontMode(1);
+  if (nPics) {
+    uiHeader("Picture"); u8g2.setClipWindow(0, 12, 70, 64); uiListDraw(picsL, picItem); u8g2.setMaxClipWindow();
+    if (thumbI != picsL.idx) {                             // мініатюра: знімок удвічі менший
+      thumbI = picsL.idx; thumbOk = false; if (!thumb) thumb = (uint8_t*)bigAlloc(1024); const char* p = pics[thumbI].path; size_t n = strlen(p); uint8_t h[8];
+      if (thumb && n > 4 && !strcasecmp(p + n - 4, ".vxi")) { File f = LittleFS.open(p); thumbOk = f && f.read(h, 8) == 8 && h[4] == 128 && h[6] == 64 && f.read(thumb, 1024) == 1024; }
+    }
+    u8g2.setDrawColor(0); u8g2.drawBox(70, 12, 58, 52); u8g2.setDrawColor(1); u8g2.drawRFrame(72, 17, 56, 32, 3);
+    if (thumbOk) { for (int y = 0; y < 28; y++) for (int x = 0; x < 52; x++) { int sx = x * 128 / 52, sy = y * 64 / 28; if (thumb[sy * 16 + (sx >> 3)] >> (sx & 7) & 1) u8g2.drawPixel(74 + x, 19 + y); } }
+    else { u8g2.drawXBM(92, 25, 16, 16, ICON_IMAGE); }
+    u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(73, 58, "A: ask AI");
+  } else { uiHeader("Picture"); u8g2.setFont(UI_FONT); uiCenterStr(28, "No pictures yet"); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(42, "Take a screenshot or send"); uiCenterStr(50, "a photo from the web menu"); }
+  u8g2.sendBuffer();
+}
+
 // ═══════════════════════════ Меню розмови ═══════════════════════════════════
 static bool runMenu() {                                   // true — екран змінився, кадр уже не потрібен
   static const char* const LEN[3] = {"Short", "Medium", "Long"};
-  enum { M_WRITE, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_AGENT, M_KEYS, M_CLEAR, M_N };
-  UiMenuItem it[M_N] = {{"Write", ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Can act", HAS_PSRAM ? (vs.aiAgent ? "yes" : "no") : "Ultra"}, {"Free keys", ""}, {"Clear chat", ""}};
+  enum { M_WRITE, M_PIC, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_AGENT, M_KEYS, M_CLEAR, M_N };
+  UiMenuItem it[M_N] = {{"Write", ""}, {"Picture", aiAttached()[0] ? "added" : ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Can act", HAS_PSRAM ? (vs.aiAgent ? "yes" : "no") : "Ultra"}, {"AI keys", ""}, {"Clear chat", ""}};
   switch (uiMenuRun(it, M_N)) {
     case M_WRITE: uiMenuClose(); input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return true;
+    case M_PIC: uiMenuClose(); if (!HAS_PSRAM) { uiToast("Only on Ultra"); break; } picsScan(); go(PICS, 1); return true;
     case M_NEW: {
       uiMenuClose(); int k = -1;
       for (int i = 0; i < AI_CHATS && k < 0; i++) if (!aiChatMsgCount(i)) k = i;
@@ -531,40 +590,65 @@ static bool runMenu() {                                   // true — екран
 // ═══════════════════════════ Помічник: програма й команди ══════════════════
 // Програму ставимо лише після «Yes»; команди, що тільки показують, виконуються одразу, решта — теж після «Yes».
 #include "../system/shell.h"
-static bool actionsDue = false;
+#include "../system/pcterm.h"
+static bool actionsDue = false; static int rounds = 0; static bool tested = false, looked = false, failed = false;      // rounds — скільки разів ШІ вже продовжував сам
+static const int ROUNDS = 4;
+bool luaAppTest(const char* code, char* err, size_t n, uint8_t* shots);
+static bool fromTerm = false; void aiChatActions() { fromTerm = true; rounds = 0; tested = looked = failed = false; navGo(MODE_AI); }      // програму написано з термінала: далі — чат
+// Що пішло не так — разом із самим рядком коду: рахувати рядки моделі не вміють
+static void failText(char* m, size_t n, const char* code, const char* e) {
+  int k = snprintf(m, n, "TEST FAILED: %s\n", e); const char* p = strstr(e, "line:"); int ln = p ? atoi(p + 5) : 0; const char* s = code; for (int i = 1; s && i < ln; i++) { s = strchr(s, '\n'); if (s) s++; }
+  if (ln && s && k < (int)n) { const char* z = strchr(s, '\n'); int l = z ? z - s : strlen(s); if (l > 140) { l = 140; while (l && (s[l] & 0xC0) == 0x80) l--; } k += snprintf(m + k, n - k, "This is that line: %.*s\n", l, s); }
+  if (k < (int)n) snprintf(m + k, n - k, "Fix it and send the whole corrected app again.");
+}
 static bool runActions() {                                // true — відкрився інший екран
-  if (!actionsDue || reveal) return false; actionsDue = false;
+  if (!actionsDue || reveal || aiTermBusy()) return false; actionsDue = false;
+  if (aiState() == AI_ERROR) return false;                 // відповіді не було: кнопка «ще раз» продовжить з того самого місця
+  if (aiPendingAppNew()) tested = failed = false;
   if (const char* code = aiPendingApp()) {
+    if (failed && rounds < ROUNDS) { rounds++; shownN = 0; reveal = false; if (aiContinue("There was no code in your answer. Send the whole corrected app in one ```lua block.")) return true; }
+    if (!tested && !failed) {                             // спершу перевірка: програма працює кілька секунд у «пісочниці»
+      static uint8_t* sh = nullptr; if (!sh) sh = (uint8_t*)bigAlloc(2048); char e[128] = "";
+      bool ok = !sh || luaAppTest(code, e, sizeof e, sh); keyConsumeAll();
+      if (!ok && rounds < ROUNDS) { rounds++; failed = true; char m[420]; failText(m, sizeof m, code, e); audioEvent(SND_ERROR); shownN = 0; reveal = false; if (aiContinue(m)) return true; }
+      tested = true;
+      if (ok && sh && aiSees() && !looked && rounds < ROUNDS) { looked = true; rounds++; shownN = 0; reveal = false; if (aiContinue("The console tested it: 8 seconds, no errors. The picture shows two moments of the test. If text overlaps, is cut off or the picture looks wrong, send the whole corrected app. If all is fine, answer with one short sentence and no code.", sh)) return true; }
+      failed = !ok;
+    }
+    if (failed) aiNote("The test still fails, but you can install it and look.");
     char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s.vap", aiPendingAppName()); bool was = LittleFS.exists(p);
-    if (uiConfirm(was ? "Replace app?" : "Install app?", aiPendingAppName(), "written by AI")) {
+    if (uiConfirm(was ? "Replace app?" : "Install app?", aiPendingAppName(), failed ? "it fails the test!" : "written and tested by AI")) {
       LittleFS.mkdir("/apps"); File f = LittleFS.open(p, "w"); size_t n = strlen(code); bool ok = f && f.write((const uint8_t*)code, n) == n; if (f) f.close(); fsInvalidate(); aiPendingAppDone();
       if (!ok) { uiToast("No space for it", ICON_FOLDER); return false; }
       extern void luaAppOpen(const char*); audioEvent(SND_SUCCESS); luaAppOpen(p); return true;
     }
     aiPendingAppDone();
   }
-  char c[120];
+  char c[120]; String results;
   while (aiPendingCmd(c, sizeof c)) {
     bool sudo = !strncmp(c, "sudo ", 5) || !strncmp(c, "reboot", 6) || !strncmp(c, "poweroff", 8);
     if (!shellSafe(c) && !uiConfirm("Run command?", c)) { aiNote("(cancelled)"); continue; }
     if (sudo) { if (shellNeedPass()) { aiNote("sudo: run it in Terminal, the password is needed"); continue; } shellAuth(""); }
     String r = shellRun(c, SW_AI); shellAct(); if (sudo) shellDeauth(); r.trim();
-    String m = String("$ ") + c + (r.length() ? "\n" : "") + r.substring(0, 700); aiNote(m.c_str());
-    if (currentMode != MODE_AI) return true;
+    String m = String("$ ") + c + (r.length() ? "\n" : "") + r.substring(0, 700);  if (r.length() && !(aiBot(vs.aiBot).prov == AP_FREE)) { if (results.length()) results += "\n"; results += m; } else aiNote(m.c_str());
+    if (currentMode != MODE_AI) { if (results.length()) aiNote(results.c_str()); return true; }
   }
+  if (results.length()) { shownN = 0; reveal = false; if (rounds < ROUNDS) { rounds++; if (aiContinue(results.c_str())) return true; } else aiNote(results.c_str()); }       // побачивши вивід, ШІ продовжує сам
   return false;
 }
 
 // ═══════════════════════════ Вхід ═══════════════════════════════════════════
-static void send(const char* t) { shownN = 0; reveal = false; stick = true; aiAsk(t); }
+static void send(const char* t) { shownN = 0; reveal = false; stick = true; rounds = 0; tested = looked = failed = false; aiAsk(t); }
+void aiChatSend(const char* t) { if (currentMode != MODE_AI) navGo(MODE_AI); send(t); }                                  // питання з веб-меню
 void appAiRun() {
-  if (navJustEntered()) { typing = editing = false; actionsDue = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose(); }
+  if (navJustEntered()) { typing = editing = false; actionsDue = fromTerm; fromTerm = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose(); }
   if (scr == PICK) { runPick(); return; }
   if (scr == KEYS) { runKeys(); return; }
   if (scr == CHATS) { runChats(); return; }
+  if (scr == PICS) { runPics(); return; }
   if (typing) {
     KbResult r = kbRun();
-    if (r == KB_DONE && input[0]) send(input);
+    if (r == KB_DONE && (input[0] || aiAttached()[0])) send(input); else if (r == KB_CANCEL) aiAttach(nullptr);
     if (r != KB_RUNNING) { typing = false; u8g2.startTransition(-1); }
     return;
   }
@@ -588,6 +672,7 @@ void appAiRun() {
     }
   }
   // прокрутка: нова відповідь тримається знизу, доки її початок не дійде до верху екрана, — тоді можна спокійно читати
+  if (busy) sysWake();                                     // доки ШІ пише, заставка не потрібна
   int n = aiCount();
   if (n != lastCount) {
     if (lastCount >= 0 && n > lastCount && n && !aiMsg(n - 1).me) { audioEvent(SND_SUCCESS); reveal = shownN < strlen(aiMsg(n - 1).text); if (!actionsDue) actionsDue = true; }

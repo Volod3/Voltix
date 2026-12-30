@@ -87,9 +87,9 @@ static void drawSay(int x, int y, int w, int pct, bool chg) {
   if (cut < len && vis > cut) { strlcpy(b, say + cut + 1, min((int)sizeof b, vis - cut)); u8g2.drawStr(x + 4, y + 15, b); }
 }
 
+static float look = 0;
 static void drawFace(int cx, int cy, int pct, bool chg, uint32_t now, bool inv) {
   u8g2.setDrawColor(inv ? 0 : 1);
-  static float look = 0; animTo(look, sayTalk || (now / 2600) % 3 == 0 ? 2.0f : (now / 2600) % 3 == 1 ? 0.0f : -2.0f, 0.18f);     // говорить — дивиться на хмаринку
   bool blink = (now % 3200) < 140;
   if (chg) {                                            // ^ ^ — радіє зарядці
     u8g2.drawLine(cx - 8, cy, cx - 6, cy - 2); u8g2.drawLine(cx - 6, cy - 2, cx - 4, cy);
@@ -147,28 +147,32 @@ static void drawBatteryBody(int pct, bool chg, uint32_t now) {
     if (by > level + 3) { u8g2.setDrawColor(0); u8g2.drawPixel(bx, by); u8g2.setDrawColor(1); }
   }
   // обличчя: інверсне, якщо рідина вище очей
-  int fy = y + 24;
-  drawFace(x + w / 2, fy, pct, chg, now, level < fy - 2);
+  const int fy = y + 24, cx = x + w / 2;
+  animTo(look, sayTalk || (now / 2600) % 3 == 0 ? 2.0f : (now / 2600) % 3 == 1 ? 0.0f : -2.0f, 0.18f);     // говорить — дивиться на хмаринку
+  // межа рідини може пройти просто через очі: те, що над нею, світле, що під нею — темне
+  if (level > innerTop) { u8g2.setClipWindow(x + 2, innerTop, x + w - 2, min(level, innerTop + innerH)); drawFace(cx, fy, pct, chg, now, false); }
+  if (level < innerTop + innerH) { u8g2.setClipWindow(x + 2, max(level, innerTop), x + w - 2, innerTop + innerH); drawFace(cx, fy, pct, chg, now, true); }
+  u8g2.setMaxClipWindow();
   // ефекти настрою
   if (chg) {                                            // блискавка мерехтить
-    if ((now / 300) & 1) {
-      int bx = 44, by = 8;
-      u8g2.drawTriangle(bx + 4, by, bx, by + 7, bx + 4, by + 6);
-      u8g2.drawTriangle(bx + 3, by + 5, bx + 7, by + 5, bx + 2, by + 12);
-    }
+    static const uint16_t B[11] = {0xf0, 0x78, 0x3c, 0x1e, 0xfe, 0x70, 0x38, 0x1c, 0x0c, 0x06, 0x02};      // під усмішкою, у самій рідині
+    float p = 0.5f + 0.5f * sinf(now / 220.0f); int by = y + 37 - (int)roundf(p * 1.4f); u8g2.setDrawColor(2);
+    for (int r = 0; r < 11; r++) for (int c = 0; c < 9; c++) if (B[r] >> c & 1) u8g2.drawPixel(cx - 4 + c, by + r);
+    u8g2.setDrawColor(1);
+    for (int k = 0; k < 3; k++) { int f = (now / 45 + k * 9) % 27; if (f < 9) u8g2.drawVLine(cx - 8 + k * 8, max(0, f - 8), 2); }       // заряд сиплеться в клему
   } else if (pct >= 90) {                               // іскорки
     for (int k = 0; k < 3; k++) {
       uint32_t ph = (now / 90 + k * 11) % 24;
-      if (ph < 8) { int sx = 42 + k * 3, sy = 10 + k * 14; u8g2.drawHLine(sx - ph / 3, sy, 1 + ph / 3 * 2); u8g2.drawVLine(sx, sy - ph / 3, 1 + ph / 3 * 2); }
+      if (ph < 8) { int sx = 44, sy = 9 + k * 24 - (k == 2 ? 3 : 0), r = ph < 4 ? ph / 2 : (7 - ph) / 2; u8g2.drawHLine(sx - r, sy, 1 + r * 2); u8g2.drawVLine(sx, sy - r, 1 + r * 2); }
     }
   } else if (pct >= 10 && (pct < 25 || loadNow() > 180)) {   // піт: мало заряду або важка робота
     int dy = (now / 60) % 18;
-    u8g2.drawDisc(x + w - 6, y + 14 + dy, 1); u8g2.drawPixel(x + w - 6, y + 12 + dy);
+    u8g2.setDrawColor(2); int dx = x + w - 6; u8g2.drawVLine(dx, y + 12 + dy, 4); u8g2.drawVLine(dx - 1, y + 14 + dy, 2); u8g2.drawVLine(dx + 1, y + 14 + dy, 2); u8g2.setDrawColor(1);
   } else if (pct < 10) {                                // Z-z-z
     u8g2.setFont(u8g2_font_4x6_tf);
     for (int k = 0; k < 3; k++) {             // літають над акумулятором, у межах лівої колонки
       int ph = (now / 40 + k * 20) % 60;
-      u8g2.drawStr(30 + ph / 8, 34 - ph / 2, "z");
+      u8g2.drawStr(27 + ph / 10, 27 - ph / 4, k == 1 ? "Z" : "z");
     }
   }
 }
@@ -177,7 +181,7 @@ static const char* timeLeftText(bool chg) {
   static char b[24];
   const PowerInfo& pi = powerInfo();
   if (pi.meter) {                               // струм виміряно — час рахується точно, а не за нахилом напруги
-    if (pi.state == PWR_PLUGGED) return "full, plugged in";
+    if (pi.state == PWR_PLUGGED) return "full, on cable";
     if (pi.minutes < 0) return "measuring...";
     snprintf(b, sizeof b, chg ? "full in %dh %02dm" : "%dh %02dm left", pi.minutes / 60, pi.minutes % 60); return b;
   }
@@ -195,7 +199,7 @@ static void pageState(int ox, int pct, bool chg) {
   u8g2.setFont(u8g2_font_logisoso16_tn); u8g2.drawStr(ox + 52, 17, b); int w = u8g2.getStrWidth(b);
   u8g2.setFont(UI_FONT); u8g2.drawStr(ox + 54 + w, 17, "%");
   u8g2.setFont(u8g2_font_4x6_tf);
-  const char* st = chg ? "charging" : pi.state == PWR_PLUGGED ? "plugged in" : powerSaving() ? "saving" : "on battery";
+  const char* st = chg ? "charging" : pi.state == PWR_PLUGGED ? "cable" : powerSaving() ? "saving" : "battery";
   u8g2.drawStr(ox + 126 - u8g2.getStrWidth(st), 11, st);
   if (pi.meter) {                                                                  // навантаження: 300 мА — повна шкала
     static float ld = 0; animTo(ld, min(1.0f, fabsf(pi.mA) / 300.0f), 0.15f);
@@ -213,15 +217,16 @@ static void pageInfo(int ox, int pct, bool chg) {
   float mn = 9, mx = 0;
   for (int i = 0; i < histN; i++) { mn = min(mn, hist[i]); mx = max(mx, hist[i]); }
   u8g2.setFont(UI_FONT);
-  uiDrawUTF8(ox + 52, 12, "Info");
+  uiDrawUTF8(ox + 52, 11, "Details");
   u8g2.setFont(u8g2_font_4x6_tf);
   const PowerInfo& pi = powerInfo();
   static const char* const KU[5] = {"Voltage", "Current", "Power", "Used", "Capacity"};
   static const char* const KW[5] = {"Voltage", "Charge", "Status", "Range", "Calib."};
   const char* const* K = pi.meter ? KU : KW;
-  for (int i = 0; i < 5; i++) {
-    int y = 23 + i * 8;
-    u8g2.drawStr(ox + 52, y, K[i]);
+  for (int i = 0; i < 6; i++) {
+    int y = 22 + i * 8; float in = easeOutCubic(constrain((pageX > 0.5f ? 1.0f : pageX * 2) * 1.6f - i * 0.12f, 0.0f, 1.0f)); int sh = (int)((1 - in) * 14);
+    u8g2.drawStr(ox + 52 + sh, y, i == 5 ? "Chip" : K[i]);
+    if (i == 5) { snprintf(b, sizeof b, "%.0f C", chipTemp()); u8g2.drawStr(ox + 126 - u8g2.getStrWidth(b), y, b); break; }
     if (pi.meter) switch (i) {
       case 0: snprintf(b, sizeof b, "%.3f V", pi.volts); break;
       case 1: snprintf(b, sizeof b, "%s%.0f mA", pi.mA < 0 ? "+" : "", fabsf(pi.mA)); break;     // «+» — заряджається
@@ -241,18 +246,19 @@ static void pageInfo(int ox, int pct, bool chg) {
 
 // Сторінка 3: графік — сітка пунктиром, площа під кривою «сіточкою», точка «зараз» блимає
 static void pageGraph(int ox) {
-  const int gx = ox + 68, gy = 10, gw = 58, gh = 40;
+  const int gx = ox + 68, gy = 12, gw = 56, gh = 38;
   u8g2.setFont(u8g2_font_4x6_tf);
+  u8g2.drawStr(ox + 52, 6, "volts");
   u8g2.drawStr(ox + 52, gy + 5, "4.2");
   u8g2.drawStr(ox + 52, gy + gh / 2 + 3, "3.8");
   u8g2.drawStr(ox + 52, gy + gh, "3.4");
   for (int k = 0; k <= 2; k++) { int y = gy + k * gh / 2; for (int x = gx; x < gx + gw; x += 3) u8g2.drawPixel(x, y); }
   u8g2.drawVLine(gx - 1, gy, gh + 1);
-  if (histN < 2) { u8g2.drawStr(gx + 4, gy + gh / 2 - 4, "collecting"); u8g2.drawStr(gx + 4, gy + gh / 2 + 4, "every 30 s"); }
+  if (histN < 2) { int my = gy + gh / 2; u8g2.setDrawColor(0); u8g2.drawBox(gx + 2, my - 8, 52, 17); u8g2.setDrawColor(1); u8g2.drawStr(gx + 5, my - 1, "collecting"); u8g2.drawStr(gx + 5, my + 7, "every 30 s"); }
   else {
     int px = -1, py = 0;
     for (int i = 0; i < histN; i++) {
-      int x = gx + i * (gw - 1) / 119;
+      int x = gx + (120 - histN + i) * (gw - 1) / 119;                      // «зараз» завжди праворуч
       int y = gy + gh - (int)((constrain(hist[i], 3.4f, 4.2f) - 3.4f) / 0.8f * gh);
       if (px >= 0) {
         u8g2.drawLine(px, py, x, y);
@@ -263,7 +269,7 @@ static void pageGraph(int ox) {
     if ((millis() / 400) & 1) u8g2.drawDisc(px, py, 2); else u8g2.drawCircle(px, py, 2);
   }
   u8g2.drawStr(gx, 60, "-60m");
-  u8g2.drawStr(gx + gw - 12, 60, "now");
+  u8g2.drawStr(gx + gw - 11, 60, "now");
 }
 
 // Сторінка 4: споживання струму за годину — стовпчики, шкала підлаштовується сама

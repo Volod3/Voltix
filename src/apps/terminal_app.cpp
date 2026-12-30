@@ -4,13 +4,15 @@
 #include "../voltix.h"
 #include "../system/shell.h"
 #include "../system/board.h"
+#include "../system/pcterm.h"
+#include "../system/ai.h"
 
 static const int COLS = 32, VIS = 9, LH = 7, MAXL = HAS_PSRAM ? 160 : 50;
 struct TLine { char s[COLS * 2 + 2]; };
 static TLine* ln = nullptr; static int nL = 0;                 // кільце рядків
 static float shown = 0, scroll = 0; static int back = 0;       // shown — скільки рядків уже «надруковано», back — відгорнуто вгору
 static char cmd[128] = "", last[128] = "", pass[24], pendingSudo[128] = ""; static bool started = false;
-enum : uint8_t { T_SHOW, T_TYPE, T_PASS, T_NEWPASS, T_MATRIX, T_TRAIN }; static uint8_t mode = T_SHOW; static uint32_t fxT = 0;
+enum : uint8_t { T_SHOW, T_TYPE, T_PASS, T_NEWPASS, T_MATRIX, T_TRAIN, T_AI }; static uint8_t mode = T_SHOW; static uint32_t fxT = 0;
 
 static void addLine(const char* s, int n) { if (!ln) return; TLine& l = ln[nL % MAXL]; n = min(n, (int)sizeof l.s - 1); memcpy(l.s, s, n); l.s[n] = 0; nL++; }
 static void add(const char* t) {                               // переносить по 32 знаки, кирилиця не ріжеться
@@ -29,6 +31,7 @@ static void finish(const char* c, const String& r) {
     case SA_CLEAR: nL = 0; shown = scroll = 0; break;
     case SA_EXIT: audioEvent(SND_BACK); navBack(); break;
     case SA_MATRIX: mode = T_MATRIX; fxT = millis(); break;
+    case SA_AI: mode = T_AI; fxT = millis(); break;
     case SA_TRAIN: mode = T_TRAIN; fxT = millis(); break;
     case SA_PASSWD:
       if (shellNeedPass() && !shellIsRoot()) { add("passwd: use sudo passwd\n"); break; }
@@ -67,7 +70,16 @@ void appTerminalRun() {
   if (!ln) { ln = (TLine*)bigCalloc(sizeof(TLine) * MAXL); if (!ln) { uiToast("Not enough memory"); navBack(); return; } }
   if (navJustEntered()) { mode = T_SHOW; uiMenuClose(); if (!started) { started = true; add(shellRun("fastfetch").c_str()); shellAct(); add("Welcome! A: type, >: commands\n"); } }
   if (mode == T_MATRIX || mode == T_TRAIN) { if (keyPressed(BTN_A) || keyPressed(BTN_B)) { mode = T_SHOW; keyConsumeAll(); } else if (mode == T_MATRIX) drawMatrix(); else drawTrain(); return; }
-  if (mode != T_SHOW) {
+  if (mode == T_AI) {                                        // ШІ пише відповідь: B — зупинити
+    sysWake(); String o; if (keyPressed(BTN_B)) { aiTermStop(); mode = T_SHOW; add("^C\n"); keyConsumeAll(); }
+    else switch (aiTermStep(o)) {
+      case AT_TEXT: add(o.c_str()); fxT = millis(); break;
+      case AT_ASK: { add(aiTermAnswer(uiConfirm("AI wants to run", o.c_str())).c_str()); break; }
+      case AT_IDLE: mode = T_SHOW; audioEvent(SND_SUCCESS); break;
+      default: break;
+    }
+    if (currentMode != MODE_TERMINAL) { mode = T_SHOW; return; }
+  } else if (mode != T_SHOW) {
     KbResult r = kbRun(); if (r == KB_RUNNING) return;
     uint8_t m = mode; mode = T_SHOW; keyConsumeAll();
     if (m == T_TYPE) { if (r == KB_DONE && cmd[0]) execute(cmd); }
@@ -75,9 +87,9 @@ void appTerminalRun() {
     else { if (r != KB_DONE) { add("sudo: cancelled\n"); pendingSudo[0] = 0; } else if (shellAuth(pass)) execute(nullptr); else { audioEvent(SND_ERROR); add("Sorry, wrong password.\n"); pendingSudo[0] = 0; } memset(pass, 0, sizeof pass); }
     if (mode != T_SHOW || currentMode != MODE_TERMINAL) return;
   }
-  static const char* const Q[] = {"ls -l", "fastfetch", "help", "tree", "uptime", "df", "free", "ps", "dmesg", "cmatrix", "sl", "fortune | cowsay", "apps", "clear"}; const int NQ = sizeof Q / sizeof Q[0];
+  static const char* const Q[] = {"ai ...", "ls -l", "fastfetch", "help", "tree", "uptime", "df", "free", "ps", "dmesg", "cmatrix", "sl", "fortune | cowsay", "apps", "clear"}; const int NQ = sizeof Q / sizeof Q[0];
   bool menu = uiMenuActive(); int cnt = min(nL, MAXL), maxBack = max(0, cnt + 1 - VIS);
-  if (!menu) {
+  if (!menu && mode == T_SHOW) {
     if (keyRepeat(BTN_UP) && back < maxBack) back++;
     if (keyRepeat(BTN_DOWN) && back) back--;
     uint32_t h = keyHeldMs(BTN_A);
@@ -87,7 +99,7 @@ void appTerminalRun() {
     if (keyPressed(BTN_RIGHT)) uiMenuOpen(0, "Commands");
     if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   }
-  if (mode != T_SHOW || currentMode != MODE_TERMINAL) return;
+  if ((mode != T_SHOW && mode != T_AI) || currentMode != MODE_TERMINAL) return;
   cnt = min(nL, MAXL); if (shown > nL) shown = nL; if (shown < nL - VIS * 2) shown = nL - VIS * 2;
   shown = min((float)nL, shown + uiDt() * 45);                 // рядки друкуються швидко, але видно, що друкуються
   int vis = (int)shown, first = nL - cnt; bool done = vis >= nL;
@@ -97,10 +109,14 @@ void appTerminalRun() {
   for (int k = 0; k <= VIS + 1; k++) {
     int i = (int)floorf(scroll) + k, y = y0 + (k + 1) * LH - 1; if (i < first || y < 5 || y > 69) continue;
     if (i < vis) uiDrawUTF8(0, y, ln[i % MAXL].s);
-    else if (i == vis && done) { const char* p = shellPrompt(); uiDrawUTF8(0, y, p); if ((millis() / 450) & 1) u8g2.drawBox(uiUTF8Width(p) + 1, y - 5, 3, 6); }
+    else if (i == vis && done && mode == T_AI) {            // «думає»: зірочка крутиться, поруч — скільки знаків уже є
+      static const char S[] = "|/-\\"; char b[40]; int w = aiWaitLeft(), n = strlen(aiLive()); if (w) snprintf(b, sizeof b, "%c wait %d s", S[(millis() / 110) & 3], w); else if (n) snprintf(b, sizeof b, "%c writing, %d", S[(millis() / 110) & 3], n); else snprintf(b, sizeof b, "%c thinking", S[(millis() / 110) & 3]);
+      u8g2.drawStr(0, y, b);
+    } else if (i == vis && done) { const char* p = shellPrompt(); uiDrawUTF8(0, y, p); if ((millis() / 450) & 1) u8g2.drawBox(uiUTF8Width(p) + 1, y - 5, 3, 6); }
   }
   if (back) { int h = max(6, 64 * VIS / (cnt + 1)); u8g2.drawVLine(127, (64 - h) * (maxBack - back) / max(1, maxBack), h); }
   UiMenuItem it[NQ]; for (int i = 0; i < NQ; i++) it[i] = {Q[i], ""};
-  int r = uiMenuRun(it, NQ); if (r >= 0) { uiMenuClose(); execute(Q[r]); if (currentMode != MODE_TERMINAL || mode != T_SHOW) return; }
+  int r = uiMenuRun(it, NQ); if (r == 0) { uiMenuClose(); strcpy(cmd, "ai "); mode = T_TYPE; kbOpen("Ask AI", cmd, sizeof cmd); return; }
+  if (r > 0) { uiMenuClose(); execute(Q[r]); if (currentMode != MODE_TERMINAL || mode != T_SHOW) return; }
   u8g2.sendBuffer();
 }

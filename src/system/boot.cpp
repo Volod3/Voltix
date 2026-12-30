@@ -194,7 +194,8 @@ void bootIntro() {
     if (t > HIT && t < HIT + 0.07f) { u8g2.setDrawColor(1); u8g2.drawBox(0, 0, 128, 64); u8g2.setDrawColor(0); bolt(64, 0, 64, 63, 12, 3, 7); u8g2.setDrawColor(1); }     // спалах
     u8g2.sendBuffer(); delay(4);
   }
-  free(sp); keyConsumeAll(); u8g2.setDrawColor(1); u8g2.clearBuffer(); u8g2.sendBuffer();
+  free(sp); keyConsumeAll(); u8g2.setDrawColor(1);
+  extern void launcherEnter(); launcherEnter();              // останній кадр лишається на екрані: політ підхоплює головне меню
 }
 
 // ══ BIOS: утримати ← і → під час увімкнення ═════════════════════════════════

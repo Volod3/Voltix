@@ -38,7 +38,7 @@ InetStatus inetStatus(InetJob j);
 const char* inetError(InetJob j);
 
 // Довільний запит: IJ_APP — власні програми, IJ_WEB — вбудовані екрани (web_tools.cpp); відповідь до 48 КБ
-bool inetFetch(const char* url, InetJob ch = IJ_APP);   // false — попередній ще йде
+bool inetFetch(const char* url, InetJob ch = IJ_APP, const char* post = nullptr, size_t n = 0, const char* type = nullptr);   // false — попередній ще йде
 const char* inetBody(InetJob ch = IJ_APP); size_t inetBodyLen(InetJob ch = IJ_APP);
 String urlEncode(const char* s);
 

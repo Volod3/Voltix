@@ -72,6 +72,7 @@ void uiQr(const char* data, int x, int y, int maxPx, float reveal = 1);       //
 void uiXorBox(int x, int y, int w, int h, int r = 1);             // інверсія ділянки із заокругленими кутами
 void uiHeader(const char* title, const uint8_t* icon = nullptr); // назва + рядок стану (значок ігнорується)
 void uiBattery(int x, int y, int w, int h);                       // жива батарейка: рідина, блискавка, тривога (w×h разом із полюсом)
+void uiXorFill(int x, int y, int size, int fill, uint32_t now);     // плитка заливається знизу вгору
 void uiIconLive(int x, int y, const uint8_t* icon16, bool sel);  // значок рядка: вибраний підстрибує, по ньому пробігає відблиск
 int  uiStatus(int right);                                        // BT, Wi-Fi, 75%, батарея; повертає лівий край
 void uiFooter(const char* left, const char* right = nullptr);
@@ -150,6 +151,7 @@ void kbRemoteSeen();                // сторінка набору на тел
 void uiToast(const char* text, const uint8_t* icon = nullptr, uint16_t ms = 1600);
 void uiOverlay();
 inline uint32_t uiStamp() { uint32_t t = millis(); return t ? t : 1; }   // мітка часу, де 0 — «немає»; ніколи не з майбутнього
+void uiHogSay(const char* text);     // той самий персонаж з будь-якими словами (після збою)
 void uiHogShow(float mA);           // перевернутий персонаж згори: «забагато їси»
 bool uiHogActive();
 void uiHogDraw();
@@ -165,5 +167,6 @@ void uiMessage(const char* title, const char* line1, const char* line2 = nullptr
 
 // Зайнятість файлової системи з кешем (usedBytes() повільний — не викликати кожен кадр)
 size_t fsUsedCached();
+size_t fsTotalCached();
 size_t fsFreeCached();
 void fsInvalidate();
