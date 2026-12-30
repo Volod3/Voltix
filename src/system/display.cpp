@@ -23,12 +23,14 @@ static bool sendSpan(uint8_t page, uint8_t x0, uint8_t x1, const uint8_t* d) {
   return Wire.endTransmission() == 0;
 }
 
+uint16_t displayLate[8][2]; uint8_t displayLateN = 0;     // кадри, що дісталися екрана пізніше ніж за 45 мс: коли, скільки (команда jank)
+static volatile uint32_t txAt = 0;
 static void displayTask(void*) {
   uint8_t bad = 0;
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     xSemaphoreTake(txLock, portMAX_DELAY);
-    memcpy(txNow, txNext, 1024); bool force = txForce; txForce = false; txPending = false;
+    memcpy(txNow, txNext, 1024); bool force = txForce; txForce = false; txPending = false; const uint32_t at = txAt;
     xSemaphoreGive(txLock); xSemaphoreGive(txFree);
     bool fail = false;
     for (uint8_t p = 0; p < 8 && !fail; p++) {
@@ -44,7 +46,7 @@ static void displayTask(void*) {
         x = last + 1;
       }
     }
-    if (!fail) { bad = 0; continue; }
+    if (!fail) { bad = 0; const uint32_t late = millis() - at; if (late > 45) { displayLate[displayLateN & 7][0] = (uint16_t)min(65535u, (unsigned)(at / 10)); displayLate[displayLateN & 7][1] = (uint16_t)min(65535u, (unsigned)late); displayLateN = displayLateN == 255 ? 8 : displayLateN + 1; } continue; }
     // збій шини (поганий контакт, просідання): повторюємо кадр цілком, після кількох поспіль — заново запускаємо екран
     if (txErrs) (*txErrs)++;
     txForce = true;
@@ -62,7 +64,7 @@ void VoltixDisplay::push(const uint8_t* frame, bool force) {
   if (txPending && !arduboyRunning()) { uint32_t t = micros(); while (txPending && micros() - t < 20000) xSemaphoreTake(txFree, pdMS_TO_TICKS(5)); displayWaitUs += micros() - t; }
   xSemaphoreTake(txLock, portMAX_DELAY);
   if (inv) for (int i = 0; i < 1024; i += 4) *(uint32_t*)(txNext + i) = ~*(const uint32_t*)(frame + i); else memcpy(txNext, frame, 1024);
-  if (force) txForce = true; txPending = true;
+  if (force) txForce = true; if (!txPending) txAt = millis(); txPending = true;
   xSemaphoreGive(txLock);
   xTaskNotifyGive(txTask);
 }
@@ -76,7 +78,7 @@ bool VoltixDisplay::begin() {
     memset(txShown, 0, 1024);
     txLock = xSemaphoreCreateMutex(); txFree = xSemaphoreCreateBinary(); txErrs = &errs;
     txRecover = [] { ::u8g2.initDisplay(); ::u8g2.setPowerSave(0); };
-    xTaskCreatePinnedToCore(displayTask, "display", 3072, nullptr, 4, &txTask, 0);
+    xTaskCreatePinnedToCore(displayTask, "display", 3072, nullptr, 4, &txTask, 1);      // не на ядрі Wi-Fi: запуск радіо забирав його цілком, і екран стояв 0.37 с посеред вступу
   }
   contrastNow = -1;
   return ok;
@@ -267,5 +269,16 @@ void VoltixDisplay::composeTransition(uint8_t* buf) {
         int i = page * 128 + x;
         buf[i] = (nw[i] & m) | (old[i] & ~m);
       }
+  }
+}
+
+void VoltixDisplay::drawLine(int x0, int y0, int x1, int y1) {
+  if ((x0 | y0 | x1 | y1) >= 0) { U8G2::drawLine(x0, y0, x1, y1); return; }
+  if (max(x0, x1) < 0 || max(y0, y1) < 0) return;
+  const int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1; int e = dx + dy;
+  for (int n = min(dx - dy, 2000); n >= 0; n--) {
+    if ((x0 | y0) >= 0) drawPixel(x0, y0);
+    if (x0 == x1 && y0 == y1) return;
+    const int e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; }
   }
 }

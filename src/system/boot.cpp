@@ -133,6 +133,8 @@ static void bolt(int x0, int y0, int x1, int y1, int wild, int thick, uint32_t s
 }
 static void glint(int x, int y0, int y1) { u8g2.setDrawColor(0); for (int w = 0; w < 5; w++) if (w != 2) u8g2.drawLine(constrain(x + w + 7, 0, 127), y0, constrain(x + w, 0, 127), y1); u8g2.setDrawColor(1); }
 
+// Найдовші паузи між кадрами вступу — видно командою jank
+void jankIntro(uint32_t ms, uint32_t at);
 void bootIntro() {
   const bool full = vs.bootLogo && !bootSafeMode;
   const float HIT = full ? 1.25f : 0.2f, WORD = HIT + 0.15f, MORPH = WORD + 1.45f, OUT = full ? MORPH + 1.9f : WORD + 1.15f, END = OUT + 0.38f;
@@ -145,12 +147,16 @@ void bootIntro() {
   free(pt);
   struct Star { float x, y, z; } st[46]; auto seedStar = [](Star& s, float z) { float a = random(628) / 100.0f, r = 5 + random(60); s = {cosf(a) * r, sinf(a) * r * 0.7f, z}; };
   for (Star& s : st) seedStar(s, 0.15f + random(85) / 100.0f);
-  uint32_t t0 = millis(), hum = 0; float last = 0; bool down = anyKeyDown(), boom = false;
+  uint32_t t0 = millis(); float last = 0; bool down = anyKeyDown(), boom = false, chord = false; const bool snd = vs.bootSound && !bootSafeMode;
   for (;;) {
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+    { static uint32_t p = 0; const uint32_t n = millis(); if (p && n - p > 24 && n > t0) jankIntro(n - p, p - t0); p = n; }
+#endif
     float t = (millis() - t0) / 1000.0f, dt = min(0.05f, t - last); last = t; if (t > END) break;
     bool k = anyKeyDown(); if (k && !down && t > 0.15f) break; down = k; esp_task_wdt_reset();
-    if (vs.bootSound && !bootSafeMode && full && t < HIT - 0.05f && millis() - hum > 70) { hum = millis(); audioTone(90 + (int)(t * t * 420), 45); }     // гул, що наростає
-    if (!boom && t >= HIT) { boom = true; if (vs.bootSound && !bootSafeMode) audioEvent(SND_BOOT); }
+    if (snd && full && t < HIT) audioBootHum(t / HIT);
+    if (!boom && t >= HIT) { boom = true; if (snd) audioBootHit(); }
+    if (!chord && t >= (full ? MORPH + 0.3f : WORD + 0.75f)) { chord = true; if (snd) audioBootLogo(); }
     u8g2.clearBuffer(); u8g2.setDrawColor(1); u8g2.setFontMode(1);
     const float out = easeInOutQuad(seg(t, OUT, END - OUT)); const int sh = t > HIT && t < HIT + 0.3f ? (int)roundf(sinf(t * 95) * 3 * (1 - seg(t, HIT, 0.3f))) : 0;
     // зорі: до удару — розгін, після — спокійне тло, на виході — знову ривок
@@ -194,7 +200,7 @@ void bootIntro() {
     if (t > HIT && t < HIT + 0.07f) { u8g2.setDrawColor(1); u8g2.drawBox(0, 0, 128, 64); u8g2.setDrawColor(0); bolt(64, 0, 64, 63, 12, 3, 7); u8g2.setDrawColor(1); }     // спалах
     u8g2.sendBuffer(); delay(4);
   }
-  free(sp); keyConsumeAll(); u8g2.setDrawColor(1);
+  free(sp); keyConsumeAll(); u8g2.setDrawColor(1); audioBootHum(-1);
   extern void launcherEnter(); launcherEnter();              // останній кадр лишається на екрані: політ підхоплює головне меню
 }
 

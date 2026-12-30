@@ -478,7 +478,7 @@ static bool buildBody(Job& j) {
   if (agent && (!think || curFile())) { sys += AI_GUIDE;       // розмова про програму: довідка потрібна, але подумати все одно варто
     if (j.prov != AP_FREE) sys += "You may write up to 220 lines if the task needs it. Make it look polished: animations, sound, a title and a game over screen.\n"; }
   twoParts = think;
-  if (think) sys += " Work in two parts. Part 1: solve the question step by step in the user's language, at most 100 words, check numbers and look for a trap. Then write a line with only ===. Part 2, after that line: only the final answer for the user, short. The length limit applies to part 2.";
+  if (think) sys += " Work in two parts. Part 1: solve the question step by step in the user's language, at most 100 words, check numbers and look for a trap. Then write a line with only ===. Part 2, after that line: one or two complete sentences for the user that state the result itself (the number, name or time). The length limit applies to part 2.";
 #endif
 #if HAS_PSRAM
   if (agent && !cl && nMsg && at(curChat, nMsg - 1).me && !fixing()) if (const char* ex = sampleFor(at(curChat, nMsg - 1).text)) { sys += "Here is a complete tested app of the kind the user asks for. Start from it: keep its working mechanics, controls and speeds, change the theme and add what the user wants, give it another name and an icon of 16 rows.\n```lua\n"; sys += ex; sys += "\n```\n"; }

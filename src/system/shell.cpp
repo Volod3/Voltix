@@ -2,6 +2,7 @@
 #include "../voltix.h"
 #include "shell.h"
 #include "board.h"
+#include "disks.h"
 #include "net.h"
 #include "sleep.h"
 #include "clip.h"
@@ -131,12 +132,16 @@ static void cpmv(bool mv) {
   { File d = LittleFS.open(t.c_str()); if (d && d.isDirectory()) t += String(t == "/" ? "" : "/") + base(f.c_str()); }
   if (t == f || t.startsWith((f + "/").c_str())) { putf("%s: same place\n", av[0]); return; }
   if (LittleFS.exists(t.c_str())) { putf("%s: %s already exists\n", av[0], t.c_str()); return; }
-  bool ok = mv ? LittleFS.rename(f.c_str(), t.c_str()) : fileCopy(f.c_str(), t.c_str()); fsInvalidate(); if (!ok) putf("%s: failed\n", av[0]);
+  bool ok = mv ? fileMove(f.c_str(), t.c_str()) : fileCopy(f.c_str(), t.c_str()); fsInvalidate(); if (!ok) putf("%s: failed\n", av[0]);
 }
 static void cCp() { cpmv(false); } static void cMv() { cpmv(true); }
 
 // ── Система ─────────────────────────────────────────────────────────────────
+#if HAS_PSRAM
+static void cDf() { DiskInfo d[3]; int n = disksList(d, 3); put("Disk            Size  Used  At\n"); for (int i = 0; i < n; i++) { char t[12], u[12]; const auto K = [](char* b, uint32_t k) { if (k < 10240) snprintf(b, 12, "%uK", (unsigned)k); else if (k < 10485760) snprintf(b, 12, "%uM", (unsigned)(k / 1024)); else snprintf(b, 12, "%.1fG", k / 1048576.0f); }; K(t, d[i].totalK); K(u, d[i].usedK); putf("%-14s %5s %5s  %s\n", d[i].name, t, u, d[i].path); } if (expDiskState() != EXP_OK) { expDiskProbe(); putf("EXP disk: %s\n", expDiskState() == EXP_BLANK ? "not formatted" : expDiskState() == EXP_PINS ? "pins are busy" : "none"); } }
+#else
 static void cDf() { uint32_t t = fsTotalCached() / 1024, u = fsUsedCached() / 1024; putf("Disk   %s\nSize   %uK\nUsed   %uK (%u%%)\nFree   %uK\n", boardDiskName(), (unsigned)t, (unsigned)u, (unsigned)(t ? u * 100 / t : 0), (unsigned)(t - u)); }
+#endif
 static void cDu() { String p = path(arg(0)); if (denied(p, false)) return; char b[12]; human(fileTreeSize(p.c_str()), b, sizeof b); putf("%s  %s\n", b, p.c_str()); }
 static void cFree() { putf("RAM    %uK free\n", (unsigned)(memFreeInternal() / 1024)); if (memPsramSize()) putf("PSRAM  %uK of %uK free\n", (unsigned)(memFreePsram() / 1024), (unsigned)(memPsramSize() / 1024)); }
 static void cUptime() { uint32_t s = millis() / 1000; const PowerInfo& p = powerInfo(); putf("up %uh %um %us, battery %d%%", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60), getBatteryPercent()); if (p.meter) putf(", %.0f mA", fabsf(p.mA)); put("\n"); }
@@ -163,6 +168,16 @@ static void cFetch() {
   if (p.meter) snprintf(r[7], 28, "Bat: %d%% %.0f mA", p.percent, fabsf(p.mA)); else snprintf(r[7], 28, "Bat: %d%%", getBatteryPercent());
   for (int i = 0; i < 8; i++) putf("%-10s%s\n", A[i], r[i]);
 }
+#if HAS_INA226
+// sensors — усі датчики; sensors 3.31 — підігнати лінію 3.3 В під мультиметр; sensors cap 360 — місткість акумулятора
+static void cSensors() {
+  const PowerInfo& p = powerInfo(); if (arg(0) && strcmp(arg(0), "cap") == 0) { int c = arg(1) ? atoi(arg(1)) : 0; if (c < 100 || c > 9999) { put("sensors cap 100..9999\n"); return; } vs.batCap = c; vs.batCapKnown = true; settingsSave(); }
+  else if (arg(0) && !railCalibrate(atof(arg(0)))) { put("sensors 3.31 (your multimeter)\n"); return; }
+  putf("battery   %.3f V, %d%%\ncurrent   %s%.0f mA\ncapacity  %s%u mAh\n", p.volts, p.percent, p.mA < 0 ? "+" : "", fabsf(p.mA), vs.batCapKnown ? "" : "~", vs.batCap);
+  if (railVolts() > 0) putf("3.3V line %.2f V (min %.2f)\n", railVolts(), railMin()); else put("3.3V line ...\n"); { extern float railHalfMv(); if (flag('v')) putf("divider   %.0f mV\n", railHalfMv()); }
+  putf("chip      %.1f C\n", chipTemp());
+}
+#endif
 static void cHistory() { for (int i = max(0, histN - HIST); i < histN; i++) putf("%3d  %s\n", i + 1, hist[i % HIST].c_str()); }
 static void cClear() { act = SA_CLEAR; } static void cExit() { if (rootShell || shellIsRoot()) { shellDeauth(); put("logout\n"); } else act = SA_EXIT; }
 static void cPasswd() { act = SA_PASSWD; }
@@ -279,6 +294,9 @@ static const Cmd CMDS[] = {
   {"head", cHead, "first lines: head -5 f", true}, {"tail", cTail, "last lines", true}, {"grep", cGrep, "find text: -i -v -n", true}, {"wc", cWc, "count lines, words", true}, {"find", cFind, "find files: find / vap", true}, {"tree", cTree, "folder tree", true},
   {"echo", cEcho, "print; echo hi > file", true}, {"touch", cTouch, "create a file", false}, {"mkdir", cMkdir, "create a folder", false}, {"rm", cRm, "delete: rm -r folder", false}, {"cp", cCp, "copy", false}, {"mv", cMv, "move, rename", false},
   {"df", cDf, "disk space", true}, {"du", cDu, "folder size", true}, {"free", cFree, "memory", true}, {"ps", cPs, "tasks", true}, {"uptime", cUptime, "time, battery, mA", true}, {"uname", cUname, "system: uname -a", true}, {"whoami", cWho, "who am I", true}, {"id", cId, "user and groups", true}, {"date", cDate, "date and time", true},
+#if HAS_INA226
+  {"sensors", cSensors, "volts, mA, chip temp", true},
+#endif
   {"fastfetch", cFetch, "system card", true}, {"dmesg", cDmesg, "pauses and crashes", true}, {"lsmod", cLsmod, "attached modules", true}, {"history", cHistory, "last commands", true},
   {"wifi", cWifi, "wifi on|off", false}, {"bt", cBt, "bt on|off", false}, {"ip", cIp, "addresses", true}, {"ping", cPing, "ping host", true}, {"open", cOpen, "open Snake | a.png", false}, {"apps", cApps, "what can be opened", true},
   {"beep", cBeep, "beep 880 200", false}, {"play", cPlay, "play RTTTL", false}, {"vol", cVol, "volume 0..5", false}, {"bright", cBright, "brightness 5..100", false}, {"led", cLed, "led 255 0 80", false}, {"invert", cInvert, "invert the screen", false}, {"shot", cShot, "screenshot", false}, {"sleep", cSleep, "wait seconds", true},

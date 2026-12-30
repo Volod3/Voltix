@@ -211,8 +211,8 @@ static const uint8_t EXPP[] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5}
 static const uint8_t EXPP[] = {PIN_EXTRA_DEFAULT, PIN_SERVO_DEFAULT};
 #endif
 static uint8_t pinUsed = 0;
-static int expPin(lua_State* L) { need(L, P_PINS); int n = I(1); luaL_argcheck(L, n >= 1 && n <= (int)sizeof EXPP, 1, "EXP pin number"); if (!testing) pinUsed |= 1 << (n - 1); return EXPP[n - 1]; }
-static void pinsFree() { for (unsigned i = 0; i < sizeof EXPP; i++) if (pinUsed >> i & 1) { ledcDetachPin(EXPP[i]); pinMode(EXPP[i], INPUT); } if (pinUsed) audioReclaimPins(); pinUsed = 0; }
+static int expPin(lua_State* L) { need(L, P_PINS); int n = I(1); luaL_argcheck(L, n >= 1 && n <= (int)sizeof EXPP, 1, "EXP pin number"); if (!testing && !(pinUsed >> (n - 1) & 1)) { pinUsed |= 1 << (n - 1); audioLend(EXPP[n - 1], true); } return EXPP[n - 1]; }
+static void pinsFree() { for (unsigned i = 0; i < sizeof EXPP; i++) if (pinUsed >> i & 1) { ledcDetachPin(EXPP[i]); pinMode(EXPP[i], INPUT); audioLend(EXPP[i], false); } pinUsed = 0; }
 FN(l_pwrite) { int p = expPin(L); if (testing) return 0; bool v = lua_isboolean(L, 2) ? lua_toboolean(L, 2) : I(2) != 0; pinMode(p, OUTPUT); digitalWrite(p, v); return 0; }
 FN(l_pread) { int p = expPin(L); if (testing) { lua_pushinteger(L, 0); return 1; } pinMode(p, lua_toboolean(L, 2) ? INPUT_PULLUP : INPUT); lua_pushinteger(L, digitalRead(p)); return 1; }
 FN(l_analog) { int p = expPin(L); if (p != EXPP[0]) return luaL_error(L, "analog works only on EXP1"); lua_pushinteger(L, analogRead(p)); return 1; }

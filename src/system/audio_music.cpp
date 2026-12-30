@@ -127,3 +127,24 @@ void audioEvent(SoundEvent ev) {
   audioPlayRtttl(s);
 }
 
+
+// ── Звук увімкнення ──────────────────────────────────────────────────────────
+// Буззер уміє лише одну ноту за раз, тож акорди тут — швидкі перебори, як у восьмибітних іграх: вухо зливає їх в одне ціле.
+// Тема зі своїм «boot» грає свою мелодію замість цього.
+static bool ownBoot() { return themeEv[SND_BOOT].length() > 0; }
+void audioBootHum(float k) {
+  if (k < 0) { audioHold(0); return; } if (ownBoot()) return;
+  const float w = sinf(millis() / 1000.0f * 6.2832f * (7 + 9 * k)); audioHold((uint16_t)(65 + 40 * k + 520 * k * k * k * k + w * (3 + 22 * k * k)));      // двигун розганяється, вібрато частішає
+}
+static void arp(const uint16_t* n, int cnt, int ms, int times) { for (int t = 0; t < times; t++) for (int i = 0; i < cnt; i++) audioTone(n[i], ms); }
+void audioBootHit() {
+  audioHold(0); if (ownBoot()) { audioEvent(SND_BOOT); return; }
+  for (int i = 0; i < 12; i++) audioTone((uint16_t)(1500 * powf(0.80f, i)), 11);                          // удар: стрімко вниз
+  audioTone(98, 60); audioRest(25);
+  static const uint16_t UP[] = {440, 523, 659, 880, 1047, 1319, 1760}; for (int r = 0; r < 2; r++) for (int i = 0; i < 7; i++) audioTone(UP[i] >> (r ? 0 : 1), 34);      // іскри злітаються в літери
+}
+void audioBootLogo() {
+  if (ownBoot()) return;
+  static const uint16_t F[] = {349, 440, 523, 698}, G[] = {392, 494, 587, 784}, C[] = {523, 659, 784, 1047}, C2[] = {1047, 1319, 1568, 2093};
+  arp(F, 4, 26, 2); arp(G, 4, 26, 2); arp(C, 4, 24, 3); audioRest(30); arp(C2, 4, 30, 1); audioTone(2093, 150); audioRest(40); audioTone(1568, 40); audioTone(2093, 220);
+}

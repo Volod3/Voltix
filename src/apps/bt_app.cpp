@@ -557,7 +557,11 @@ void appUsbPcRun() {
   u8g2.clearBuffer(); uiHeader("USB to PC"); uiListDraw(ul, usbItem); u8g2.sendBuffer();
 }
 uint32_t usbPcUntil = 0;                                        // перевірка з термінала: коли вийти самому
-void usbPcService() { if (usbPcUntil && (int32_t)(millis() - usbPcUntil) > 0) { usbPcUntil = 0; if (currentMode == MODE_USBPC) navBack(); } if (usbPcActive() && currentMode != MODE_USBPC) usbPcStop(); }          // екран покинули — роз'єм знову термінал
+// Забутий пульт тримав би роз'єм: ні термінала, ні прошивання. Без кнопок (хвилина в меню, 10 хв на екрані миші чи клавіатури) виходимо самі
+extern unsigned long ssLastActivity;
+void usbPcService() {
+  if (currentMode == MODE_USBPC && usbPcActive() && millis() - ssLastActivity > (scr == BS_MENU ? 60000UL : 600000UL)) { uiToast("USB: terminal again", ICON_TERM); navBack(); }
+  if (usbPcUntil && (int32_t)(millis() - usbPcUntil) > 0) { usbPcUntil = 0; if (currentMode == MODE_USBPC) navBack(); } if (usbPcActive() && currentMode != MODE_USBPC) usbPcStop(); }          // екран покинули — роз'єм знову термінал
 
 void appBluetoothRun() {
   if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }

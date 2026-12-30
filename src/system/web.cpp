@@ -5,6 +5,7 @@
 // Wi-Fi або http://gameos.local.
 #include "../voltix.h"
 #include "net.h"
+#include "disks.h"
 #include "ir.h"
 #include "web_page.h"
 #include "ai.h"
@@ -192,7 +193,7 @@ static void hDelete() {
 static void hRename() {
   String a = server.arg("from"), b = server.arg("to");
   if (!safePath(a) || !safePath(b)) return fail("bad path");
-  LittleFS.rename(a, b) ? ok() : fail("can't rename"); fsInvalidate();
+  fileMove(a.c_str(), b.c_str()) ? ok() : fail("can't rename"); fsInvalidate();
 }
 static void hMkdir() {
   String p = server.arg("path");

@@ -70,10 +70,10 @@ bool imuBegin() {
   if (bus != BUS_NO) return true;
   bus = BUS_SCREEN; if (probe()) return true;
 #if defined(BOARD_ULTRA)
-  bus = BUS_EXP;
+  bus = BUS_EXP; for (uint8_t p : {SDA_P, SCL_P}) audioLend(p, true);
   for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT_PULLUP); digitalWrite(p, HIGH); pinMode(p, OUTPUT_OPEN_DRAIN | INPUT | PULLUP); }
   if (probe()) return true;
-  for (uint8_t p : {SDA_P, SCL_P}) pinMode(p, INPUT);
+  for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); }
 #endif
   bus = BUS_NO; return false;
 }
@@ -81,7 +81,7 @@ void imuEnd() {
   if (bus == BUS_NO) return;
   regWrite(0x6B, 0x40);                                                // датчик теж засинає
 #if defined(BOARD_ULTRA)
-  if (bus == BUS_EXP) for (uint8_t p : {SDA_P, SCL_P}) pinMode(p, INPUT);
+  if (bus == BUS_EXP) for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); }
 #endif
   bus = BUS_NO;
 }
@@ -186,14 +186,14 @@ static int pnCmd(const uint8_t* c, uint8_t n, uint8_t* b, int cap, uint32_t ms =
 static bool gotTag(const uint8_t* b, int n, bool& type2) { if (n < 6 || !b[0]) return false; type2 = b[4] == 0x00; return true; }   // SAK 0 — мітка без паролів
 bool nfcBegin() {
   if (bus != BUS_NO) return false;                          // ті самі піни зайняв гіроскоп
-  for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT_PULLUP); digitalWrite(p, HIGH); pinMode(p, OUTPUT_OPEN_DRAIN | INPUT | PULLUP); }
+  for (uint8_t p : {SDA_P, SCL_P}) { audioLend(p, true); pinMode(p, INPUT_PULLUP); digitalWrite(p, HIGH); pinMode(p, OUTPUT_OPEN_DRAIN | INPUT | PULLUP); }
   uint8_t b[8]; const uint8_t ver[] = {0x02}, sam[] = {0x14, 1, 0x14, 1}, retry[] = {0x32, 5, 0xFF, 1, 2}; bool ok = false;
   for (int i = 0; i < 3 && !ok; i++) { ok = pnCmd(sam, 4, b, 8) >= 0 && pnCmd(ver, 1, b, 8) >= 4 && b[0] == 0x32; if (!ok) delay(5); }   // перша команда після сну може загубитись
   if (ok) pnCmd(retry, 5, b, 8);                            // не чекати мітку вічно
-  if (!ok) for (uint8_t p : {SDA_P, SCL_P}) pinMode(p, INPUT);
+  if (!ok) for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); }
   asked = false; nfcT = 0; return nfcOn = ok;
 }
-void nfcEnd() { if (!nfcOn) return; const uint8_t sleep[] = {0x16, 0x20}; uint8_t b[4]; pnCmd(sleep, 2, b, 4, 20); for (uint8_t p : {SDA_P, SCL_P}) pinMode(p, INPUT); nfcOn = asked = false; }
+void nfcEnd() { if (!nfcOn) return; const uint8_t sleep[] = {0x16, 0x20}; uint8_t b[4]; pnCmd(sleep, 2, b, 4, 20); for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); } nfcOn = asked = false; }
 static const uint8_t FIND[] = {0x4A, 1, 0};
 static bool pollStep(bool& has, bool& type2) {              // запитали — і малюємо далі, відповідь заберемо потім
   if (!asked) { if (millis() - nfcT < 200) return false; nfcT = millis(); if (!pnSend(FIND, 3)) { has = false; return true; } asked = true; return false; }

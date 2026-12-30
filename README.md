@@ -19,7 +19,7 @@
 |---|---|
 | 🎮 **Ігри** | Snake (5 режимів), Pong, Invaders з босами, Arkanoid на 20 рівнів, Flappy, Tanks, Hopper, Blocks, 2048. Швидкість однакова за будь-якого FPS |
 | 📡 **Удвох** | Pong, Flappy і Tanks між двома приставками напряму (ESP-NOW), без роутера |
-| 🕹️ **Arduboy** | ігри `.hex` на справжньому ATmega32U4 з паузою: можна вийти й продовжити з того самого місця |
+| 🕹️ **Arduboy** | понад 300 ігор прямо з інтернету (Get games), на справжньому ATmega32U4 з паузою: можна вийти й продовжити з того самого місця |
 | 🧩 **Власні програми** | один файл `.vap` на Lua: назва, іконка, дозволи, код. Пиши просто в браузері телефона й запускай по Wi-Fi |
 | 🤖 **ШІ** | чат без ключа, а також Gemini, ChatGPT, DeepSeek, Llama, Mistral, Qwen з безкоштовним ключем і Claude з платним. На Ultra помічник сам пише програму, перевіряє й запускає її, виправляє помилки й лише тоді пропонує встановити; змінює готові програми, малює картинки, складає мелодії, розуміє знімки екрана й фото, виконує команди — з твого дозволу |
 | 🌍 **Інтернет** | погода, курси НБУ, Вікіпедія, перекладач, крипта, політ МКС наживо |
@@ -109,6 +109,6 @@ docs/                посібник, розпіновка, формати фа
 
 Задумано, намальовано і зібрано **voltimeter**. Hopper портовано з гри OBONO для Arduboy, титульний малюнок Snake —
 з MissSnake. Бібліотеки: U8g2, NimBLE-Arduino, IRremoteESP8266, ArduinoJson, Adafruit NeoPixel, RF24, QRCode, Lua.
-Дані: Open-Meteo, НБУ, Вікіпедія, MyMemory, CoinGecko, Where the ISS at?, Natural Earth, FrequencyWords (CC BY-SA 4.0).
+Дані: Open-Meteo, НБУ, Вікіпедія, MyMemory, CoinGecko, Where the ISS at?, Natural Earth, FrequencyWords (CC BY-SA 4.0). Каталог ігор — ArduboyCollection.
 
 Ліцензія — [MIT](LICENSE); портовані ігри Arduboy — за ліцензіями їхніх авторів.

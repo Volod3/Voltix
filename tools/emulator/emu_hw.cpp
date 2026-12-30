@@ -19,6 +19,7 @@ AudioOut audioOutput() { return out; }
 void audioSetPins(uint8_t, uint8_t) {}
 void audioReclaimPins() {}
 void audioPinsHold(bool) {}
+void audioLend(uint8_t, bool) {} bool audioPinLent() { return false; }
 static void push(uint16_t f, uint16_t ms) {
   std::lock_guard<std::mutex> l(nm);
   uint32_t now = millis();
@@ -141,11 +142,15 @@ InetStatus inetStatus(InetJob j) {
   }
   return ist[j];
 }
-static std::string webUrl;
+static std::string webUrl; volatile uint32_t inetGot = 0;
 String urlEncode(const char* s) { return String(s); }
-bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j == IJ_WEB) webUrl = u; inetRequest(j); return true; }
+bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j != IJ_APP) webUrl = u; if (j == IJ_SHOP) inetGot = 21000; inetRequest(j); return true; }
 const char* inetBody(InetJob j) {
   if (j == IJ_APP) return "{\"demo\": 1}";
+  if (j == IJ_SHOP) {
+    static std::string b; if (webUrl.find("arduboy.txt") == std::string::npos) return ":100000000C9434000C9446000C9446000C9446006A\n:100010000C9446000C9446000C9446000C94460048\n:100020000C9446000C9446000C9446000C94460038\n:00000001FF\n";
+    if (b.empty()) if (FILE* f = fopen("../../docs/arduboy.txt", "rb")) { char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, f)) > 0) b.append(t, n); fclose(f); } return b.c_str();
+  }
   if (webUrl.find("wikipedia") != std::string::npos) return "{\"query\":{\"pages\":[{\"title\":\"Космос\",\"extract\":\"Ко́смос (дав.-гр. κόσμος — «упорядкованість») — відносно порожні ділянки Всесвіту, які лежать поза межами атмосфер небесних тіл.\\nУ космосі надзвичайно низька щільність речовини, переважно водню.\"}]}}";
   if (webUrl.find("mymemory") != std::string::npos) return "{\"responseData\":{\"translatedText\":\"\\u0414\\u043e\\u0431\\u0440\\u043e\\u0433\\u043e \\u0440\\u0430\\u043d\\u043a\\u0443, \\u0434\\u0440\\u0443\\u0436\\u0435!\"}}";
   if (webUrl.find("coingecko") != std::string::npos) return "{\"bitcoin\":{\"usd\":47980,\"usd_24h_change\":-1.82},\"ethereum\":{\"usd\":1537.7,\"usd_24h_change\":2.16},\"the-open-network\":{\"usd\":0.674201,\"usd_24h_change\":-4.98},\"solana\":{\"usd\":59.12,\"usd_24h_change\":-1.38},\"dogecoin\":{\"usd\":0.04590739,\"usd_24h_change\":0.4},\"monero\":{\"usd\":394.85,\"usd_24h_change\":0.9}}";

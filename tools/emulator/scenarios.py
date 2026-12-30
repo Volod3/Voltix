@@ -184,11 +184,17 @@ SCENARIOS = [
   ("toys", [] if os.environ.get("BOARD") == "wroom" else other("Toys") + [("shot", "list")] + sum([[("key", "a"), ("wait", 2500), ("shot", n), ("key", "a"), ("wait", 700), ("shot", n + "_a"), ("key", "b"), ("wait", 300), ("key", "down"), ("wait", 200)]
             for n in ("matrix", "fireworks", "donut", "aquarium", "ball", "cookie", "fire", "plasma", "life", "sketch")], [])),
   ("media", [] if os.environ.get("BOARD") == "wroom" else [("file", "/1 media/" + n, open(os.path.join(_MEDIA, n), "rb").read()) for n in sorted(os.listdir(_MEDIA))]
-            + other("Files") + [("shot", "files"), ("key", "a"), ("wait", 600), ("shot", "list")]
+            + other("Files") + [("shot", "files"), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "list")]
             + sum([[("key", "a"), ("wait", 900), ("shot", n.split(".")[0]), ("wait", 700), ("shot", n.split(".")[0] + "2"), ("key", "b"), ("wait", 400), ("key", "down"), ("wait", 200)] for n in sorted(os.listdir(_MEDIA))], [])),
   ("aiedit", [] if os.environ.get("BOARD") == "wroom" else [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + _ask("catch game") + [("wait", 15000), ("shot", "install"), ("key", "right"), ("key", "a"), ("wait", 1500), ("shot", "game"), ("key", "b"), ("wait", 900)]
             + other("AI chat") + _ask("make it faster") + [("wait", 2000), ("shot", "editing"), ("wait", 8000), ("shot", "update"), ("key", "right"), ("key", "a"), ("wait", 1500), ("shot", "game2"), ("key", "b"), ("wait", 900)]
             + other("My apps") + [("hold", "a", 900), ("wait", 500), ("shot", "menu")] + [("key", "down")] * 7 + [("wait", 300), ("shot", "menu_end")]),
   ("aidraw", [] if os.environ.get("BOARD") == "wroom" else [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + _ask("draw a cat") + [("wait", 3500), ("shot", "d1"), ("wait", 6000), ("shot", "d2"), ("wait", 3500), ("shot", "cat"), ("key", "b"), ("wait", 800), ("shot", "chat")]
             + _ask("melody please") + [("wait", 5500), ("shot", "m1"), ("wait", 3000), ("shot", "melody"), ("key", "b"), ("wait", 600)]),
+  ("disks", [] if os.environ.get("BOARD") == "wroom" else [("file", "/int/note.txt", "hi")] + other("Files") + [("shot", "files"), ("key", "a"), ("wait", 500), ("shot", "int"), ("key", "b"), ("wait", 400), ("key", "left"), ("wait", 700), ("shot", "disks"),
+             ("key", "down"), ("key", "down"), ("wait", 300), ("shot", "sd"), ("key", "a"), ("wait", 300), ("shot", "wires"), ("key", "b"), ("key", "b"), ("wait", 400)]),
+  ("shop", [] if os.environ.get("BOARD") == "wroom" else game(0) + [("wait", 500), ("shot", "empty"), ("key", "a"), ("wait", 700), ("shot", "no_wifi"), ("key", "b"), ("set", "wifi", 1), ("wait", 2500)] + game(0) + [("wait", 500), ("key", "a"), ("wait", 2500), ("shot", "shop"), ("key", "a"), ("wait", 500), ("shot", "find"),
+             ("type", "tet"), ("wait", 600), ("shot", "found"), ("key", "b"), ("wait", 500), ("key", "down"), ("key", "a"), ("wait", 800), ("shot", "random"), ("key", "b"), ("wait", 400), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "list"), ("key", "a"), ("wait", 600), ("shot", "game"),
+             ("key", "a"), ("wait", 300), ("shot", "loading"), ("wait", 3500), ("shot", "ready"), ("key", "b"), ("key", "b"), ("key", "b"), ("wait", 600), ("shot", "mine")]),
+  ("led_strip", tool("LED strip") + [("key", "down")] + [("key", "right", 120)] * 16 + [("wait", 900), ("shot", "test"), ("wait", 900), ("shot", "test2"), ("key", "down"), ("key", "down"), ("key", "right"), ("wait", 300), ("shot", "pin"), ("key", "down"), ("key", "right"), ("wait", 300), ("shot", "colors")]),
 ]

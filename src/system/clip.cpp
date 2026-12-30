@@ -1,6 +1,7 @@
 // GameOS — буфер обміну (опис — clip.h)
 #include "../voltix.h"
 #include "clip.h"
+#include "disks.h"
 
 static String text_, file_; static bool move_ = false;
 void clipSetText(const char* s) { text_ = s; }
@@ -38,7 +39,7 @@ static bool copyOne(const char* from, const char* to, int depth) {
   if (b) b.close(); free(buf); if (!ok || stopped) LittleFS.remove(to); return ok && !stopped;
 }
 bool fileCopy(const char* from, const char* to) {
-  total = treeSize(from, 0); done = 0; stopped = false; if (fsFreeCached() < total + 8192) return false;
+  total = treeSize(from, 0); done = 0; stopped = false; if (diskFreeFor(to) < total + 8192) return false;
   bool ok = copyOne(from, to, 0); fsInvalidate(); return ok;
 }
 // Видалити файл або теку з усім умістом. Великі теки показують поступ, B — зупинити; сторожовий таймер не спрацює.
@@ -56,7 +57,7 @@ static bool delTree(const char* p, int depth) {
   }
   return dir ? LittleFS.rmdir(p) : LittleFS.remove(p);
 }
-bool fileDelete(const char* p) { if (!p || !strcmp(p, "/")) return false; stopped = false; delN = 0; delT = millis(); bool ok = delTree(p, 0); fsInvalidate(); return ok; }
+bool fileDelete(const char* p) { if (!p || !strcmp(p, "/") || isDiskRoot(p)) return false; stopped = false; delN = 0; delT = millis(); bool ok = delTree(p, 0); fsInvalidate(); return ok; }
 uint32_t fileTreeSize(const char* p) { return treeSize(p, 0); }
 bool clipPasteFile(const char* folder) {
   if (!file_.length() || !LittleFS.exists(file_.c_str())) { uiToast("Nothing to paste", ICON_FOLDER); audioEvent(SND_ERROR); file_ = ""; return false; }
@@ -66,8 +67,8 @@ bool clipPasteFile(const char* folder) {
   const char* e = strrchr(nm, '.'); String base = e ? String(nm).substring(0, e - nm) : String(nm), ext = e ? String(e) : String("");
   for (int i = 2; LittleFS.exists(to.c_str()) && i < 100; i++) to = dir + base + " " + i + ext;
   const char* tn = strrchr(to.c_str(), '/') + 1; if (strlen(tn) >= FS_NAME || to.length() >= FS_PATH) { uiToast("Name is too long", ICON_FOLDER); audioEvent(SND_ERROR); return false; }
-  bool ok = move_ ? LittleFS.rename(file_.c_str(), to.c_str()) : fileCopy(file_.c_str(), to.c_str()); fsInvalidate(); keyConsumeAll();
-  uiToast(ok ? (move_ ? "Moved" : "Copied") : stopped ? "Stopped" : fsFreeCached() < total + 8192 ? "Not enough space" : "Can't copy", ok ? ICON_CHECK : ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR);
+  bool ok = move_ ? fileMove(file_.c_str(), to.c_str()) : fileCopy(file_.c_str(), to.c_str()); fsInvalidate(); keyConsumeAll();
+  uiToast(ok ? (move_ ? "Moved" : "Copied") : stopped ? "Stopped" : diskFreeFor(to.c_str()) < total + 8192 ? "Not enough space" : "Can't copy", ok ? ICON_CHECK : ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR);
   if (ok && move_) file_ = ""; return ok;
 }
 

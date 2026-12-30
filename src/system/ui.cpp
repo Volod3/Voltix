@@ -329,11 +329,10 @@ static const uint8_t ST_BT[] PROGMEM   = {0x06, 0x0a, 0x13, 0x0e, 0x06, 0x0e, 0x
 static const uint8_t ST_AP[] PROGMEM   = {0x22, 0x49, 0x55, 0x49, 0x22, 0x08};   // 7×6
 
 // Батарейка: заокруглений корпус, усередині рідина з хвилькою. Заряджається — рівень переливається і видно блискавку;
-// велике навантаження — корпус тремтить; майже порожня — блимає.
+// майже порожня — блимає. Сама батарейка завжди стоїть на місці.
 void uiBattery(int x, int y, int w, int h) {
   const PowerInfo& pi = powerInfo(); uint32_t now = millis(); int pct = getBatteryPercent();
-  bool chg = pi.state == PWR_CHARGING, hog = pi.meter && pi.state == PWR_BATTERY && pi.mAavg > 200;
-  if (hog && vs.animSpeed != 3) x += (now / 60) % 12 < 6 ? (now / 60) & 1 : 0;
+  bool chg = pi.state == PWR_CHARGING;
   int bw = w - 2, iw = bw - 4, ih = h - 4; uint8_t col = u8g2.getDrawColor();
   u8g2.drawRFrame(x, y, bw, h, 2); u8g2.drawVLine(x + bw, y + h / 2 - 1, 3);
   float lv = pct / 100.0f * iw; if (chg) lv += (iw - lv) * ((now / 40) % 40) / 40.0f;
@@ -523,9 +522,7 @@ void uiSpinner(int cx, int cy, int r) {
 void uiCenterFit(int cx, int y, const char* s, int maxW) { int w = uiUTF8Width(s); if (w > maxW) uiTextFit(cx - maxW / 2, y, s, maxW); else uiDrawUTF8(cx - w / 2, y, s); }
 void uiCenterStr(int y, const char* s) { uiCenterFit(64, y, s, 128); }
 
-static int rowCut = 0;                             // ліворуч від списку стоїть лічильник кадрів: рядкам на стільки тісніше
 void uiTextFit(int x, int y, const char* s, int maxW) {
-  maxW -= rowCut;
   if (maxW <= 0) return;
   if (uiUTF8Width(s) <= maxW) { uiDrawUTF8(x, y, s); return; }
   char b[96]; strlcpy(b, s, sizeof(b));
@@ -553,10 +550,10 @@ static int clipT = 0, clipB = 64;                  // межі списку, щ�
 void uiTextRow(int x, int y, const char* s, int maxW, bool sel) {
   static uint32_t t0 = 0; static uint32_t key = 0;
   int w = uiUTF8Width(s);
-  if (!sel || w <= maxW - rowCut || vs.animSpeed == 3) { uiTextFit(x, y, s, maxW); return; }
+  if (!sel || w <= maxW || vs.animSpeed == 3) { uiTextFit(x, y, s, maxW); return; }
   uint32_t h = 2166136261u; for (const char* p = s; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
   if (h != key) { key = h; t0 = millis(); }
-  maxW -= rowCut; int extra = w - maxW; uint32_t go = extra * 28, pause = 900, e = (millis() - t0) % (2 * (go + pause));
+  int extra = w - maxW; uint32_t go = extra * 28, pause = 900, e = (millis() - t0) % (2 * (go + pause));
   float k = e < pause ? 0 : e < pause + go ? (float)(e - pause) / go : e < 2 * pause + go ? 1 : 1 - (float)(e - 2 * pause - go) / go;
   u8g2.setClipWindow(x, clipT, x + maxW, clipB);
   uiDrawUTF8(x - (int)roundf(extra * easeInOutQuad(k)), y, s);
@@ -571,15 +568,6 @@ bool uiListInput(UiList& l) {
   if (keyRepeat(BTN_DOWN)) { if (l.idx < l.count - 1) l.idx++; else if (l.wrap && keyPressed(BTN_DOWN)) l.idx = 0; }
   if (l.idx != old) { audioEvent(SND_NAV); return true; }
   return false;
-}
-
-// Увесь список стоїть на dx правіше (там лічильник кадрів): рядок посувається до першого широкого проміжку, числа й перемикачі праворуч — на місці
-static const int FPS_W = 12;                      // місце лічильника кадрів у кутку
-static void rowAside(int y0, int y1, int dx, int right) {
-  y0 = max(y0, clipT); if (dx <= 0 || y1 < y0) return; uint8_t* b = u8g2.getBufferPtr(); uint8_t m[8]; for (int p = 0; p < 8; p++) { m[p] = 0; for (int r = 0; r < 8; r++) if (p * 8 + r >= y0 && p * 8 + r <= y1) m[p] |= 1 << r; }
-  int end = 0, gap = 0; for (int x = 0; x < 122 && gap < dx + 3; x++) { uint8_t v = 0; for (int p = y0 >> 3; p <= y1 >> 3; p++) v |= b[p * 128 + x] & m[p]; if (v) { gap = 0; end = x + 1; } else gap++; }
-  if (gap < dx + 3) end = right - dx;
-  for (int p = y0 >> 3; p <= y1 >> 3; p++) { uint8_t* r = b + p * 128; for (int x = end + dx - 1; x >= 0; x--) r[x] = (r[x] & ~m[p]) | (x >= dx ? r[x - dx] & m[p] : 0); }
 }
 
 void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
@@ -609,7 +597,6 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   bool outline = vs.cursorStyle == 1;           // Settings → Display → Cursor style
   int first = max(0, (int)floorf(l.scroll));
   // 1) усі рядки малюються однаково (білим по чорному) — ніяких «вибраних» кольорів посеред руху
-  const int dx = vs.showFps && l.top + areaH > 58 && !menuDraw && !kbShown() ? FPS_W : 0; rowCut = dx ? dx + 4 : 0;
   for (int i = first; i < l.count && i <= first + vis; i++) {
     int y = l.top + (int)roundf((i - l.scroll) * l.rowH);
     if (y >= l.top + areaH || y + l.rowH <= l.top) continue;
@@ -618,13 +605,11 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
     drawItem(i, y, sel, ctx);
     u8g2.setDrawColor(1);
   }
-  rowCut = 0;      // посуваємо, коли намальовано вже все: значок, що підстрибує, залазить і на сусідній рядок
-  if (dx) for (int i = first; i < l.count && i <= first + vis; i++) { int y = l.top + (int)roundf((i - l.scroll) * l.rowH); if (y < l.top + areaH && y + l.rowH > l.top) rowAside(y, min(63, y + l.rowH - 1), dx, right); }
   // 2) курсор — XOR поверх рядків: інвертує рівно те, що під ним (значок, текст, перемикач),
   //    тому між рядками, під час руху і біля значків нічого не «з'їжджає» і не зникає
   u8g2.setDrawColor(2);
-  if (outline) u8g2.drawRFrame(dx, cy, right - dx, l.rowH, 3);
-  else uiXorBox(dx, cy, right - dx, l.rowH, 2);
+  if (outline) u8g2.drawRFrame(0, cy, right, l.rowH, 3);
+  else uiXorBox(0, cy, right, l.rowH, 2);
   u8g2.setDrawColor(1);
   // поява: рядки «відкриваються» зліва направо один за одним
   if (!l.t0 || navJustEntered()) l.t0 = millis();
@@ -813,34 +798,15 @@ void uiHogDraw() {
   u8g2.setDrawColor(1);
 }
 
-// Частота кадрів — у лівому нижньому кутку. Підказка, що там стоїть («A: play»), на час показу відсувається вправо, а не ховається під цифрами;
-// у грі, де все на своїх місцях, цифри просто лягають зверху. Рядок потім повертається, як був: екран далі малює поверх свого кадру.
-bool modeIsGame();
+// Частота кадрів — цифри в лівому нижньому кутку просто поверх картинки: вони нічого не зсувають і не змінюють.
+// Рядок потім повертається, як був: екран далі малює поверх свого кадру.
 static uint8_t fpsRow[128]; static bool fpsDrawn = false;
 static void drawFps() {
   static const uint8_t D[10][5] = {{7,5,5,5,7},{2,3,2,2,7},{7,4,7,1,7},{7,4,6,4,7},{5,5,7,4,4},{7,1,7,4,7},{7,1,7,5,7},{7,4,4,2,2},{7,5,7,5,7},{7,5,7,4,7}};
   if (kbShown()) return;                                      // на клавіатурі в цьому кутку клавіша
   uint8_t* row = u8g2.getBufferPtr() + 7 * 128; memcpy(fpsRow, row, 128); fpsDrawn = true;      // нижні 8 рядків: біт 0 — рядок 56, біт 7 — рядок 63
-  char b[6]; int n = snprintf(b, sizeof b, "%u", min(999u, (unsigned)u8g2.fps())); const int W = FPS_W;
-  bool mayMove = !modeIsGame() && currentMode != MODE_APPS && currentMode != MODE_ARDUBOY;
-#if HAS_PSRAM
-  if (currentMode == MODE_TOYS) mayMove = false;
-#endif
-  // слова підказки зсуваються вправо одне за одним, проміжки між ними стискаються; не вміщаються — лишаються на місці
-  uint8_t top = 0, all = 0xFF; for (int x = 0; x < 128; x++) { top |= row[x]; all &= row[x]; }
-  if (mayMove) {
-    int8_t from[24]; int16_t to[24], len[24]; int k = 0; bool ok = true;
-    const uint8_t T = (top & 1) || (all & 2) ? 0xFC : 0xFE, lead = row[0] & (uint8_t)~T;      // підказка — рядки 57…63; над нею буває суцільна лінія
-    for (int x = 0; x < 128 && ok;) {
-      if (!(row[x] & T)) { x++; continue; }
-      int e = x, z = 0; for (int q = x; q < 128 && z < 5; q++) { if (row[q] & T) { e = q; z = 0; } else z++; }
-      if (k == 24) { ok = false; break; } from[k] = x; len[k] = e - x + 1; to[k] = max(x, k ? to[k - 1] + len[k - 1] + 4 : W); k++; x = e + 1;
-    }
-    ok = ok && k && from[0] < W && to[k - 1] + len[k - 1] <= 128;
-    for (int x = 0; x < (k ? from[k - 1] + len[k - 1] : 0) && ok; x++) if ((row[x] & (uint8_t)~T) != lead) ok = false;      // це не підказка, а низ чогось вищого: не розривати
-    if (ok) { for (int x = 0; x < 128; x++) row[x] &= (uint8_t)~T; for (int q = 0; q < k; q++) for (int x = 0; x < len[q]; x++) row[to[q] + x] |= fpsRow[from[q] + x] & T; }
-  }
-  for (int x = 0; x <= n * 4; x++) row[x] &= all & 2 ? 0x03 : 0x01;
+  char b[6]; int n = snprintf(b, sizeof b, "%u", min(999u, (unsigned)u8g2.fps()));
+  for (int x = 0; x <= n * 4; x++) row[x] &= 0x01;
   for (int i = 0; i < n; i++) for (int r = 0; r < 5; r++) for (int c = 0; c < 3; c++) if (D[b[i] - '0'][r] >> c & 1) row[i * 4 + c] |= 4 << r;
 }
 void uiOverlayUndo() { if (fpsDrawn) { memcpy(u8g2.getBufferPtr() + 7 * 128, fpsRow, 128); fpsDrawn = false; } }

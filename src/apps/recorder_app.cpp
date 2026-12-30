@@ -42,11 +42,12 @@ static void sampleCb(void*) {
   if (n != rTail) { ring[rHead] = toSample(analogRead(PIN_MIC_DEFAULT)); rHead = n; }
 }
 static void samplerStart() {
+  audioLend(PIN_MIC_DEFAULT, true);
   analogReadResolution(12);
   if (!tmr) { esp_timer_create_args_t a = {}; a.callback = sampleCb; a.name = "mic"; esp_timer_create(&a, &tmr); }
   esp_timer_start_periodic(tmr, 1000000 / RATE);
 }
-static void samplerStop() { if (tmr) esp_timer_stop(tmr); }
+static void samplerStop() { if (tmr) esp_timer_stop(tmr); audioLend(PIN_MIC_DEFAULT, false); }
 #else
 // Емулятор: «голос» — синусоїди, що змінюються
 static uint32_t emuT = 0;
@@ -91,9 +92,10 @@ bool micPresent() {
   const char* e = getenv("EMU_MOD"); return !e || strstr(e, "mic");
 #elif defined(BOARD_ULTRA)
   if (recOn) return true;
-  analogRead(PIN_MIC_DEFAULT); gpio_pulldown_en((gpio_num_t)PIN_MIC_DEFAULT); delay(4);
+  { extern bool expDiskOn(); if (expDiskOn()) return false; }             // EXP1 зайнятий картою пам'яті
+  audioLend(PIN_MIC_DEFAULT, true); analogRead(PIN_MIC_DEFAULT); gpio_pulldown_en((gpio_num_t)PIN_MIC_DEFAULT); delay(4);
   int lo = 4095, sum = 0; for (int i = 0; i < 16; i++) { int v = analogRead(PIN_MIC_DEFAULT); lo = min(lo, v); sum += v; delayMicroseconds(200); }
-  gpio_pulldown_dis((gpio_num_t)PIN_MIC_DEFAULT);
+  gpio_pulldown_dis((gpio_num_t)PIN_MIC_DEFAULT); audioLend(PIN_MIC_DEFAULT, false);
   return lo > 350 && sum / 16 < 3600;
 #else
   return true;

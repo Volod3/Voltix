@@ -72,6 +72,12 @@ uint8_t audioLevel();
 uint16_t audioCurrentFreq();
 void audioWavStop();
 void audioReclaimPins();
+void audioLend(uint8_t pin, bool on);        // інструмент бере пін собі / повертає; якщо це пін буззера — звук мовчить
+bool audioPinLent();
+bool audioLentAny();          // хоч один пін EXP зараз в інструмента
+void audioBootHum(float k);  // вступ: гул, що плавно росте (0…1); <0 — замовкнути
+void audioBootHit();         // удар і розсип іскор
+void audioBootLogo();        // фінал, коли зібралась назва
 int  audioQueued();          // нот у черзі (щоб не накопичувати звук навігації)   // після старих інструментів, що самі чіпали LEDC буззера
 
 // Тривала нота без автозупинки (для ігор, де звук триває кадр) — 0 = тиша

@@ -11,14 +11,14 @@
 #include "driver/ledc.h"
 #include <math.h>
 
-// ── Температура чіпа — кешується, оновлюється раз на 10с без delay() ─────────
+// ── Температура чіпа — датчик у самому кристалі, раз на секунду ─────────
 static float _chipTempCached = 0.0f;
 static unsigned long _chipTempLastMs = 0;
 
 static void updateChipTemp() {
   unsigned long now = millis();
-  if (_chipTempCached == 0.0f || now - _chipTempLastMs >= 10000UL) {
-    _chipTempCached = temperatureRead();
+  if (_chipTempCached == 0.0f || now - _chipTempLastMs >= 1000UL) {
+    float v = temperatureRead(); if (v > -30 && v < 130) _chipTempCached = _chipTempCached == 0.0f ? v : _chipTempCached + (v - _chipTempCached) * 0.35f;   // датчик тремтить на пів градуса
     _chipTempLastMs = now;
   }
 }
@@ -957,7 +957,7 @@ static bool  diagNeoOk   = false;  // WS2812 NeoPixel
 #define SS_MIN_BRIGHT    4       // мінімальна яскравість дисплею
 // ═══════════════════════════════════════════════════════════════════════════
 
-static unsigned long ssLastActivity = 0; // час останнього натискання
+unsigned long ssLastActivity = 0; // час останнього натискання
 static bool ssActive = false;            // скрінсейвер активний
 static bool ssWakeDebounce = false;      // блокування після пробудження
 
@@ -1550,6 +1550,9 @@ void setup() {
 
  // ── LittleFS — ініціалізуємо ДО serialDiagnostics() ────────────────────────
  diagLfsOk = boardDiskBegin();
+#if HAS_PSRAM
+ { extern void disksBegin(); disksBegin(); }          // внутрішній диск /int, карта пам'яті /sd
+#endif
  fsInvalidate(); fsUsedCached();   // скільки зайнято — рахується у фоні, поки йде заставка
  crashCheckOnBoot();   // попередній запуск упав? — запис у /logs/crash.log
 
@@ -1946,7 +1949,7 @@ void systemLoop() {
  jankMark("network");
  bhLoop();           // Bluetooth-клавіатура / миша → кнопки
  jankMark("bluetooth");
- powerLoop(); jankMark("power");
+ powerLoop(); { extern void railLoop(); railLoop(); } jankMark("power");
  settingsLoop(); jankMark("saving settings");
  usbConsoleLoop();   // керування з ПК по USB
  jankMark(nullptr);

@@ -53,7 +53,7 @@ struct VoltixSettings {
   uint8_t ssStyle    = 0;     // заставка: 0 логотип, що літає, 1 чорний екран
   bool    batPercent = true;  // відсоток батареї в рядку стану
   // ── v5.0 ──
-  uint16_t batCap    = 1000;  // місткість акумулятора, мА·год (Ultra вчиться сама)
+  uint16_t batCap    = 360;   // місткість акумулятора, мА·год (Ultra уточнює сама)
   bool    batCapKnown = false; // місткість уже виміряна (або введена вручну)
   uint8_t padMode    = 0;     // Arduboy: 0 — справжній чип Pro Micro, 1 — емулятор
   bool    btOnBoot   = false; // вмикати Bluetooth при старті
@@ -71,6 +71,11 @@ struct VoltixSettings {
   bool    hogWarn    = true;  // «Are you crazy?» — коли споживання понад 200 мА
   bool    aiAgent    = true;  // ШІ може писати програми й виконувати команди (питає дозволу)
   char    rootPass[24] = "";  // пароль sudo; порожньо — лише підтвердження
+  // ── v5, грудень 2026 ──
+  uint16_t v33Half   = 0;     // лінія 3.3 В: скільки мВ показує вільний пін, коли на лінії рівно 3.30 (0 — ще не мірялось)
+  uint8_t stripPin   = HAS_PSRAM ? 3 : 1;     // LED-стрічка / зовнішній світлодіод: номер у списку пінів інструмента
+  bool    expDisk    = false; // минулого разу на EXP була карта пам'яті — шукати її вже при старті
+  uint8_t stripOrder = 0;     // порядок кольорів: 0 GRB, 1 RGB, 2 BRG
 };
 
 extern VoltixSettings vs;

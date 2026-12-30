@@ -230,13 +230,15 @@ void powerLoop() {
   if (st == PWR_PLUGGED && ocv > 4.08f) want = 100;                     // зарядка закінчилась
   if (pw.percent < 0) pw.percent = want;
   else if (now - pctT > 4000 && abs(want - pw.percent) >= (((want > pw.percent) == (st == PWR_BATTERY)) ? 4 : 1)) { pctT = now; pw.percent += want > pw.percent ? 1 : -1; }
-  // місткість вчиться сама: скільки мА·год пішло на кожні 25% розряду
-  if (st == PWR_BATTERY) {
-    if (anchorPct < 0) { anchorPct = pw.percent; anchorMah = pw.mAhUsed; }
-    else if (anchorPct - pw.percent >= 25) {
-      float cap = (pw.mAhUsed - anchorMah) / ((anchorPct - pw.percent) / 100.0f);
-      if (cap > 150 && cap < 8000) { vs.batCap = vs.batCapKnown ? (uint16_t)((vs.batCap + cap) / 2) : (uint16_t)cap; vs.batCapKnown = true; settingsSave(); }
-      anchorPct = pw.percent; anchorMah = pw.mAhUsed;
+  // Місткість вчиться сама: скільки мА·год пішло на кожен відсоток. Перша оцінка — вже після 8 % розряду, далі щокожні 4 %
+  // від тієї самої точки: що довший відрізок, то точніше і то більше їй віри. Точка відліку — хвилина після зняття з кабелю, коли напруга заспокоїлась.
+  static uint32_t batT = 0; static float anchorCap = 0; static int nextSpan = 8;
+  if (st != PWR_BATTERY) batT = 0; else if (!batT) batT = uiStamp();
+  if (batT && now - batT > 60000) {
+    if (anchorPct < 0) { anchorPct = pw.percent; anchorMah = pw.mAhUsed; anchorCap = vs.batCap; nextSpan = 8; }
+    else if (anchorPct - pw.percent >= nextSpan) {
+      const float span = anchorPct - pw.percent, cap = (pw.mAhUsed - anchorMah) / (span / 100); nextSpan = (int)span + 4;
+      if (cap > 60 && cap < 8000) { const float k = min(0.9f, span / 50); vs.batCap = (uint16_t)constrain(anchorCap + (cap - anchorCap) * k, 100.0f, 9999.0f); if (span >= 25) vs.batCapKnown = true; settingsSave(); }
     }
   }
   if (st == PWR_BATTERY && pw.mAavg > 5) pw.minutes = (int)(vs.batCap * pw.percent / 100.0f / pw.mAavg * 60);
@@ -250,4 +252,42 @@ void powerLoop() {
   static uint32_t t = 0; if (t && millis() - t < 500) return; t = millis();
   pw.volts = readBattery(); pw.percent = getBatteryPercent(); pw.state = batteryChargingByTrend() ? PWR_CHARGING : PWR_BATTERY;
 }
+#endif
+
+// ── Лінія 3.3 В ──────────────────────────────────────────────────────────────
+// Обидва внутрішні резистори GPIO3 (він нікуди не під'єднаний) ділять живлення навпіл. Резистори неоднакові на кілька відсотків,
+// тому перший вимір вважаємо за 3.30 В, а далі видно просадки; точне число з мультиметра задає команда «sensors 3.31».
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+#include <driver/adc.h>
+#include <driver/rtc_io.h>
+#include <esp_adc_cal.h>
+#endif
+static float railV = 0, railLo = 0;
+float railVolts() { return railV; }
+float railMin() { return railLo; }
+float railHalfMv();
+#if defined(BOARD_ULTRA)
+static float railHalf = 0; float railHalfMv() { return railHalf; }
+bool railCalibrate(float real) { if (railHalf < 1000 || real < 3 || real > 3.6f) return false; vs.v33Half = (uint16_t)lroundf(railHalf * 3.3f / real); railV = railLo = real; settingsSave(); return true; }
+static float railRead() {
+#if defined(GAMEOS_EMU)
+  return 1650 + 6 * sinf(millis() / 900.0f);
+#else
+  // Не analogRead(): він щоразу вимикає підтяжки. Канал налаштовуємо один раз, резистори — після нього
+  static esp_adc_cal_characteristics_t cal; static bool ready = false; const gpio_num_t P = GPIO_NUM_3;
+  if (!ready) { ready = true; adc1_config_width(ADC_WIDTH_BIT_12); adc1_config_channel_atten(ADC1_CHANNEL_2, ADC_ATTEN_DB_11); esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 1100, &cal); }
+  rtc_gpio_pullup_en(P); rtc_gpio_pulldown_en(P); delayMicroseconds(80);
+  uint32_t s = 0; for (int i = 0; i < 32; i++) s += adc1_get_raw(ADC1_CHANNEL_2);
+  rtc_gpio_pullup_dis(P); return esp_adc_cal_raw_to_voltage(s / 32, &cal);              // між вимірами резистори не їдять струм
+#endif
+}
+void railLoop() {
+  static uint32_t t = 0; if (millis() < 4000 || (t && millis() - t < 1000)) return; t = millis();
+  const float h = railRead(); railHalf = railHalf ? railHalf + (h - railHalf) * 0.4f : h; if (h < 1200 || h > 2100) { railV = 0; return; }              // пін чимось зайнятий — не вигадувати
+  if (!vs.v33Half && millis() > 9000) { vs.v33Half = (uint16_t)lroundf(railHalf); settingsSave(); }
+  if (vs.v33Half) { railV = railHalf * 3.3f / vs.v33Half; if (!railLo || railV < railLo) railLo = railV; }
+}
+#else
+bool railCalibrate(float) { return false; }
+void railLoop() {}
 #endif

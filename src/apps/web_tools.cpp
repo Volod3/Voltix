@@ -101,7 +101,7 @@ bool webToolRun() {
     for (int i = 0; i < nTrail; i++) u8g2.drawPixel(trail[i][0], trail[i][1]);
     if (xi > 5 && xi < 122) { u8g2.drawBox(xi - 1, yi - 1, 3, 3); u8g2.drawBox(xi - 5, yi - 2, 3, 5); u8g2.drawBox(xi + 3, yi - 2, 3, 5); u8g2.drawHLine(xi - 2, yi, 5); } else u8g2.drawBox(constrain(xi - 1, 0, 125), yi - 1, 3, 3);
     int r = now / 45 % 24; if (r > 6 && xi - r > 0 && xi + r < 127) { u8g2.setClipWindow(0, 12, 128, 58); u8g2.drawCircle(xi, yi, r); u8g2.setMaxClipWindow(); }
-    char b[48]; snprintf(b, sizeof b, "%.1f%c %.1f%c", fabsf(lat), lat < 0 ? 'S' : 'N', fabsf(lon), lon < 0 ? 'W' : 'E'); u8g2.setFont(u8g2_font_4x6_tf); u8g2.setDrawColor(0); u8g2.drawBox(0, 58, 128, 6); u8g2.setDrawColor(1); u8g2.drawStr(vs.showFps ? 15 : 0, 64, b);
+    char b[48]; snprintf(b, sizeof b, "%.1f%c %.1f%c", fabsf(lat), lat < 0 ? 'S' : 'N', fabsf(lon), lon < 0 ? 'W' : 'E'); u8g2.setFont(u8g2_font_4x6_tf); u8g2.setDrawColor(0); u8g2.drawBox(0, 58, 128, 6); u8g2.setDrawColor(1); u8g2.drawStr(0, 64, b);
     snprintf(b, sizeof b, "%d km, %.1f km/s", (int)alt, vel / 3600); u8g2.drawStr(128 - u8g2.getStrWidth(b), 64, b);
   }
   u8g2.sendBuffer(); return true;

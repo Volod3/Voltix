@@ -12,6 +12,7 @@
 #include "../voltix.h"
 #include "clip.h"
 #include "board.h"
+#include "disks.h"
 #include "shell.h"
 #include "pcterm.h"
 #include "net.h"
@@ -33,7 +34,30 @@ void usbFrameStat(float ms) { frameSumMs += ms; frameN++; if (ms > frameMaxMs) f
 // Самописець пригальмовувань: що саме затримало кадр довше ніж на 30 мс (команда jank)
 static struct { uint32_t at; uint16_t ms; uint8_t mode; const char* what; } jk[32]; static uint32_t jkN = 0, jkT = 0;
 void jankMark(const char* what) { uint32_t n = micros(); if (what && n - jkT > (*what == 'w' ? 50000 : 30000)) jk[jkN++ % 32] = {millis(), (uint16_t)min(65535u, (unsigned)((n - jkT) / 1000)), (uint8_t)currentMode, what}; jkT = n; }
-static void jankShow() { for (uint32_t i = jkN > 32 ? jkN - 32 : 0; i < jkN; i++) { auto& j = jk[i % 32]; Serial.printf("%u.%03u s  %4u ms  %s: %s\n", (unsigned)(j.at / 1000), (unsigned)(j.at % 1000), j.ms, modeName((GameMode)j.mode), j.what); } jkN = 0; }
+void jankIntro(uint32_t ms, uint32_t at) { jk[jkN++ % 32] = {at, (uint16_t)ms, (uint8_t)currentMode, "intro"}; }
+// Чи справді пін буззера пищить: грає тон і рахує фронти на самому піні. buz [вихід 0..2] [номер EXP 1..5]
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+#include <soc/gpio_struct.h>
+#include <driver/gpio.h>
+extern uint8_t buzPin, buzVol;
+static void buzTest(const char* a) {
+  int o = -1, e = 0, keep = 0; sscanf(a, "%d %d %d", &o, &e, &keep); static const uint8_t E[5] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5};
+  if (e >= 1 && e <= 5) { buzPin = E[e - 1]; audioSetPins(buzPin, vs.auxPin); } if (o >= 0 && o <= 2) audioSetOutput((AudioOut)o); if (keep) { extern void saveSettings(); vs.audioOut = o; saveSettings(); settingsSave(); }
+  audioStop(); delay(60); audioTone(1000, 400); delay(80);
+  int n = 0; const uint32_t t = micros(); auto rd = [] { return buzPin < 32 ? GPIO.in >> buzPin & 1 : GPIO.in1.data >> (buzPin - 32) & 1; };
+  PIN_INPUT_ENABLE(GPIO_PIN_MUX_REG[buzPin]); bool was = rd(); while (micros() - t < 200000) { bool v = rd(); if (v != was) { n++; was = v; } }
+  Serial.printf("out %d (saved %u), pin %u, aux %u, vol %u, signal %u, driven %u, %d edges in 0.2 s\n", (int)audioOutput(), vs.audioOut, buzPin, vs.auxPin, buzVol, (unsigned)GPIO.func_out_sel_cfg[buzPin].func_sel,
+    (unsigned)(buzPin < 32 ? GPIO.enable >> buzPin & 1 : GPIO.enable1.data >> (buzPin - 32) & 1), n);
+}
+#else
+static void buzTest(const char*) {}
+#endif
+
+static void jankShow() {
+#if DISPLAY_ASYNC
+  { extern uint16_t displayLate[8][2]; extern uint8_t displayLateN; for (int i = 0; i < min<int>(8, displayLateN); i++) Serial.printf("%u.%02u s  screen got a frame %u ms late\n", displayLate[i][0] / 100, displayLate[i][0] % 100, displayLate[i][1]); displayLateN = 0; }
+#endif
+  for (uint32_t i = jkN > 32 ? jkN - 32 : 0; i < jkN; i++) { auto& j = jk[i % 32]; Serial.printf("%u.%03u s  %4u ms  %s: %s\n", (unsigned)(j.at / 1000), (unsigned)(j.at % 1000), j.ms, modeName((GameMode)j.mode), j.what); } jkN = 0; }
 
 static int keyPin(const char* n) {
   static const char* const N[] = {"up", "down", "left", "right", "a", "b"};
@@ -123,7 +147,7 @@ static void selfHttp(char* arg) {
 static void copyFile(char* arg, bool move) {
   char* to = strchr(arg, '|'); if (!to) { Serial.println("cp <from>|<to>"); return; } *to++ = 0;
   if (LittleFS.exists(to)) { Serial.println("already exists"); return; }
-  if (move) { Serial.println(LittleFS.rename(arg, to) ? "moved" : "failed"); fsInvalidate(); return; }
+  if (move) { Serial.println(fileMove(arg, to) ? "moved" : "failed"); fsInvalidate(); return; }
   Serial.println(fileCopy(arg, to) ? "copied" : "failed");
 }
 
@@ -172,6 +196,7 @@ static void run(char* s) {
   }
   else if (!strcmp(s, "home")) { extern void launcherReset(), toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }
   else if (!strcmp(s, "mem")) mem();
+  else if (!strcmp(s, "buz")) buzTest(arg);
   else if (!strcmp(s, "jank")) jankShow();
   else if (!strcmp(s, "eco")) { extern int powerForce; powerForce = *arg ? atoi(arg) : -1; Serial.printf("cpu %u MHz\n", (unsigned)getCpuFrequencyMhz()); }
   else if (!strcmp(s, "apps")) { for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }

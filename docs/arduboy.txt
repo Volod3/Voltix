@@ -1,0 +1,329 @@
+!https://raw.githubusercontent.com/eried/ArduboyCollection/master/
+*Arcade
+1943|Simon Holmes (filmote)|A version of the classic WWII game 1943: The Battle of Midway. Destroy the enemy Zeroes and Bombers. Zeros with solid wings will die on one shot,..|MIT|Arcade/1943/1943.hex|77
+1944|Press Play On Tape (Filmote..|A version of the classic WWII game 1943: The Battle of Midway. Destroy the enemy Zeroes and Bombers. Zeros with solid wings will die on one shot,..|MIT|Arcade/1944/Nineteen44.hex|77
+2PlayersPack|Cedric Martin|5 in 1 Game designed for 2 players|GPL-3.0-or-later|Arcade/2PlayersPack/2PlayersPack.hex|55
+3in1A||||Arcade/3in1A/3in1A.ino.leonardo.hex|77
+3in1B|Daniel Champagne (Electro L.I.B)|3 games in 1 ( tiny bomber - tiny arkanoid - tiny gilbert )|GPL-3.0|Arcade/3in1B/Merge3in1B.ino.leonardo.hex|76
+3in1C|Daniel C (Electro L.I.B)|3 games in 1 (tiny Bert-tiny Bike-tiny Trick)|GPLv3|Arcade/3in1C/3in1C.hex|79
+3in1D|Daniel C (Electro L.I.B)|3 games in 1 (Tiny Ddug-Tiny Plaque-Tiny Tris v2)|GPLv3|Arcade/3in1D/3in1D.hex|79
+3in1E|Daniel C (Electro L.I.B)|(Tiny-Missile - Tiny-Morpion - Tiny-Pipe)|GPLv3|Arcade/3in1E/3in1E.ino.leonardo.hex|77
+3in1F|Daniel C (Electro L.I.B)|3in1F TinySquest TinyDoc TinyArena|GPLv3|Arcade/3in1F/3in1F.ino.hex|79
+APara|leovt|Catch the poor paratroopers before they fall into the shark infested sea.|GPL-3.0|Arcade/APara/APara.hex|37
+Ardu Buggy|NonoNano|Ardu Buggy, inspired by Moon Patrol.|Unlicense|Arcade/Ardu Buggy/Ardu Buggy.hex|52
+Ardu-man|Seth Robinson|Re-live the nostalgic glory of games like Pac-Man and Lock 'n' Chase (with a few less pixels...) right on your Arduboy!|MIT|Arcade/Ardu-man/Ardu-man.hex|63
+Ardu-Whack|zeduckmaster|Whack them all to make the highest score!|GPL-3.0|Arcade/Ardu-Whack/Ardu-Whack.hex|39
+ArduBall|2BarrelShotgun|sort of 1 v 1 basketball game between you and the cpu that is fairly difficult.||Arcade/ArduBall/ArduBall.hex|47
+ArduBOYNG|Troubadixx|a simple PONG inspired game by an Arduboy noob||Arcade/ArduBOYNG/ArduBOYNG.hex|54
+Ardumania|Daniel C (Electro L.I.B)|Ardumania V1.3|MIT|Arcade/Ardumania/ArduMania.ino.hex|79
+Armageddon|wuuff|You have been tasked with the defense of six cities from the incoming nuclear apocalypse. You have only two launchers to shoot down incoming..|GPL-3.0|Arcade/Armageddon/Armageddon.hex|56
+ARtillery|bergasms|An Arduboy game inspired by Amiga Tanx by Gary Roberts.||Arcade/ARtillery/ARtillery.hex|59
+ASTEROIDS|CDR_Xavier|The unique 2D space shooter. Ammo in the bottomless box.|GPL-2.0|Arcade/ASTEROIDS/ASTEROIDS.hex|70
+Back to the Jungle|eried|The Zoo had to close, what can the animals do? Entry game for the first Arduboy Game Jam.|BSD-3-Clause|Arcade/Back to the Jungle/Back to the Jungle.hex|76
+Bang! Bang!|RackhamLeNoir|GameBuino implementation of the Bang! Bang! game. (This game was adapted using the Gamebuino Library for Arduboy by akkera102)|GPL-3.0|Arcade/Bang! Bang!/Bang! Bang!.hex|48
+BiriBiriBeat|shiyouganai|BiriBiriBeat is a miniature rhythm game experience in a microscopic 28KB package. Join your robotic guide Navi and groove together to square wave..||Arcade/BiriBiriBeat/biribiribeat_v100.hex|77
+Boris goes skiing|Tom Sparrow (sones857)|A clone of the ZX Spectrum game Horace goes skiing for the Arduboy|MIT|Arcade/Boris goes skiing/Boris goes skiing.hex|43
+Bounce|RetrobitCoder|2 Player Game. A paddle and ball game in the vein on Atari's Pong. Two dogs are trying to hit the ball back and forth without the ball going past..|MIT|Arcade/Bounce/bounce.hex|48
+Breakout-V|boochow|Simple vertical screen version of Breakout for Arduboy.||Arcade/Breakout-V/Breakout-V.hex|37
+BurgardTime|pixelplatforms|Just a little homage to the classic BurgerTime.||Arcade/BurgardTime/BurgardTime.hex|65
+Chicken Launcher|crait|Chicken Launcher is a fun lil' game I made based off of Kitten Cannon. Shoot a chicken as far as you can, trying to hit springboards to give you a..||Arcade/Chicken Launcher/Chicken Launcher.hex|51
+Chri-Bocchi Cat|obono|Move the cat and bounce gift boxes for 2 minutes.|MIT|Arcade/Chri-Bocchi Cat/chribocchi_v0.03.hex|60
+Chrome Dino|flaki|I've recreated Chrome's (in?)famous dino side-scroller running-man-style dino jumper. It's just a quick hack, certainly unfinished and unoptimized..||Arcade/Chrome Dino/Chrome Dino.hex|35
+Chrome Dino - Halloween|flaki|Enjoy this special spooked-up edition of Chrome Dino||Arcade/Chrome Dino - Halloween/Chrome Dino - Halloween.hex|37
+Crate Confusion|Phoboslab|Collect fuel, don't hit crates|MIT|Arcade/Crate Confusion/Crate Confusion.hex|39
+Crates 3D|Badja (original) & Brian (port)|A port of the TI-83 calculator puzzle game.||Arcade/Crates 3D/Crates 3D.hex|55
+Cursed Mansion 1300||||Arcade/Cursed Mansion 1300/cursedMansion1300.hex|69
+Cute E|JuiceLizard|Quick time event game for the Arduboy, inspired by the singer Els Pynoo and the song "You can sleep in my bed" from Vive la fte. It was coded by..||Arcade/Cutie E/Cutie_E.ino.leonardo.hex|36
+DanceRow|madya121|An Audition Ayodance clone for Arduboy. With your arrow keypad, match the arrow on the screen. Then, on the correct beat, press (A) / (B) to get a..|MIT|Arcade/DanceRow/Dancerow.ino.arduino_leonardo.hex|49
+Defenduino|Alex McChesney|A clone of the arcade classic Defender for the Arduboy.|BSD-3-Clause|Arcade/Defenduino/Defenduino.hex|77
+Diamonds|RedBug|Diamonds is a mix between a breakout game and a puzzle game. Original game was released on HP48 more than 20 years ago (yes.. Already 20 years...).|MIT|Arcade/Diamonds/diamonds.hex|74
+DIGMAN|Slugslinger|Fight time, dig away and get rich|MIT|Arcade/DIGMAN/digman.hex|36
+Evade|Modus Create|A Space Shooter Game for Arduboy by Modus Create|MIT|Arcade/Evade/Evade.hex|77
+Evade 2|Modus Create|First first-person Flight simulator for the Arduboy.|MIT|Arcade/Evade2/Evade2.hex|77
+Fanboat|fanboat (Ritchie)|The greatest Swamp-Skimmer-Simulator ever conceived, unless you count Half-Life 2. That one's better.||Arcade/Fanboat/Fanboat.hex|53
+Fatsche|Michael Gollnick (veritazz)|defend the door!|GPL-2.0|Arcade/Fatsche/Fatsche.hex|76
+Flappy Ball|Chris Martinez, Scott Allen|Try to overcome the force of gravity and navigate a levitating ball through small openings.|BSD-3-Clause|Arcade/Flappy Ball/Flappy Ball.hex|36
+Flappy Birdie|GameExpress|Press A to make the little birdie fly! Avoid hitting pipes or crashing into the ground. The game gets a little bit harder after reaching 10, 20 and..|CC-BY-NC-4.0|Arcade/Flappy_Bird/Flappy_Bird.ino.leonardo.hex|42
+Harambe's Revenge|MorganLapis & SerendipityDoDa|In Harambe's Revenge, you play as a phantasmal Harambe that has returned from the afterlife to convert oblivious tourists into mutant zombie..|Zlib|Arcade/Harambe's Revenge/Harambe's Revenge.hex|73
+Hollow Seeker|OBONO|Go forward in right direction. Seek a hollow as refuge not to be crushed.|MIT|Arcade/Hollow Seeker/Hollow Seeker.hex|62
+Invaders|yoda|Destroy all attacking invaders from space! Now with sound. (This game was adapted using the Gamebuino Library for Arduboy by akkera102)||Arcade/Invaders/invaders.hex|50
+Jezzball|RackhamLeNoir|Isolate the bouncing balls (This game was adapted using the Gamebuino Library for Arduboy by akkera102)|GPL-3.0|Arcade/Jezzball/Jezzball.hex|54
+Joustish|wuuff|Joustish is a game that is very similar to the arcade classic Joust, but with some minor differences. Flap around on your bird like crazy as you..|GPL-3.0|Arcade/Joustish/joustish.hex|49
+JumpBoy|t-iwasaki|Please twenty taken the coin. Floorboards will continue to decrease one by one each time you jump.||Arcade/JumpBoy/JumpBoy.hex|48
+KeyKat - I.T.|pngwen|KeyKat-I.T. Is a game where you are an I.T. worker named KeyKat. She has to run around and turn computers off and back on again when they fail. Its..|GPL-3.0|Arcade/KeyKat - I.T/keykat-it.ino.leonardo.hex|37
+Kong|Press Play On Tape (Filmote..|A remake of the classic Game and Watch game Donkey Kong|MIT|Arcade/Kong/Kong.ino.hex|75
+Kong II|Press Play on Tapes..|A remake of the classic Game and Watch game Donkey Kong II|MIT|Arcade/Kong-II/KongII.V1.0.hex|77
+Kung Fu Escape|Anthony Clarke|Just a small little game trying to channel the old Kung Fu Master arcade game|MIT|Arcade/Kung Fu Escape/KungFu_Escape.hex|72
+Lasers|obono|A simple Ikaruga-like game|MIT|Arcade/Lasers/9489704cbaedb8fbfff8986d63eae61bdb0915d5.hex|66
+Leanna the Lion|shdwwzrd|I may be a lion, but I know what I like: I want fresh meat from my favorite restaurant. The zoo had to close|MIT|Arcade/Leanna the Lion/Leanna the Lion.hex|56
+Lion|Press Play on Tape, Filmote..|A version so the Game and Watch classic.|BSD 3-Clause..|Arcade/Lion Tamer/Lion.hex|60
+Lode Runner (Level 1 to 40)|Simon Holmes (filmote)|A version of the classic Apple ][ game Lode Runner. Your mission is to collect all of the gold pieces without being touched by a guard. Once all..|BSD-3|Arcade/Lode Runner - Levels 001 to 040/LodeRunner.V104.Levels.001-040.hex|76
+Lode Runner (Level 120 to 154)|Simon Holmes (filmote)|A version of the classic Apple ][ game Lode Runner. Your mission is to collect all of the gold pieces without being touched by a guard. Once all..|BSD-3|Arcade/Lode Runner - Levels 120 to 154/LodeRunner.V104.Levels.121-154.hex|74
+Lode Runner (Level 41 to 80)|Simon Holmes (filmote)|A version of the classic Apple ][ game Lode Runner. Your mission is to collect all of the gold pieces without being touched by a guard. Once all..|BSD-3|Arcade/Lode Runner - Levels 041 to 080/LodeRunner.V104.Levels.041-080.hex|77
+Lode Runner (Level 81 to 120)|Simon Holmes (filmote)|A version of the classic Apple ][ game Lode Runner. Your mission is to collect all of the gold pieces without being touched by a guard. Once all..|BSD-3|Arcade/Lode Runner - Levels 081 to 120/LodeRunner.V104.Levels.081-120.hex|77
+LoveRush|Stephane Cote (Vampirics)|A simple infinite shoot em up where you need to gather hearts to build-up your shields and shoot those angry faces rushing on you. You get an extra..|MIT|Arcade/LoveRush/LoveRush_v1.1.1.hex|69
+MicroCity|James Howard|MicroCity is a city simulation game inspired by SimCity|GPL-3.0|Arcade/MicroCity/MicroCity.hex|64
+MicroTank|hartmann1301|You start with a small tank and your goal is to get as deep as possilbe into enemy territory||Arcade/MicroTank/microtank.hex|73
+Millipe|Dreamer2345|A small Centipede Clone|MIT|Arcade/Millipe/Millipe.hex|34
+Miss Snake|Daniele Olmisani|Yes! Another Snake Clone|GPL-3.0-or-later|Arcade/Miss Snake/MissSnake.hex|40
+Oh Mummy|Matthew Vicaradge|A demake of the Amsoft "classic" of the same name.|BSD-3-Clause|Arcade/OhMummy/OhMummy.hex|48
+Oh, You're Gunna Die|pixelplatforms|This is a Bomberman-type game, but with a few changes. You'll have 10 seconds to reach the door safely, but try not touching anything or you'll die!||Arcade/Oh, You're Gunna Die/Oh, You're Gunna Die.hex|61
+Oil Panic|Press Play on Tape, Filmote..|Inspired by the Game and Watch version.|BSD 3-Clause..|Arcade/Oil Panic/OilPanic.hex|77
+Orbs|Jay Moskowitz|Osmos inspired-Eat smaller Orbs to get larger before the larger ones eat you. Orbs bounce off walls. Missles break apart Orbs.|OSL-3.0|Arcade/Orbs/orbs.hex|48
+PAC-Tastic|Dragula96|Secure the point while avoiding the enemy|LGPL-2.1-or-la..|Arcade/PAC-Tastic/pactastic.hex|46
+Paqman|yoda|Gobble all the dots in the maze and eat powerpills to catch the ghosts. Now with sound. (This game was adapted using the Gamebuino Library for..||Arcade/Paqman/paqman.hex|60
+Picovaders|boochow|picovaders is a space invaders-like shooting game for Arduboy.||Arcade/Picovaders/picovaders.hex|47
+Pocket Fighter|Wang Renxin (paladin-t)|Pocket Fighter is an FTG, you can compete with your Arduboy. The CPU will repeat your actions at previous level.|CC-BY-NC-SA-4.0|Arcade/Pocket Fighter/Pocket Fighter.hex|47
+Pong|Taylor Hansen (CrazyGuy108)|A Pong clone for the Arduboy|MIT|Arcade/Pong/Pong.hex|29
+Poop Panic!|inajob|You keep the zoo clean!|MIT|Arcade/Poop Panic!/Poop Panic!.hex|41
+Ravine Despoiler|Ben Combee (@unwiredben)|A loose interpretation of Atari's arcade classic Canyon Bomber|Apache-2.0|Arcade/Ravine Despoiler/RavineDespoiler.hex|42
+RoboDodge|Gaveno (Gavin Atkin)|Here is RoboDodge! The game where you control your very own small robot as you dodge the barrage of incoming rockets!||Arcade/RoboDodge/RoboDodge.hex|50
+Roo Run|crait|The zoo had to close and now all the animals are trying to escape! Help the kangaroo run away from the animal control who's trying to catch him...||Arcade/Roo Run/Roo Run.hex|51
+SameGame - A famous tile-matching puzzle|obono|This game is played on a 1020 rectangular field, initially filled with 5 kinds of blocks placed at random. By selecting a group of adjoining blocks..|MIT|Arcade/SameGame/samegame_v0.10.hex|66
+SFCave|Slade1972|A port of Stephanie Mak's SFCave: This is a game I used to enjoy back in the Palm Pilot days. It's a really simple game, uses only a single..|GPL-3.0|Arcade/SFCave/SFCave.hex|33
+Snake|CDR_Xavier|The snake as it appears on your Nokia screen. Not eating apples.|GPL-2.0|Arcade/ClassicSnake/SNAKE.hex|39
+Snake|Stu, Comstedt, FManga|A Snake game by Stu. Any other information on it seems to have bitrotted away completely. (This game was adapted using an adapted version of Marcus..||Arcade/Snake/Snake.hex|42
+snELk|WojciechKo (Wojciech..|SnELk is clone of Snake from Nokia 3210 written in C++ on Arduboy||Arcade/snELk/snELk.hex|42
+Space Cab|Stephane C (vampirics) and..|An arcade game inspired a lot by Space Taxi that was released on the Commodore 64.|GPL-3.0|Arcade/Space Cab/SpaceCab.hex|76
+Space Invaders|Rednuht|Another game by Rednuht. Assembly source, lore, VMS files, etc: http://jumpstation.co.uk/si/si.html||Arcade/SpaceInvaders/SpaceInvaders.hex|47
+Square Nose|JuiceLizard|A Sonic demake|CC-BY-NC-SA-4.0|Arcade/Square Nose/SquareNose.ino.leonardo.hex|54
+Squid Jump|PrimmR|A demake of the Squid Jump microgame from Splatoon|GPL-3.0-only|Arcade/Squid Jump/SquidJump.hex|66
+Tackle Box|Matt|A fishing adventure||Arcade/TackleBox/tacklebox.1.2.0.hex|77
+Techno Monkey|RetrobitCoder|A meteor crashes in a zoo during the night.\n\nAn alien virus spreads to the residents in the zoo and causes them to mutate into\nrobot hybrids..||Arcade/Techno Monkey/Techno Monkey.hex|59
+The Social Distance Game|msanatan|Keep out of people's way as long as you can!|MIT|Arcade/The Social Distance Game/thesocialdistancegame_v1.1.0.hex|35
+Tiny-Bert|Daniel Champagne (Electro L.I.B)|Tiny_Bert (like Q-Bert)|GPLv3|Arcade/Tiny-Bert/TINY_BERTrev2.hex|38
+Tiny-DDug|Daniel C (Electro L.I.B)|Tiny-DDug (like Dig Dug on atari 2600)|GPLv3|Arcade/Tiny-DDug/Tiny-DDug.hex|39
+Tiny-Missile|Daniel C (Electro L.I.B)|Tiny-Missile (like Missile Command on atari 2600)|GPLv3|Arcade/Tiny-Missile/Tiny-Missile.hex|39
+Tiny-Pipe|Daniel C (Electro L.I.B)|Tiny-Pipe (like Pipeline atari 2600)|GPLv3|Arcade/TinyPipe/Tiny-Pipe.ino.hex|37
+Tiny-SQuest|Daniel C (Electro L.I.B)|Tiny-SQuest (like SeaQuest atari 2600)|GPLv3|Arcade/Tiny-SQuest/Tiny-SQuest.ino.hex|38
+Train Dodge|crait|Who's brave enough to play chicken with a train? Stand on the track as multiple trains come at you full-speed... The closer they get to you before..||Arcade/Train Dodge/Train Dodge.hex|55
+Turtle Bridge|Filmote and Vampirics|A version of the classic Game and Watch game, Turtle Bridge!|MIT|Arcade/TurtleBridge/TurtleBridge.V1.0.hex|70
+Twotris|Cedric Martin|A version of the classic Tetris, but for two players. Two buttons each for the controls: move, or turn|MIT|Arcade/Twotris/Twotris.hex|52
+Umeroose|cobinee|Super simple game. Fill the holes and do not fall||Arcade/Umeroose/Umeroose.hex|39
+Unicorn Dash|Kirill Korolkov|A simple unicorn themed endless runner||Arcade/Unicorn Dash/unicorn_dash.ino.leonardo.hex|40
+WHG|sorunome|This is a Gamebuino port of the browsergame Worlds Hardest Game. Featuring 22 levels this game will surely seem to be next to impossible! I am not..||Arcade/WHG/WHG.hex|60
+YouWontSurvive|Andre Hellwig (AstroAndre)|Avoid incoming enemies on two different modes and test your reflexes. Move your character by pressing UP and DOWN. Sounds easy right? But remember..|MIT|Arcade/YouWontSurvive/YouWontSurvive.hex|38
+*Puzzle
+1010|Mike Meyer (mwm)|A 1010 block puzzle game||Puzzle/1010/1010.hex|37
+2048|Yuki|2048 Clone||Puzzle/2048/2048.hex|61
+ARDecipher|databhor|Similar to the terminal hack in Fallout 4. Find the password within 5 retries. Number of matched characters will be shown if you choose a..|MIT|Puzzle/ARDecipher/ARDecipher.hex|31
+Arduboy Says|Slade1972|The game is simple. Remember and repeat the sequences as they show on screen. There are twenty levels generated randomly, so the game should be..||Puzzle/Arduboy Says/Arduboy Says.hex|37
+Arducross|David (oldmouse123)|Very simple, very early Picross clone. Currently has 16 boards, some of which are from Mario's Picross for the Gameboy.||Puzzle/Arducross/Arducross.hex|29
+Ardulem|banban|Ardulem is an attempt to bring the legendary "Lemmings" game to the Arduboy platform||Puzzle/Ardulem/Ardulem.hex|76
+ArduLO|Jon Thysell|ArduLO is a clone of the puzzle game Lights Out for the Arduboy.|MIT|Puzzle/ArduLO/ArduLO.hex|38
+Arduslide|gooberdlx|simple tile slide game||Puzzle/Arduslide/Arduslide.hex|40
+Ardusweeper|Julien Bellue|A simple minesweeper for arduboy|GPL-3.0|Puzzle/Ardusweeper/Ardusweeper.hex|57
+Atomic Puzzle Pack|atomic-salamander|Atomic Puzzle Pack 3-in-1 game for Arduboy||Puzzle/Atomic Puzzle Pack/Atomic Puzzle Pack.hex|71
+Blocks|w3woody|Move boxes around until they're where they belong.|GPL-3.0|Puzzle/Blocks/Blocks.hex|42
+Bombzzle|HokuHakase|Bombzzle is a puzzle game where you must blow up chains of similar blocks to get points! Every 10 seconds, a bomb appears along with a tile marked..|LGPL-2.1+|Puzzle/Bombzzle/Bombzzle.hex|47
+Box Stacker|dragula96|Stacker clone like the game at the arcade that gives you a chance to win a prize, however in this one the only thing you win is satisfaction!.|BSD-3-Clause|Puzzle/Box Stacker/Box Stacker.hex|36
+Chie Magari Ita|obono|There are 10 different pieces. You must place all of them into the frame without overlapping.|MIT|Puzzle/Chie Magari Ita/chiemagari_v0.10.hex|64
+Cribbage||||Puzzle/Cribbage/Cribbage.hex|77
+Cripple Mr Onion!|fentonc|It's a like a hilariously complicated combination of poker and blackjack, using an 8-suited deck. You can customize your character, accumulate..|CC0-1.0|Puzzle/Cripple Mr Onion!/Cripple Mr Onion!.hex|72
+CyberHack|Press Play on Tape, Filmote..|Inspired by the brilliant but flawed CyberPunk.|BSD 3-Clause..|Puzzle/CyberHack/Cyberhack_V10.hex|77
+Digger|Sutchig|Collect diamonds and avoid/kill monsters (This game was adapted using the Gamebuino Library for Arduboy by akkera102)||Puzzle/Digger/Digger.hex|77
+Dominoes 'All Fives'|Simon Holmes (filmote) &..|All Fives is a popular variant of Dominoes where players the goal of the game is not just to go out, but to make the open ends of the layout add up..|BSD-3-Clause|Puzzle/Dominoes 'All Fives'/Dominoes.hex|77
+Farkle|Filmote and Vampirics|A version of the classic dice game Farkle - a game of tactics and luck.|Apache-2.0|Puzzle/Farkle/Farkle.ino.hex|77
+Flood fill|garyfranz|This is a simple flood fill game for the Arduboy. Starting from the top-left tile, the goal is to flood the entire board until there is only one..||Puzzle/Flood fill/Flood fill.hex|34
+Games'n Goblins: The Game!|Claudio Belato|This is a clone of a puzzle game named Assembloids. The goal is to assemble pieces of monster faces trying to mix them as little as possible. But..|MIT|Puzzle/GamesNGoblins/GamesNGoblins.hex|40
+German Whist|Simon Holmes (filmote) &..|A version of the card game German Whist.|BSD-3-Clause|Puzzle/GermanWhist/Whist.100.hex|57
+Hangman!|serisman|Hangman! Try to guess a word by suggesting letters that may be in the word. You win if you can guess the word with less than 6 failed letter..|MIT|Puzzle/Hangman/Hangman.ino-arduboy-leonardo-ssd1306.hex|46
+IDOUDO|Rednuht, Comstedt, FManga|A Simon-like game by Rednuht. The game is opensource, in pure potato-chip assembly, available here: jumpstation.co.uk/dreamcast/idoudo.html (This..||Puzzle/IDOUDO/src.ino.leonardo.hex|51
+Knight Move|obono|This is an action-puzzle game. You control a knight piece of the chess which can move in an L shape on the 84 board.|MIT|Puzzle/Knight Move/knightmove_v0.11.hex|70
+Kooky Kookies|shdwwzrd|Santa has delivered the presents and filled the stockings. Help Santa eat the cookies before the kids wake up and discover him in this match 2..||Puzzle/Kooky Kookies/KOOKY.hex|62
+LATE|Vladimir Borisov|Little Arduboy Timekiller Endeavour - a puzzle game for fun and killing time. Features 3 modes - a tetris clone, a 1010! clone and a Stick Hero clone.|MIT|Puzzle/LATE/LATE.hex|77
+Lite Out|K. M. Kroski|Lite/Out is a game where you have to turn off all of the lights, but every time you change a light, the surrounding lights change. The game..|Unlicense|Puzzle/Lite Out/Lite Out.hex|29
+Logix (Game Jam 3)|Filmote (Simon Holmes)|Learn logic circuit constructs in this puzzle game.|BSD-3-Clause|Puzzle/Logix/Logix.V0.94.hex|68
+MazezaM|Aster Greenblatt, Aaron Williams|MazezaM is a puzzle game that was created by Malcolm Tyrrell for the ZX Spectrum in 2002. The game was released under the GNU Public License (GPL)..|GPL-2.0|Puzzle/MazezaM/MAZEZAM.hex|64
+MicroCheckers|Jezzamon|It's the standard game of checkers, also known as draughts.||Puzzle/MicroCheckers/MicroCheckers.hex|35
+MicroTD|drummyfish|Tower Defense for Arduboy|CC0-1.0|Puzzle/MicroTD/microtd-1-01.hex|69
+Minesweeper|Pharap|Simple Minesweeper game, available in multiple languages.|Apache-2.0|Puzzle/Minesweeper/Minesweeper.EN-GB.hex|60
+Nomis|ccaroon|A simple memory game similar to Simon(tm).||Puzzle/Nomis/Nomis.hex|37
+NumberMind|Yoshi|Master Mind type game with numbers for the Arduboy||Puzzle/NumberMind/NumberMind.hex|34
+PiCross||||Puzzle/PiCross/PiCross.hex|76
+Pipe Boy|Glitschen|PipeBoy is a fast-paced puzzle game for Arduboy, inspired by Pipe Mania. Build an efficient pipe network before the liquid starts flowing! Play..|MIT|Puzzle/PipeBoy/PipeBoy.ino.hex|72
+Pipes|Filmote|A version of the classic pipes game where you must lay pip between each pair of nodes without the pipes crossing each other. This version has..|BSD-3-Clause|Puzzle/Pipes/Pipes.hex|70
+Pocket Othello|Wang Renxin (paladin-t)|Pocket Othello is an Othello game for the Arduboy in your pocket.|CC-BY-SA-4.0|Puzzle/Pocket Othello/Pocket Othello.hex|43
+PongHauKi|databhor|A simple chess known in China and a few other Asian countries. Move 1 of 2 pieces by turn. Who gets blocked loses game.|MIT|Puzzle/PongHauKi/PongHauKi.hex|31
+Psi Colo|obono|This is a puzzle game with dice on the 5x7 grid field. Creating a group of adjacent dice with identical pips - the size of which must be at least..|MIT|Puzzle/Psi Colo/psicolo_v0.10.hex|75
+Quarto!|obono|Abstract strategy board game|MIT|Puzzle/Quarto!/quarto_v0.10.hex|70
+Reversi|obono|A simple board game|MIT|Puzzle/Reversi/reversi_v0.10.hex|69
+Ring Puzzle|Skuratovich Sergey|Puzzle game using toroidal topology.|MIT|Puzzle/Ring Puzzle/ring_puzzle.hex|45
+Roshambo|CDR_Xavier|The first executable. Arduboy or PC alike.|GPL-2.0|Puzzle/Roshambo/Roshambo.hex|38
+Row Farm|Glitschen|Match adorable farm animals in this mini puzzle game inspired by classic Columns!|MIT|Puzzle/RowFarm/RowFarm.hex|47
+Santa's Happy Little Packer|eried|Santa needs help, he has a lot of gifts in weird layout and you need to fit them in his sleigh filling all the spaces.|BSD-3-Clause|Puzzle/SantasHappyLittlePacker/xmasgame.ino.leonardo.hex|63
+Sensitive|spinal|Arduboy remake (demake?) of the C64 game Sensitive by Oliver Kirwa.||Puzzle/Sensitive/Sensitive.hex|62
+Solitaire|Andy O'Neill (aoneill)|Klondike solitaire (This game was adapted using the Gamebuino Library for Arduboy by akkera102)|MIT|Puzzle/Solitaire/Solitaire.hex|60
+Space Quarth|Schuemi|Space Quarth is a combination of a puzzle and a recreational game. Your task is to create a rectangle from different figures by adding cubes.|MIT|Puzzle/Space Quarth/spacequarth.hex|69
+Stairs Sweep|obono|Falling block puzzle game, something like Pac-Attack|MIT|Puzzle/Stairs Sweep/stairssweep_v0.10.hex|67
+Sudoku-NBP|neilsunw|Play Sudoku on your Arduboy. Includes 45 puzzles (easy, medium, hard) and allows custom puzzles to be entered manually or via serial input. Four..||Puzzle/Sudoku-NBP/Sudoku-NBP.hex|74
+Tetris|Comstedt, FManga|By Marcus Comstedt. After he wrote the assembler and reverse-engineered the hardware, he released this as a tutorial on making games for the VMU..||Puzzle/Tetris/tetris.hex|43
+Tetroi|Roger Buehler|An Arduboy clone of a very well known and successful game from the 80s|GPLv3|Puzzle/Tetroi/Tetroi.hex|59
+The Curse of Astarok|Press Play on Tape|A push your luck Dungeon Crawl game where you need to release your town from the curse of AztaroK|BSD-3 Licence|Puzzle/The-Curse-Of-AstaroK/Curse.V1.0.hex|77
+TicTacCurly|curly|tic tac toe game for arduboy 1-2 player|MIT|Puzzle/TicTacCurly/TicTacCurly.hex|43
+Tiny NS-Tower|akkera102|player climb tower. goal is 30 floor.||Puzzle/Tiny NS-Tower/Tiny NS-Tower.hex|44
+Tiny Sokoban|akkera102|Tiny Sokoban is Sokoban(1982) clone. It use Yoshio Murase Levels. These levels are very small (no more than 8x8). But difficult and interesting.||Puzzle/Tiny Sokoban/Tiny Sokoban.hex|54
+Tiny-Doc|Daniel C (Electro L.I.B)|Tiny-Doc is a puzzle game inspired by the popular GameBoy game Dr. Mario. Tiny-Doc was originally created for the Tinyjoypad based on the Attiny85.|GPLv3|Puzzle/TinyDoc/TinyDoc.ino.hex|40
+Tiny-Morpion|Daniel C (Electro L.I.B)|Tiny-Morpion (tic-tac-toe)|GPLv3|Puzzle/TinyMorpion/tiny_Morpion_ARDUBOY.ino.leonardo.hex|38
+Tiny-Tris|Daniel C (Electro L.I.B)|Tiny-Tris (like tetris classic)|GPLv3|Puzzle/tinytris/TinyTris.hex|37
+Tres|Casey Gold (cajogold)|Clone/Port/Rip-off of the game Threes! for mobile phones|MIT|Puzzle/Tres/Tres.hex|68
+Tris|Yuki|Like Tetris, but not copyrighted||Puzzle/Tris/Tris.hex|59
+Waternet|Willems Davy aka Joyrider3774|A puzzle game based on the Net and Netslide games from Simon Tatham's puzzle collection.|MIT|Puzzle/Waternet/Waternet.hex|62
+Yatzy|shdwwzrd|The classic dice game is now available for the ARDUBOY! Play Solo or play with up to two friends with pass and play.|MIT|Puzzle/Yatzy/Yatzy.hex|51
+Zoo|Yuki|ZooKeeper Clone||Puzzle/Zoo/Zoo.hex|58
+*Application
+ABAsm DP1|fuopy|ABasm is an Arduboy game that lets you program your own Arduboy games, on your Arduboy! It uses an assembly language-style of programming with its..||Application/ABAsm DP1/ABAsm DP1.hex|56
+Abshell|boochow|Abshell is a command shell for Arduboy. You can send commands from PC to Arduboy via USB-serial port. No programming skills needed to draw graphics..||Application/Abshell/Abshell.hex|67
+Ardu-EZ Button|shiyouganai|The Ardu-EZ button is the perfect way to relish your daily successes! Just one press and you'll be greeted with a satisfying reminder of the ease..|BSD-3-Clause|Application/Ardu-EZ Button/ardu-ez_button_v1.0.hex|38
+Arduboy Assistant|crait|Arduboy Assistant allows you to view raw EEPROM data, back it up through the Arduino IDE's serial monitor, restore EEPROM data the same way, and..||Application/Arduboy Assistant/Arduboy Assistant.hex|46
+Arduboy Calendar|hartmann1301|You can go through all the dates but saving the notes to the eeprom is not implemented correctly||Application/Arduboy Calendar/CalendarApp.ino.hex|43
+Arduboy Gamepad|fuopy|Maps Arduboy buttons to keyboard keys|MIT|Application/Arduboy Gamepad/Arduboy Gamepad.hex|38
+Arduboy Sprite Editor|Paul Wasson|ASE - a sprite editor for Arduboy games that runs on the Arduboy.|MIT|Application/Arduboy Sprite Editor/ASE.hex|43
+ArduBrain|renato-grottesi|ArduBrain is an application that helps you keeping your brain sharp training your reflexes, memory, focus and much more!||Application/ArduBrain/ardubrain.hex|71
+ArduCC|Vincentius Madya|Change your credit card sized gaming system into a real credit card||Application/ArduCC/CreditCard.hex|36
+ArduMetronome|raspberrybrain|A simple metronome|Apache-2.0|Application/ArduMetronome/ArduMetronome.hex|26
+ArduRemote|eried|Virtual mouse and keyboard for Arduboy|BSD-3-Clause|Application/ArduRemote/ArduRemote.hex|39
+ArduSaver|Bert Veer|Do you feel your OLED is suffering from critical levels of burn-in? Is nostalgia spoiling your working day? ArduSaver to the rescue!||Application/ArduSaver/ArduSaver.hex|36
+Ardutosh|James Howard|Ardutosh is an OS/desktop environment for the Arduboy made for the Arduboy game jam 4 (theme: not a game)|MIT|Application/ArduTosh/Ardutosh.hex|76
+Book Reader - The Pig and the Box|drummyfish|portable book reader|CC0|Application/Book Reader/book_arduboy_pig.hex|36
+Brainfuck interpreter|red-hara|Arduboy Brainfuck interpreter. Current version has 512 characters of program memory, 256 characters of data memory, 40 characters of input and 40..|MIT|Application/Brainfuck/brainboy.ino.leonardo.hex|32
+Chirp|eried|Make someone go crazy with your Arduboy. Just hide it, he will briefly chirp every 1 to 15 minutes.|MIT|Application/Chirp/Cricket.ino.leonardo.hex|24
+Coder's Toolbox|Filmote and Vampirics|A toolbox of tools for developing ArduboyTones compatible music and Sprites compatible images|BSD-3-Clause|Application/Coder's Toolbox/Toolbox.hex|61
+Egg Master Pro 2020|Bert Veer|The Ultimate Egg Timer for Arduboy|MIT|Application/Egg Master Pro 2020/EggMasterPro2020.hex|52
+ElsieBoy4|Joe Lyman|Turn your Arduboy into an air-gapped LC4 appliance|Unlicense|Application/ElsieBoy4/elsieboy4.hex|39
+Graph|TheV360|A small graphing calculator for Arduboy! Very simple, though. More of a novelty than an actual calculator.|MIT|Application/Graph/Graph.hex|45
+Graph 2|V360|Fully-functional graphing calculator||Application/Graph 2/--graph2--.hex|57
+HP35boy|eried|HP35 calculator emulator|BSD-3-Clause|Application/HP35boy/HP35boy.ino.leonardo.hex|42
+Light Meter|MLXXXp|This sketch turns an Arduboy miniature game system into a crude light meter by using the red LED of the RGB LED as a sensor|BSD-3-Clause|Application/Light Meter/ArduboyLightMeter.hex|32
+Love Tester|Pharap|A homage to Gunpei Yokoi, and a ridiculous entry to the Arduboy not a game Jam|Apache-2.0|Application/Love Tester/LoveTester.hex|33
+Magic 8 Arduball|GnobarEl|Just ask something and the arduino will predict the better answer for your question||Application/Magic 8 Arduball/ArduboyProject.hex|68
+Metalog|Baptiste Pouget (ogbaba)|A Logic simulator for the gamebuino (This game was adapted using the Gamebuino Library for Arduboy by akkera102)|GPL-3.0|Application/Metalog/Metalog.hex|40
+MUGICGEN POCKET is|inajob|8bit mugic generator for Arduboy|MIT|Application/Musicgen Pocket/musicgen-pocket.hex|41
+OktaArduToken|Micah Silverman|This project turns an ArduBoy credit card size game machine into a TOTP token for use with the Okta Verify OTP service.|Apache-2.0|Application/OktaArduToken/OktaArduToken.hex|51
+PI 24k|obono|You can see 24,576 digits of circular constant|MIT|Application/PI 24k/pi24k_v0.03.hex|75
+Pocket PDA|Wang Renxin (paladin-t)|Pocket PDA is an OS for the Arduboy with some useful utilities, which turns your Arduboy into a PDA.|CC-BY-SA-4.0|Application/Pocket PDA/Pocket PDA.hex|77
+Self destruct message|Mr. Blinky|This program will erase itself after viewing the secret message for 5 seconds.||Application/Self Destruct Message/selfdestructmessage.hex|26
+SetSystemEEPROM|Scott Allen (MLXXXp)|Manage an Arduboy's system EEPROM area: unit name, unit ID, boot logo options. Also can reset the entire system or user EEPROM areas.|BSD-3-Clause|Application/SetSystemEEPROM/SetSystemEEPROM.hex|36
+Sketch-A-Sketch|ccaroon|Sketch-A-Sketch is a simple drawing program ala Etch-A-Sketch.||Application/Sketch-A-Sketch/Sketch-A-Sketch.hex|28
+Toyoshiki Tiny Basic|akkera102|Toyoshiki Tiny Basic is a Tiny BASIC interpreter that receives input from a serial device connected via USB. Note that a serial monitor program,..||Application/Toyoshiki Tiny Basic/Toyoshiki Tiny Basic.hex|42
+TTyGO|Innovation Garage|VT220 serial terminal for Arduino|MIT|Application/VT220 Serial Terminal Emulator/TTyGO.arduino.avr.leonardo.hex|62
+TV Tuner|Paul Wasson|Software defined NTSC TV tuner|MIT|Application/TV Tuner/TVTuner.hex|24
+Virtual Gamepad|eried|Simple USB HID Gamepad. Emulates a normal gamepad with 4 buttons and directional pad.|BSD-3-Clause|Application/Virtual Gamepad/Virtual Gamepad.hex|41
+*Action
+ArduIndy|JacosteCode|Inspired by ZX Spectrum game 'Sabre Wulf'. An action game where you shall find 4 keys in the dungeons. After finding the 4 keys, the door to..||Action/ArduIndy/ArduIndy.hex|73
+Bangi|Ignacio Vina (igvina)|Destroy all the balloons - 45 challenging levels|Apache-2.0|Action/Bangi/Bangi.hex|70
+Beam 'Em Up|unwiredben|Pilot your squid ship over a pastoral landscape, trying to bring all the cows together while dodging meteors. It's like herding cats, but with cows.|Apache-2.0|Action/Beam Em Up/BeamEmUp.hex|46
+Cascade Path|arduboychris|Have you ever wanted to discover what life was like on the trail? Going hunting and fording rivers? Have you ever wanted to know more about..||Action/Cascade Path/Cascade Path.hex|73
+Catacombs of the damned!|James Howard|Escape from the catacomb|MIT|Action/Catacombs of the damned/Arduboy3D.hex|77
+Choplifter|Simon Holmes (filmote)|The classic Choplifter game for the Arduboy!|BSD-3-Clause|Action/Choplifter/Choplifter.hex|76
+Crabator|Aurelien Rodot|Crabator is an intense action game where you kill crabs to make money to buy weapons to kill crabs to make money, etc. but watch out, the more..||Action/Crabator/Crabator.hex|63
+Epic Mini Games!|MicroGames|This is a compilation of FUN mini games that I hope you will like. (This game was adapted using the Gamebuino Library for Arduboy by akkera102)||Action/Epic Mini Games!/Epic Mini Games!.hex|77
+Fire|Simon Holmes (filmote) and..|A version of the classic Game and Watch game, Fire! Save the residents of the burning tower by catching them in your safety net and bouncing them..|MIT|Action/Fire/FirePanic.hex|72
+Glove|fuopy|Glove is an action-adventure game created in the style of the classic Gauntlet series. Navigate from room to room, blasting bad guys and collecting..|MIT|Action/Glove/Glove.hex|71
+Helii|BHSPitMonkey|A side-scrolling tunnel game|MIT|Action/Helii/Helii.hex|50
+Hopper|obono|There are square panels around you. You must jump on them and go up (foreground side). If you miss the panel and fall toward bottom, the game is over.|MIT|Action/Hopper/hopper_v0.21.hex|69
+Jet Pac|Mike McRoberts|Arduboy clone of the classic ZX Spectrum game 'Jet Pac'.||Action/Jet Pac/Jet Pac.hex|73
+Juno First|Stephane C (vampirics) and..|A version of the classic Atari game Juno First. Kill each wave of attacking aliens before you fuel or health runs out. Rescue the captured..|BSD-3|Action/JunoFirst/JunoFirst.V1.00.hex|75
+Karateka|Simon Holmes (filmote)|Karateka is a 1984 martial arts action game by Jordan Mechner, and was his first published game, created while attending Yale University. It was..|BSD-3-Clause|Action/Karateka/Karateka.hex|69
+Mazogs|Brian|A port of the ZX-81 maze adventure game.||Action/Mazogs/Mazogs.hex|64
+Poitto|inajob|The rules are simple: You try to go to the door. Avoid enemies, use switch blocks, spring blocks, and so on|MIT|Action/Poitto/poitto.hex|63
+Pyoro!|Karim|Port of Pyoro (known as Bird and Beans in the US)|GPL-3.0|Action/Pyoro!/Pyoro_1.1.hex|37
+Quadrastic|dragula96|Quadrastic a simple addicting game based off a favorite psp homebrew game called Squarez.|GPL-3.0|Action/Quadrastic/Quadrastic.hex|68
+Rayne the Rogue|shdwwzrd|As a child Rayne watched the rich from the streets of the village and burned with jealousy. After years and years of poverty an idea formed. Rayne..||Action/Rayne the Rogue/Rayne the Rogue.hex|58
+Rooftop Rescue|Bert van't Veer|Rescue the civilians who are trapped on the roof of imploding buildings.|MIT|Action/Rooftop Rescue/rooftop.hex|68
+SanSan|Chamekan (chame)|This is Son Son, Rygar inspired action game, but add some original ideas.|Unspecified|Action/SanSan/sansan.hex|64
+Siege|shdwwzrd|The king needs your help to keep the Dark Lord's army from destroying the kingdom. The Wizards will arrive after the 5th day and the rest of our..|MIT|Action/Siege/Siege.hex|72
+Space Battle - Trench Run|Lucas Cardinali (lscardinali)|Trench Run is an Arcade game where you play as a rebel pilot on the Doom Sphere assault. You have to fight against Imperial fighters to reach the..|MIT|Action/Trench Run/TrenchRun-v1.1.hex|77
+Tiny Depth|akkera102|tiny depth is SuperDepth(1991) stage1 clone.||Action/Tiny Depth/Tiny Depth.hex|48
+To|waday|You are the developer of the door with the teleport function. But just before completion, someone is trying to destroy the door. There seems to be..|MIT|Action/To/To.hex|60
+Zoo at Midnight|Hundstrasse|The zoo had to close, but the keepers had forgotten to feed the animals, now it's up to Scrawf to find them food and feed them without being caught..||Action/Zoo at Midnight/Zoo at Midnight.hex|58
+ZooEscape|FerJerez|Entry for the Arduboy Jam May 2017. Instructions: Escape from animals as long as you can. Jump over Crocodile. Run when Rhino charges. Jump the..||Action/ZooEscape/ZooEscape.hex|59
+*Shooter
+101 Starships|Zoglu|Can you destroy this huge fleet and survive? A difficult shoot 'em up with interesting scoring mechanics. (This game was adapted using the..||Shooter/101 Starships/101 Starships.hex|77
+1nvader|Press Play on Tape, Filmote..|A one-button classic.|BSD 3-Clause..|Shooter/1nvader/1nvader.hex|70
+Arcodia|Mike McRoberts (TheArduinoGuy)|A port of the classic ZX Spectrum game 'Arcadia'.||Shooter/Arcodia/Arcodia.hex|70
+ARDUBULLETs|obono|Avoid voluminous bullets and defeat enemy squadron in one minute.|MIT|Shooter/ARDUBULLETs/ardubullets_v0.11.hex|73
+Battle For Zuthsrah|Mre64|8 bit space shooter designed for Arduboy gaming system||Shooter/Battle For Zuthsrah/Battle For Zuthsrah.hex|47
+CosmicPods|cubic9com|CosmicPods is a tiny shoot-'em-up game for Arduboy. As cosmic squid, shoot octopuses up!|BSD-3-Clause|Shooter/CosmicPods/CosmicPods.hex|41
+CowBro|GERD (Trevor Ancona)|You are a cowboy and have to shoot randomly generated targets and grab time bonuses that drop from the top of the stage to continue.||Shooter/CowBro/CowBro.hex|41
+Do You Remember Love|cobinee|Do You Remember Love? - a horizontally scrolling shooter||Shooter/Do You Remember Love/Do You Remember Love.hex|74
+Galaxion|tako2|Shooting game for Arduboy. Mission: Destroy aliens|MIT|Shooter/Galaxion/Galaxion.hex|70
+Humanity Revenge DC|giangregorioc|It's a shoot 'em up quite hard, with 3 ship to choose from (different speed and weapons), 5 enemies with different characteristics, three big..|MIT|Shooter/Humanity Revenge DC/Humanity_Revenge_DC.ino.leonardo.hex|77
+Kemono Patrol|metalidol (misaki)|You guide a battle bus over ditches, shoot away debris and enemies while your Japanese speaking assistant gives you tips.||Shooter/Kemono Patrol/Kemono Patrol.hex|43
+l4arduboy|Amamoriya Yomogimaru|i4arduboy is a horizontal shmup. Control a submarine and snipe far enemies on off-screen with torpedos! This is a porting from our windows work..|MIT|Shooter/l4arduboy/l4arduboy.hex|73
+Night Raid|Evan Barger|a Missile Command inspired game for Arduboy|MIT|Shooter/Night Raid/Night Raid.hex|49
+Omega Chase|Karl P. Williams|Omega Chase is an Arduboy port of the classic arcade style shooter game Omega Race. In this game, you control a spaceship and must navigate through..|MIT|Shooter/Omega Chase/Omega_chase_V_1_0.hex|67
+Petit of the dead|cobinee|3d shooter using raycasting. Kill 100 enemies to survive||Shooter/Petit of the dead/Petit of the dead.hex|68
+SFZ|cobinee|Tiny third person perspective shooter||Shooter/SFZ/SFZ.hex|66
+Space Fighter|Maicon Hieronymus..|A game similar to Stellar Impact but not as finished and nice as Stellar Impact.|GPL-3.0|Shooter/Space Fighter/Space Fighter.hex|60
+Space Knife|streetalchemist|Work In Progress of a Gradius-Like Shooter for the Arduboy gaming device.||Shooter/Space Knife/Space Knife.hex|44
+Starduino|Stephane Hockenhull|Defend your home planet in this endless rail shooter featuring true 3D graphics. Look out for the ever-increasing dangers as your score gets higher..||Shooter/Starduino/game.hex|78
+Starduino Turbo|Stephane Hockenhull|Defend your home planet in this endless rail shooter featuring true 3D graphics. Look out for the ever-increasing dangers as your score gets higher..||Shooter/StarduinoTurbo/game.hex|78
+Stellar Impact|Nick Allen (gnargle)|It's a simple shmup, but it has lots of stuff I think is pretty neat, like procgen starfields, a bomb that freezes time, a nice title screen,..|MIT|Shooter/Stellar Impact/Stellar Impact.hex|70
+Tiny Asteroids|akkera102|Asteroids(1979) clone.||Shooter/Tiny Asteroids/Tiny Asteroids.hex|44
+Tiny Digital Invader|akkera102|Tiny Digital Invader is Casio MG-880 Calculator(1980) game clone. This game use only 8 * 7-segment display.||Shooter/Tiny Digital Invader/Tiny Digital Invader.hex|37
+Tiny-Plaque|Daniel C (Electro L.I.B)|Tiny-Plaque (like Plaque attack atari 2600)|GPLv3|Shooter/TinyPlaque/TinyPlaque.hex|39
+*RPG
+Arduminer|Bergasms|Mining, crafting and combat on your arduboy. Explore 64 procedurally generated levels, conquer dungeons and upgrade your kit to survive..||RPG/Arduminer/Arduminer.hex|70
+Ardynia|city41|An adventure game in the style of Zelda||RPG/Ardynia/ardynia.hex|77
+Dark & Under|Garage Collective (Cyril..|Do you have what it takes to survive the depths of the Undermountain? Alone? If so, then pack your gear, strap on your shield, explore labyrinthine..|BSD-3-Clause|RPG/Dark And Under/Dark-And-Under.hex|74
+Hello, Commander|Felipe Manga (FManga)|Turn-Based Strategy game for the Arduboy.|MIT|RPG/Hello, Commander/HelloCommander.hex|72
+Kunenhrayenhnenh|Outgrabe|An encounter with the Kunenhrayenhnenh (Iroqouis floating head)|CC0-1.0|RPG/Kunenhrayenhnenh/Kunenhrayenhnenh.hex|75
+MayQ|cobinee|Small RPG||RPG/MayQ/MayQ.hex|69
+Mini Rogue||||RPG/Mini Rogue/MiniRogue.ino.hex|77
+Rick and Morty Game|Celine Binder (celinebins)|The most epic unofficial Rick and Morty game|MIT|RPG/Rick and Morty Game/Rick and Morty Game.hex|28
+Rogue|BlueMax|Ascii character based Rogue-like game. Get the amulet of Yender on the 26th floor underground to survive on the ground.|MIT|RPG/Rogue/Rogue121.hex|79
+Shattered Lands|Justin Davis|A multi-part RPG saga||RPG/Shattered Lands/SL_TowersOfPerdition.ino.hex|77
+Star Honor|Wenceslao Villanueva Jr|Star Honor is a Roguelike space adventure where you are field promoted into the Captain's chair of the USS Arduino. Your home world has become the..|MIT|RPG/Star Honor/Star Honor.hex|77
+The Quest for Truth|Timmy O' Toole|It is a platformer game with elements of RPG and puzzle-solving challenges.|LGPL-3.0|RPG/The Quest for Truth/TheQuestForTruth-1.0.0.hex|78
+TinyDungeon|Lorandil|TinyDungeon is an old school dungeon crawler (inspired by the games of the 80s like "The Bards Tale" or "Dungeon Master"). The goal of the game is..|MIT|RPG/TinyDungeon/TinyDungeon_v2.2.2_no_sound.hex|48
+Under the Tower|wuuff|In a dying city, cut off from the world due to plague, the Tower stands above its center. While the rich and powerful gather in the tower, safe..|GPL-3.0|RPG/Under the Tower/under_the_tower_arduboy.hex|79
+*Platformer
+BigBlackBox|STUDIOCRAFTapps|A awesome platformer for an awesome console! With the gameplay style of SuperMeatBoy, BigBlackBox is a fun platformer full a challenging level..||Platformer/BigBlackBox/BigBlackBox.hex|75
+CastleBoy|jlauener|Castlevania-like game for the Arduboy.|MIT|Platformer/CastleBoy/CastleBoy.hex|77
+Gilbert in the Downland|Daniel C (Electro L.I.B)|Gilbert in the Downland is an Arduboy port of the game Downland, originally released on the TRS-80 COCO2 computer!|GPLv3|Platformer/Gilbert in the Downland/GilbertintheDownland.ino.hex|60
+Ninja Fuzzgrawth|Hundstrasse|The Fuzzgrawth is the best ninja, he must ninja jump, slash, and fight his way to the top of the fabled three towers... there he will find the..||Platformer/Ninja Fuzzgrawth/Ninja Fuzzgrawth.hex|75
+Nohzdyve|Daniel C (Electro L.I.B)|Nohzdyve is a platform game that involves catching all the eyeballs while avoiding walls and jaws!|MIT|Platformer/Nohzdyve/Nohzdyve.ino.hex|69
+Not Just a Hat Rack|Hundstrasse|Not Just a Hat Rack is a fast paced platformer for the Arduboy inspired by titles such as Super Meat Boy and Super House of Dead Ninjas. The aim is..||Platformer/Not Just a Hat Rack/Not Just a Hat Rack.hex|70
+Omega Horizon|shdwwzrd|The planet of Turnax has extensive mineral deposits of high value to the Interplanetary Allied Confederation (IPAC). Recent unanticipated attacks..||Platformer/Omega Horizon/Omega Horizon.hex|77
+Squario|arduboychris|Here is is the jumping square man adventure you've all been looking for!||Platformer/Squario/Squario.hex|72
+Super Crate Buino|Aurelien Rodot (ported by uXe)|A platform-action-shooting game from the Gamebuino|LGPL-3.0-or-la..|Platformer/Super-Crate-Buino/Super-Crate-Buino.ino.hex|71
+Super Soldiers|David Inwood|A dragon is attempting to conquer Canada by sending monsters after all of its cities. The military responds by sending its elite super soldiers..||Platformer/Super Soldiers/Ep01Pt01Pink.ino.arduino_leonardo.hex|77
+The Bounce|Joshimuz|The Bounce is a bouncy ball physics platformer game. Simple to understand yet incredibly hard to master, what seems easy at first glance is..|MIT|Platformer/The Bounce/The Bounce.hex|75
+TheQuestForTruth|Timmy O'Toole|Platformer with RPG and puzzle solving elements|LGPL|Platformer/TheQuestForTruth/TheQuestForTruth-1.0.0.hex|79
+TinyLander||||Platformer/TinyLander/Tiny-Lander.hex|34
+*Misc
+abSynth FM|boochow|FM Synthesizer with step sequencer||Misc/abSynth FM/abSynth FM.hex|60
+ArduboyLife|Scott Allen (MLXXXp)|Conway's Life, a cellular automaton, for the Arduboy|MIT|Misc/ArduboyLife/ArduboyLife.hex|31
+Arduloop|possan|A little chiptune step sequencer||Misc/Arduloop/arduloop.hex|47
+Blackjack||||Misc/Blackjack/Blackjack.ino.hex|74
+Deep Dish Nine|fentonc|The goal of this game is to fly pizza delivery missions throughout the TRAPPIST-1 system in the alloted time (or the pizza is free!). This game..||Misc/Deep Dish Nine/Deep Dish Nine.hex|68
+Is this? Loss - The Game|turtleletortue|A memey game made in 2018 to represent a certain comic as a game|GPL-3.0|Misc/Is-this-loss/Is-this-loss.hex|35
+Multiplication Table Game|luxurydab|Game which helps to learn Multiplication Table for kids|MIT|Misc/MultiplicationTable/arduboy-multiplication-table-game-1.0.hex|42
+Nanoseq|inajob|nano size sequencer for arduboy|MIT|Misc/Nanoseq/nanoseq.hex|31
+Petitseq|inajob|petitseq is petit size sequencer for Arduboy||Misc/Petitseq/petitseq.hex|37
+Tamaguino-AB|Alojz Jakob (Port by..|A port of Alojz Jakobs Tamaguino for the Arduboy Games System|GPL-3.0|Misc/Tamaguino-AB/build.hex|69
+The guy who never complains|JuiceLizard|A funny ebook on Arduboy.\n\nThe guy who never complains by Juice Lizard, 2016-2017. 32 chapters, 15 minutes of pure positive attitude.\n\nA: next..||Misc/The guy who never complains/The guy who never complains.hex|53
+TiMiNoo|TME520|Cute 1 bit VPet for Arduboy - Feed, cuddle, clean and educate your own unique cat|GPL-3.0|Misc/TiMiNoo/timinoo.hex|77
+*Demo
+Biddy Watering|MyNamesQi|A simple game of a biddy who waters flowers and dodges a piggy||Demo/Biddy Watering/ArduboyProject.hex|35
+Boids|elpassion|Flocking behavior simulator, depicting flocking birds, shoaling fish or swarming bees||Demo/Boids/boids.hex|50
+Cistercia|poevoid|Cistercian number counter - displays arabic numerals on the left and their cistercian counterparts on the right.|MIT|Demo/Cistercia/cistercia.ino-arduboy.hex|30
+Fidget Spinner|Tiago Bento (trigonated)|A very simple fidget spinner simulator for Arduboy, as if there aren't enough fidget spinners already. You can spin the spinner clockwise or..|MIT|Demo/Fidget Spinner/Fidget Spinner.hex|32
+Game of Life|kmasato (Masato Kobayashi)|This is a 25x25 Game of Life program for Arduboy.\n\nKEYS\nA: Game start\nB: Put live cell\nDirection Keys: Move cell\nUP and DOWN: Reset||Demo/Game of Life/Game of Life.hex|30
+Little Rook Chess|olikraus|Little Rook Chess is a chess program with a graphics front end. It was Originally developed as a demo application for my graphics library,..|BSD-2-Clause|Demo/Little Rook Chess/Little Rook Chess.hex|50
+Wire Screensaver|blockbird|Simple demo showing a Morie type pattern thing.||Demo/Wire Screensaver/Wire Screensaver.hex|37
+*Racing
+Ard-Drivin|Rem and LP|a little racing game for the good old arduboy.|MIT|Racing/Ard-Drivin/Ard-Drivin.hex|52
+Ardu-Racer|tonym128|A Time Racing Trial Game for Arduboy|MIT|Racing/Ardu-Racer/ArduRacer.hex|78
+CrazyKart|Alberto S. Naranjo Galet..|Basic game to test capabilities and frameworks|CC-BY-NC-SA-4.0|Racing/CrazyKart/CrazyKart.hex|45
+Randocity|pmwasson|Arduboy large open-world procedurally generated city motorcycle game with 3 play modes|MIT|Racing/Randocity/Randocity.hex|71
+Road Trip|Press Play on Tape, Filmote..|Inspired by Enduro.|BSD 3-Clause..|Racing/RoadTrip/RoadTrip.hex|77
+Tiny-Bike v1.2|Daniel Champagne (Electro L.I.B)|Tiny_Bike v1.2 (like excite bike)|GPLv3|Racing/tiny-bike/Tiny-Bike (arduboy).hex|39
+Ufo-Race|rodot|A fast paced racing game where you have to finish a lap as fast as possible while avoiding obstacles. (This game was adapted using the Gamebuino..||Racing/Ufo-Race/Ufo-Race.hex|58
+*Sports
+Ardletics|Ignacio Vina (igvina)|Athletics game for Arduboy. At the moment I have a playable proof of concept of what would be the basis of the game (including smooth animations..||Sports/Ardletics/Ardletics.hex|77
+Ardu Turf Masters|Fernando Jerez (ferjerez)|A golf game.|Unspecified|Sports/Ardu Turf Masters/arduturf.ino.leonardo.hex|52
+Electronic Quarterback|DWidel|Game that emulates the behaviour of the old Electronic Quarterback pocket console by Coleco||Sports/Electronic Quarterback/EQBack.ino.leonardo.hex|33
+SkateArdDie!|pixelplatforms|Just a little skateboarding game for the arduboy||Sports/SkateArdDie!/SkateArdDie!.hex|72
+Tiny-Trick|Daniel Champagne (Electro L.I.B)|Tiny-Trick (like Hat Trick c64)|GPLv3|Sports/Tiny-Trick/tiny-trick.hex|39

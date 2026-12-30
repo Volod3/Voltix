@@ -37,7 +37,11 @@ void settingsLoad() {
   if (vs.ssStyle > 1) vs.ssStyle = 0;
   if (vs.aiProvider > 5) vs.aiProvider = 0;
   vs.aiModel[sizeof(vs.aiModel) - 1] = 0; vs.aiKey[sizeof(vs.aiKey) - 1] = 0;
-  if (vs.batCap < 100 || vs.batCap > 10000) vs.batCap = 1000;
+  if (vs.batCap < 100 || vs.batCap > 10000) vs.batCap = 360;
+  if (vs.batCap == 1000 && !vs.batCapKnown) vs.batCap = 360;      // старе «типове» число; справжній акумулятор — 360 мА·год
+  if (vs.v33Half && (vs.v33Half < 1300 || vs.v33Half > 2000)) vs.v33Half = 0;
+  if (vs.stripPin > 15) vs.stripPin = 0;
+  if (vs.stripOrder > 2) vs.stripOrder = 0;
   if (vs.padMode > 1) vs.padMode = 0;
   if (vs.aiStyle > 2) vs.aiStyle = 0;
   if (vs.stripN < 1 || vs.stripN > 60) vs.stripN = 16;

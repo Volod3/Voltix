@@ -44,6 +44,11 @@ static bool connSweep() {                                    // закрити �
   for (Conn* c : conns) if (c && !c->busy && c->key.length()) { if (netState() != NET_CONNECTED || millis() - c->used > CONN_IDLE) connClose(*c); else open = true; }
   xSemaphoreGive(connMx); return open;
 }
+volatile uint32_t inetGot = 0;
+#if HAS_PSRAM
+#include <StreamString.h>
+struct CountStr : StreamString { size_t write(const uint8_t* b, size_t n) override { inetGot = inetGot + n; return StreamString::write(b, n); } size_t write(uint8_t c) override { return write(&c, 1); } };      // рахує, скільки вже приїхало
+#endif
 // Один запит. limit — найбільша відповідь у байтах; -100 — відповідь завелика, -101 — погана адреса
 static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String* post, const char* type, size_t limit, const char* agent) {
   const bool https = !strncmp(url, "https", 5); int code = -1;
@@ -53,7 +58,7 @@ static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String
     HTTPClient& h = c->http; h.setReuse(true); if (!(https ? h.begin(c->tls, url) : h.begin(c->plain, url))) { connClose(*c); connPut(c); return -101; }
     h.setTimeout(timeoutMs); h.setConnectTimeout(timeoutMs); h.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); h.setUserAgent(agent); if (post && post->length()) h.addHeader("Content-Type", type);
     uint32_t t0 = millis(); code = post && post->length() ? h.POST((uint8_t*)post->c_str(), post->length()) : h.GET(); const bool got = code > 0; if (got && h.getSize() > (int)limit) { code = -100; }
-    else if (code == 200 || (post && post->length() && code > 200 && code < 300)) { out = h.getString(); if (out.length() > limit) { out = String(); code = -100; } }
+    else if (code == 200 || (post && post->length() && code > 200 && code < 300)) { if (limit == 128 * 1024) { CountStr s; inetGot = 0; if (h.getSize() > 0) s.reserve(h.getSize()); h.writeToStream(&s); out = std::move(static_cast<String&>(s)); } else out = h.getString(); if (out.length() > limit) { out = String(); code = -100; } }
     log_i("[inet] %s %d, %u B, %u ms%s", c->key.c_str(), code, out.length(), (unsigned)(millis() - t0), warm ? ", same connection" : "");
     if (code == 200) h.end(); else connClose(*c); connPut(c); if (got || netState() != NET_CONNECTED) return code;
     if (post && post->length() && !(warm && millis() - t0 < 1500)) return code;      // надсилання повторюємо лише тоді, коли сервер сам закрив старе з'єднання
@@ -245,11 +250,11 @@ static void jobPing() {
 }
 
 // Довільний запит: адресу дає програма, відповідь забирає inetBody(). Канали незалежні: програма у фоні не чекає екрана
-static String fUrl[2], fBody[2], fPost[2], fType[2];
+static String fUrl[3], fBody[3], fPost[3], fType[3];
 static void jobFetch(InetJob j) {
   String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP];
 #if HAS_PSRAM
-  String& post = fPost[j - IJ_APP]; const bool sends = post.length(); int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), 48 * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); char e[24];      // Вікіпедія відмовляє безіменним клієнтам
+  String& post = fPost[j - IJ_APP]; const bool sends = post.length(); int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), (j == IJ_SHOP ? 128 : 48) * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); char e[24];      // Вікіпедія відмовляє безіменним клієнтам
   if (code == 200 || (sends && code > 200 && code < 300)) { status[j] = IS_OK; return; }
   snprintf(e, sizeof e, code == -100 ? "Answer is too big" : code == -101 ? "Bad address" : code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e);
 #else
@@ -284,7 +289,7 @@ static void worker(void* q) {
       case IJ_RATES: jobRates(); break;
       case IJ_IPINFO: if (fetchIp()) status[IJ_IPINFO] = IS_OK; break;
       case IJ_PING: jobPing(); break;
-      case IJ_APP: case IJ_WEB: jobFetch((InetJob)j); break;
+      case IJ_APP: case IJ_WEB: case IJ_SHOP: jobFetch((InetJob)j); break;
     }
   }
 }

@@ -100,11 +100,14 @@ void powerSaveLoop(uint32_t idleMs) {
     uint32_t lim = MIN[vs.autoOff > 4 ? 0 : vs.autoOff] * 60000UL;
     if (lim && bat && idleMs > lim && !audioBusy() && !audioWavPlaying() && !timerRunning() && !arduboyRunning() && netApClients() == 0) powerOff();
   }
-  // понад 200 мА кілька секунд поспіль — персонаж обурюється; наступного разу не раніше, ніж за дві хвилини і після спаду
-  static uint32_t hogSince = 0, hogLast = 0; static bool hogArmed = true;
-  if (pi.meter && bat && pi.mA > 200) { if (!hogSince) hogSince = now; } else hogSince = 0;
-  if (bat && pi.mA < 170) hogArmed = true;
-  if (vs.hogWarn && hogArmed && hogSince && now - hogSince > 2500 && (!hogLast || now - hogLast > 120000)) { hogArmed = false; hogLast = now; uiHogShow(pi.mAavg > 200 ? pi.mAavg : pi.mA); }
+  // понад 200 мА кілька секунд поспіль — персонаж обурюється
+  // Струм згладжений за дві секунди, тож миттєві провали не скидають відлік. Стихло нижче 190 — наступного разу скаже знову;
+  // не стихає — нагадає за три хвилини.
+  static float hog = 0; static uint32_t hogT = 0, hogSince = 0, calmSince = 0, hogLast = 0; static bool hogArmed = true;
+  { const float d = min(1.0f, (now - hogT) / 2000.0f); hogT = now; hog = pi.meter && bat ? hog + (pi.mA - hog) * d : 0; }
+  if (hog > 200) { if (!hogSince) hogSince = uiStamp(); } else if (hog < 195) hogSince = 0;
+  if (hog < 190) { if (!calmSince) calmSince = uiStamp(); if (now - calmSince > 3000) hogArmed = true; } else calmSince = 0;
+  if (vs.hogWarn && hogSince && now - hogSince > 1500 && (!hogLast || now - hogLast > (hogArmed ? 20000u : 180000u))) { hogArmed = false; hogLast = uiStamp(); uiHogShow(hog); }
   // у спокої досить 80 МГц; торкнулись кнопки — на мить повна швидкість, щоб переходи були рівні; повна — іграм, відео, мережі
   bool heavy = modeIsGame() || arduboyRunning() || audioWavPlaying() || netRadioOn();
   static const uint8_t MHZ[3] = {80, 160, 240};

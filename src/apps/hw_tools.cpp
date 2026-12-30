@@ -18,7 +18,9 @@ extern int ledColorIndex; extern const char* ledColorNames[]; extern const int l
 uint32_t ledFx(int idx, uint32_t now);
 void saveSettings();
 void irTxBegin(uint32_t hz); void irTxEnd(); void irMark(uint32_t us); void irSpace(uint32_t us);
-void audioReclaimPins();
+// Позичити пін у звуку на час роботи інструмента; якщо там буззер — сказати, чому тихо
+static uint8_t ownPin = 255;
+static void own(uint8_t p) { if (p == ownPin) return; if (ownPin != 255) audioLend(ownPin, false); ownPin = p; if (p == 255) return; audioStop(); audioLend(p, true); if (audioPinLent()) uiToast("Buzzer is on this pin", ICON_SPEAKER, 1600); }
 
 ToolMode toolMode = TOOL_MENU;
 static uint32_t openT = 0;                       // коли відкрили інструмент (для анімацій появи)
@@ -29,10 +31,19 @@ static const PinInfo PINS[] = {
   {PIN_EXP1, "EXP1", "mic", true}, {PIN_EXP2, "EXP2", "sound", false}, {PIN_EXP3, "EXP3", "IR in", false},
   {PIN_EXP4, "EXP4", "servo, LEDs", false}, {PIN_EXP5, "EXP5", "free", false},
 #else
-  {5, "D5", "buzzer", false}, {2, "D2", "servo, LEDs", false}, {15, "D15", "AUX", false},
+  {5, "D5", "buzzer", false}, {2, "D2", "servo, LEDs", false}, {15, "D15", "AUX", false}, {36, "D36", "mic, input", true},
+#if CFG_USE_NRF24
+  // місце під nRF24: без модуля це звичайні вільні піни
+  {PIN_NRF_CE, "CE", "nRF slot", false}, {PIN_NRF_CSN, "CSN", "nRF slot", false}, {18, "SCK", "nRF slot", false}, {19, "MISO", "nRF slot", false}, {23, "MOSI", "nRF slot", false},
+#endif
 #endif
 };
+#if CFG_USE_NRF24
+extern bool nrfPresent; static int pinCount() { return sizeof PINS / sizeof PINS[0] - (nrfPresent ? 5 : 0); }
+#define PIN_N pinCount()
+#else
 static const int PIN_N = sizeof PINS / sizeof PINS[0];
+#endif
 static const char* pinName(uint8_t g) { for (const PinInfo& p : PINS) if (p.gpio == g) return p.name; static char b[8]; snprintf(b, sizeof b, "D%u", g); return b; }
 
 static void footer(const char* l, const char* r = "B: back") { u8g2.setDrawColor(1); u8g2.drawHLine(0, 55, 128); uiFooter(l, r); }
@@ -198,7 +209,7 @@ static const int STRIP_MAX = 60;
 static Adafruit_NeoPixel* tape = nullptr;
 static uint32_t px[STRIP_MAX];
 static UiList stripL; static bool stripOn = true;
-static const char* const SFX[] = {"Rainbow", "Fire", "Ocean", "Police", "Meteor", "Xmas", "Twinkle", "Pulse", "Lava", "Disco", "Ice", "Strobe", "Theater", "Wipe", "Bouncer", "Spectrum"};
+static const char* const SFX[] = {"Rainbow", "Fire", "Ocean", "Police", "Meteor", "Xmas", "Twinkle", "Pulse", "Lava", "Disco", "Ice", "Strobe", "Theater", "Wipe", "Bouncer", "Spectrum", "RGB test"};
 static const int SFX_N = sizeof SFX / sizeof SFX[0];
 static uint32_t rgbOf(int r, int g, int b) { return (uint32_t)constrain(r, 0, 255) << 16 | (uint32_t)constrain(g, 0, 255) << 8 | constrain(b, 0, 255); }
 static uint32_t hsv(uint32_t h, int s = 255, int v = 255) { return Adafruit_NeoPixel::gamma32(Adafruit_NeoPixel::ColorHSV((uint16_t)h, s, constrain(v, 0, 255))); }
@@ -226,32 +237,38 @@ static void stripFx(int fx, int n, uint32_t t) {
       case 12: c = (i + t / 110) % 3 ? 0 : hsv(t * 12); break;
       case 13: { int cyc = t / 40 / max(1, n), pos = t / 40 % max(1, n); c = hsv((cyc + (i <= pos)) * 9000); break; }
       case 14: { float p = fabsf(fmodf(t / 35.0f, 2.0f * max(1, n - 1)) - (n - 1)); float k = 1 - fabsf(p - i) / 2.5f; c = k > 0 ? dim(hsv(t * 8), k * k) : 0; break; }
+      case SFX_N - 1: { static const uint32_t C[4] = {0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF}; c = C[t / 900 % 4]; break; }
       default: c = hsv(t * 5 + i * 65536 / max(1, n), 255, 125 + 125 * sinf(t / (220.0f + i * 28) + i)); break;
     }
     px[i] = c;
   }
 }
+static uint8_t stripGpio() { return PINS[vs.stripPin % PIN_N].gpio; }
+static void stripDrop() { if (tape) { tape->clear(); tape->show(); delete tape; tape = nullptr; } pinMode(stripGpio(), INPUT); }
+static void stripPins() {                                               // узяти вибраний пін і порядок кольорів
+  static const uint16_t O[3] = {NEO_GRB, NEO_RGB, NEO_BRG}; const uint8_t p = stripGpio(); own(p); irD2Locked = p == builtinPin;
+  tape = new Adafruit_NeoPixel(STRIP_MAX, p, O[vs.stripOrder % 3] + NEO_KHZ800); tape->begin();
+}
 static void stripItem(int i, int y, bool sel, void*) {
   char b[24]; const char* v = b;
-  if (i == 0) snprintf(b, sizeof b, "%u", vs.stripN); else if (i == 1) v = SFX[vs.stripFx % SFX_N]; else snprintf(b, sizeof b, "%u%%", vs.stripBr);
-  static const char* const N[] = {"LEDs", "Effect", "Light"};
+  if (i == 0) snprintf(b, sizeof b, "%u", vs.stripN); else if (i == 1) v = SFX[vs.stripFx % SFX_N]; else if (i == 2) snprintf(b, sizeof b, "%u%%", vs.stripBr); else if (i == 3) v = pinName(stripGpio()); else { static const char* const O[] = {"GRB", "RGB", "BRG"}; v = O[vs.stripOrder % 3]; }
+  static const char* const N[] = {"LEDs", "Effect", "Light", "Pin", "Colors"};
   uiRowName(y, 10, N[i], 60);
   if (sel) { char q[30]; snprintf(q, sizeof q, "< %s >", v); uiRowValue(y, 10, q); } else uiRowValue(y, 10, v);
 }
 static void stripOpen() {
-  if (builtinPin == PIN_LED2_STRIP) irD2Locked = true;
-  if (!tape) tape = new Adafruit_NeoPixel(STRIP_MAX, PIN_LED2_STRIP, NEO_GRB + NEO_KHZ800);
-  tape->begin(); stripOn = true; stripL = UiList();
+  stripPins(); stripOn = true; stripL = UiList();
 }
-static void stripClose() { if (tape) { tape->clear(); tape->show(); delete tape; tape = nullptr; } pinMode(PIN_LED2_STRIP, INPUT); irD2Locked = false; settingsSave(); }
+static void stripClose() { stripDrop(); irD2Locked = false; settingsSave(); }
 static bool stripRun() {
   uint32_t now = millis();
-  stripL.count = 3; stripL.top = 33; stripL.rowH = 10; stripL.visible = 3; uiListInput(stripL);
+  stripL.count = 5; stripL.top = 33; stripL.rowH = 10; stripL.visible = 3; uiListInput(stripL);
   int d = keyRepeat(BTN_RIGHT) - keyRepeat(BTN_LEFT);
   if (d) {
     if (stripL.idx == 0) { int old = vs.stripN; vs.stripN = constrain(old + d, 1, STRIP_MAX); if (vs.stripN < old) for (int i = vs.stripN; i < old; i++) tape->setPixelColor(i, 0); }
     else if (stripL.idx == 1) vs.stripFx = (vs.stripFx + d + SFX_N) % SFX_N;
-    else vs.stripBr = constrain(vs.stripBr + d * 5, 5, 100);
+    else if (stripL.idx == 2) vs.stripBr = constrain(vs.stripBr + d * 5, 5, 100);
+    else { stripDrop(); if (stripL.idx == 3) vs.stripPin = (vs.stripPin % PIN_N + d + PIN_N) % PIN_N; else vs.stripOrder = (vs.stripOrder + d + 3) % 3; stripPins(); }
     settingsSave(); audioEvent(SND_NAV);
   }
   if (keyPressed(BTN_A)) { stripOn = !stripOn; audioEvent(stripOn ? SND_TOGGLE_ON : SND_TOGGLE_OFF); }
@@ -261,7 +278,7 @@ static bool stripRun() {
   if (now - last >= 20) { last = now; float k = vs.stripBr / 100.0f; for (int i = 0; i < n; i++) tape->setPixelColor(i, dim(px[i], k)); tape->show(); }   // 60 діодів — 1.8 мс
 
   u8g2.clearBuffer(); uiHeader("LED strip", ICON_LED);
-  smallR(74, 9, pinName(PIN_LED2_STRIP));
+  { static const char* const T[] = {"red", "green", "blue", "white"}; smallR(74, 9, vs.stripFx % SFX_N == SFX_N - 1 && stripOn ? T[now / 900 % 4] : pinName(stripGpio())); }      // тест називає колір: інший на діоді — змініть «Colors»
   // кожен світлодіод — квадратик; чим яскравіший, тим більший
   int per = min(n, 20), x0 = 64 - per * 3, rows = (n + 19) / 20, y0 = 23 - rows * 3;
   for (int i = 0; i < n; i++) {
@@ -310,13 +327,20 @@ enum GMode : uint8_t { G_IN, G_OUT, G_PWM, G_ADC };
 static int gPin = 0; static uint8_t gMode = G_IN; static bool gHigh = false; static int gDuty = 2, gPull = 1;
 static uint8_t trace[110]; static int traceN = 0;                    // 0..24 — висота лінії
 static void gpioApply() {
-  uint8_t p = PINS[gPin].gpio;
+  uint8_t p = PINS[gPin].gpio; own(p);
   if (gMode != G_PWM) pwmOff();
   if (gMode == G_OUT) { pinMode(p, OUTPUT); digitalWrite(p, gHigh); }
   else if (gMode == G_PWM) pwmSet(p, 1000, gDuty / 4.0f);
   else pinMode(p, gMode == G_ADC || !gPull ? INPUT : gPull == 1 ? INPUT_PULLUP : INPUT_PULLDOWN);
 }
-static void gpioRelease() { pwmOff(); pinMode(PINS[gPin].gpio, INPUT); irD2Locked = false; audioReclaimPins(); }
+// Вхід без підтяжки, до якого нічого не під'єднано, ловить наводки з повітря і «шумить». Перевірка: чи йде пін за слабкою підтяжкою в обидва боки
+static bool floating = false;
+static void floatCheck(uint8_t p) {
+  static uint32_t t = 0; if (gMode != G_IN || gPull) { floating = false; return; } if (millis() - t < 250) return; t = millis();
+  if (p >= 34 && !HAS_PSRAM) { floating = false; return; }          // GPIO34–39 старої плати підтяжок не мають
+  pinMode(p, INPUT_PULLUP); delayMicroseconds(30); const bool up = digitalRead(p); pinMode(p, INPUT_PULLDOWN); delayMicroseconds(30); const bool dn = digitalRead(p); pinMode(p, INPUT); floating = up && !dn;
+}
+static void gpioRelease() { pwmOff(); pinMode(PINS[gPin].gpio, INPUT); irD2Locked = false; }
 static void gpioOpen() { gMode = G_IN; gHigh = false; gPull = 1; traceN = 0; for (int i = 0; i < PIN_N; i++) if (PINS[i].gpio == extraPin) gPin = i; irD2Locked = PINS[gPin].gpio == builtinPin; gpioApply(); }
 static bool gpioRun() {
   int d = keyPressed(BTN_RIGHT) - keyPressed(BTN_LEFT), v = keyPressed(BTN_DOWN) - keyPressed(BTN_UP);
@@ -325,10 +349,10 @@ static bool gpioRun() {
   if (keyPressed(BTN_A)) { if (gMode == G_OUT) gHigh = !gHigh; else if (gMode == G_PWM) gDuty = (gDuty + 1) % 5; else if (gMode == G_IN) gPull = (gPull + 1) % 3; gpioApply(); audioEvent(gMode == G_OUT && !gHigh ? SND_TOGGLE_OFF : SND_TOGGLE_ON); }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); return false; }
 
-  uint8_t p = PINS[gPin].gpio; float lvl; char val[20];
+  uint8_t p = PINS[gPin].gpio; float lvl; char val[20]; floatCheck(p);
   if (gMode == G_ADC) { static float volt = 0; animTo(volt, analogReadMilliVolts(p) / 1000.0f, 0.4f); lvl = volt / 3.3f; snprintf(val, sizeof val, "%.2f V", volt); }
   else if (gMode == G_PWM) { lvl = (millis() / 40 % 8) < (uint32_t)gDuty * 2; snprintf(val, sizeof val, "%d%%", gDuty * 25); }
-  else { bool h = gMode == G_OUT ? gHigh : digitalRead(p); lvl = h; strcpy(val, h ? "HIGH" : "LOW"); }
+  else { bool h = gMode == G_OUT ? gHigh : digitalRead(p); lvl = h; strcpy(val, floating ? "NOISE" : h ? "HIGH" : "LOW"); }
   static uint32_t tt = 0; if (millis() - tt >= 25) { tt = millis(); memmove(trace, trace + 1, sizeof trace - 1); trace[sizeof trace - 1] = (uint8_t)(constrain(lvl, 0.0f, 1.0f) * 17); if (traceN < (int)sizeof trace) traceN++; }
 
   u8g2.clearBuffer(); uiHeader("GPIO");
@@ -341,9 +365,9 @@ static bool gpioRun() {
   for (int i = 1; i < 72; i++) { int k = (int)sizeof trace - 72 + i; if (k < (int)sizeof trace - traceN) continue; int y1 = 48 - trace[k - 1], y2 = 48 - trace[k]; u8g2.drawLine(4 + i, y1, 4 + i, y2); }
   for (int x = 6; x < 78; x += 6) u8g2.drawPixel(x, 49);
   u8g2.setFont(UI_FONT); uiTextFit(85, 40, val, 42);
-  if (gMode == G_IN) small(85, 50, gPull == 1 ? "pull-up" : gPull == 2 ? "pull-down" : "no pull");
+  if (gMode == G_IN) small(85, 50, gPull == 1 ? "pull-up" : gPull == 2 ? "pull-down" : floating ? "not wired" : "no pull");
   if (gMode == G_PWM) small(85, 50, "1 kHz");
-  footer(gMode == G_OUT ? "</> pin ^v mode A: switch" : gMode == G_PWM ? "</> pin ^v mode A: duty" : gMode == G_IN ? "</> pin ^v mode A: pull" : "</> pin ^v mode", "B");
+  footer(floating ? "Empty pin: A turns pull on" : gMode == G_OUT ? "</> pin ^v mode A: switch" : gMode == G_PWM ? "</> pin ^v mode A: duty" : gMode == G_IN ? "</> pin ^v mode A: pull" : "</> pin ^v mode", "B");
   u8g2.sendBuffer();
   return true;
 }
@@ -447,7 +471,7 @@ void hwToolStart(int m) {
 #if CFG_USE_NEOPIXEL
     case TOOL_STRIP: stripOpen(); break;
 #endif
-    case TOOL_SERVO: servoAuto = false; servoShown = 0; irD2Locked = servoGpio == builtinPin; break;
+    case TOOL_SERVO: own(servoGpio); servoAuto = false; servoShown = 0; irD2Locked = servoGpio == builtinPin; break;
     case TOOL_GPIO: gpioOpen(); break;
     case TOOL_AIR: airOff = !netRadioOn(); memset(chH, 0, sizeof chH); airCh = 0; break;
     case TOOL_MELODY: melPlay = false; noteI = 0; melBar = 0; break;
@@ -467,7 +491,7 @@ void hwToolStop() {
     case TOOL_MELODY: audioHold(0); melPlay = false; break;
     default: break;
   }
-  toolMode = TOOL_MENU;
+  own(255); toolMode = TOOL_MENU;
 }
 bool hwToolRun() {
   bool on = false;

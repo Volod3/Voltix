@@ -140,10 +140,13 @@ static int labelPrev = 0, labelDir = 1; static uint32_t labelT = 0, selT = 0;
 // шестерня крутиться без «сходинок», а геймпад погойдується. Координати — в одиницях 24×16 для геймпада.
 static bool inCapsule(float x, float y, float ax, float ay, float bx, float by, float r) { float dx = bx - ax, dy = by - ay, k = constrain(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f); x -= ax + dx * k; y -= ay + dy * k; return x * x + y * y < r * r; }
 // Корпус геймпада рахується один раз у вчетверо більшій точності, далі лише читається під потрібним кутом; кнопки — формулою
-static const int PAD_W = 100, PAD_H = 68; static uint8_t padBody[PAD_W * PAD_H / 8 + 1]; static bool padReady = false;
+static const int PAD_W = 100, PAD_H = 90; static uint8_t padBody[PAD_W * PAD_H / 8 + 1]; static bool padReady = false;
 static void padMake() {
   padReady = true; for (int y = 0; y < PAD_H; y++) for (int x = 0; x < PAD_W; x++) {
-    const float g = fabsf((x + 0.5f - PAD_W / 2) / 4), v = (y + 0.5f - PAD_H / 2) / 4; if (!inCapsule(g, v, 0, -2.0f, 5.9f, -2.0f, 5.7f) && !inCapsule(g, v, 7.4f, -1, 9.2f, 5.0f, 2.75f)) continue;
+    const float g = fabsf((x + 0.5f - PAD_W / 2) / 4), v = (y + 0.5f - PAD_H / 2) / 4;
+    // бампери — дві плашки над корпусом, відділені щілиною; їхній низ повторює дугу корпусу
+    const bool bumper = inCapsule(g, v, 5.2f, -8.6f, 8.6f, -7.2f, 1.9f) && !inCapsule(g, v, 0, -2.0f, 5.9f, -2.0f, 6.6f);
+    if (!bumper && !inCapsule(g, v, 0, -2.0f, 5.9f, -2.0f, 5.7f) && !inCapsule(g, v, 7.4f, -1, 9.2f, 5.0f, 2.75f)) continue;
     if (fabsf(g - 1.3f) < 0.75f && fabsf(v + 3.6f) < 0.4f) continue; const int i = y * PAD_W + x; padBody[i >> 3] |= 1 << (i & 7);
   }
 }
@@ -155,12 +158,12 @@ static inline bool padAt(float x, float y, int press, int arm) {      // press �
 }
 static void drawItemIcon(int i, int cx, int cy, float scale, float t) {
   if (!i && !padReady) padMake();
-  const bool still = t <= 0 || vs.animSpeed == 3; const int hw = (int)ceilf((i ? 8.9f : 11.8f) * scale) + 1, hh = (int)ceilf((i ? 8.9f : 7.6f) * scale) + 1;
+  const bool still = t <= 0 || vs.animSpeed == 3; const int hw = (int)ceilf((i ? 8.9f : 11.8f) * scale) + 1, hh = (int)ceilf((i ? 8.9f : 9.4f) * scale) + 1; if (!i) cy += (int)roundf(1.15f * scale);
   float a = 0; int press = -1, arm = -1; float hop[4] = {0, 0, 0, 0}, spin = 0.7854f;
   if (!still && i == 0) { a = sinf(t * 2.2f) * 0.08f * min(1.0f, t); int s = (int)(t * 3.2f); press = s % 8 < 4 ? s % 4 : -1; arm = s % 8 >= 4 ? s % 4 : -1; cy -= (int)roundf(fabsf(sinf(t * 2.2f)) * 1.0f); }
   if (!still && i == 1 && t > 0.2f) a = fmodf((t - 0.2f) * 0.55f, 0.7854f);
   if (!still && i == 2) { float c = fmodf(t, 2.6f); for (int k = 0; k < 3; k++) { float h = (c - 0.2f - k * 0.16f) / 0.36f; if (h > 0 && h < 1) hop[k] = sinf(h * 3.14159f) * 1.7f; } float s = constrain((c - 0.9f) / 0.7f, 0.0f, 1.0f); spin += easeInOutQuad(s) * 1.5708f; }
-  const float c = cosf(a), s = sinf(a), inv = (i == 0 ? 1.1f : 1.05f) / scale, sc = cosf(spin), ss = sinf(spin); uint8_t* const buf = u8g2.getBufferPtr();
+  const float c = cosf(a), s = sinf(a), inv = (i == 0 ? 1.2f : 1.05f) / scale, sc = cosf(spin), ss = sinf(spin); uint8_t* const buf = u8g2.getBufferPtr();
   for (int y = max(-hh, -cy); y < hh && cy + y < 64; y++) {
     const float py = (y + 0.5f) * inv; uint8_t* const row = buf + ((cy + y) >> 3) * 128; const uint8_t bit = 1 << ((cy + y) & 7);
     for (int x = max(-hw, -cx); x < hw && cx + x < 128; x++) {
@@ -217,11 +220,11 @@ static void drawMainBody(int oy) {
   oy += (int)roundf((1 - easeOutCubic(enterT ? phase(enterT, 200, 380) : 1)) * 12 + zoom * 14);        // нижня смуга виїжджає знизу і ховається, коли пункт відкривається
   if (oy > 0 && (zoom > 0 || enterT) && oy >= 11) return;
   u8g2.drawLine(0, 53 + oy, 127, 53 + oy);
-  { int b = (millis() / 500) & 1, ux = vs.showFps ? 19 : 5; for (int k = 0; k < 3; k++) { u8g2.drawPixel(ux - k, 58 + k - b + oy); u8g2.drawPixel(ux + k, 58 + k - b + oy); u8g2.drawPixel(122 - k, 60 - k + b + oy); u8g2.drawPixel(122 + k, 60 - k + b + oy); } }      // ↑ і ↓: там ще є меню
+  { int b = (millis() / 500) & 1, ux = 5; for (int k = 0; k < 3; k++) { u8g2.drawPixel(ux - k, 58 + k - b + oy); u8g2.drawPixel(ux + k, 58 + k - b + oy); u8g2.drawPixel(122 - k, 60 - k + b + oy); u8g2.drawPixel(122 + k, 60 - k + b + oy); } }      // ↑ і ↓: там ще є меню
   // підпис виїжджає в напрямку гортання
   u8g2.setFont(u8g2_font_6x10_tf);
   float lt = min(1.0f, (millis() - labelT) / 220.0f), e = easeOutCubic(lt);
-  u8g2.setClipWindow(vs.showFps ? 24 : 10, max(0, 54 + oy), 118, 64);
+  u8g2.setClipWindow(10, max(0, 54 + oy), 118, 64);
   if (lt < 0.7f) u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[labelPrev].name) / 2 - (int)(e * 60 * labelDir), 62 + oy, MAIN[labelPrev].name);
   u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[mIdx].name) / 2 + (int)((1 - e) * 60 * labelDir), 62 + oy, MAIN[mIdx].name);
   u8g2.setMaxClipWindow();

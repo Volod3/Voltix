@@ -64,7 +64,7 @@ static void weatherNow(int ox) {
   snprintf(b, sizeof b, "feels %d", (int)lroundf(w.feels));
   u8g2.drawStr(ox + 128 - 4 - u8g2.getStrWidth(b), 50, b);
   u8g2.setFont(u8g2_font_4x6_tf);
-  const int WY = vs.showFps ? 57 : 60;                       // нижче — лічильник кадрів
+  const int WY = 60;
   snprintf(b, sizeof b, "hum %d%%", w.hum); u8g2.drawStr(ox + 4, WY, b);
   snprintf(b, sizeof b, "wind %.1fm/s", w.wind); u8g2.drawStr(ox + 42, WY, b);
   snprintf(b, sizeof b, "%dhPa", w.pressure); u8g2.drawStr(ox + 126 - u8g2.getStrWidth(b), WY, b);
@@ -207,7 +207,7 @@ static void runIp() {
     u8g2.drawStr(2, 56, inetIp.tz);
     u8g2.setFont(u8g2_font_4x6_tf);
     snprintf(b, sizeof b, "Local: %s", netIp().c_str());
-    u8g2.drawStr(vs.showFps ? 16 : 2, 63, b);
+    u8g2.drawStr(2, 63, b);
   }
   u8g2.sendBuffer();
 }

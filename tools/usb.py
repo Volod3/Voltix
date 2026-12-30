@@ -23,7 +23,7 @@ def find():
 class Dev:
     def __init__(self):
         self.s = serial.Serial()
-        self.s.port = find(); self.s.baudrate = 115200; self.s.timeout = 0.2
+        self.s.port = find(); self.s.baudrate = 115200; self.s.timeout = 0.2; self.s.write_timeout = 5
         self.s.rts = False; self.s.dsrdtr = True                     # DTR не чіпаємо: DTR=0 разом з RTS=1 перезапускає плату
         self.s.open(); time.sleep(0.05); self.s.reset_input_buffer()
 
@@ -38,6 +38,7 @@ class Dev:
 
     def cmd(self, text, timeout=8.0):
         self.s.write(text.encode() + b"\n")
+        if text.strip() == "reboot": time.sleep(0.3); self.s.close(); return ["перезапуск"]      # відповіді вже не буде
         out, end, head = [], time.time() + timeout, "> " + text.split(" ")[0]
         seen = False
         while True:

@@ -239,9 +239,9 @@ static void snoopStop() { snoopOn = false; for (int i = 0; i < 60 && !snoopIdle;
 // ── Звук гри: пін SOUND напряму з'єднується з буззером усередині ESP32, процесор не бере участі ──
 static void soundRoute(bool on) {
   if (on && buzVol > 0) {
-    esp_rom_gpio_connect_in_signal(PIN_PM_SOUND, SIG_IN_FUNC208_IDX, false);
+    audioLend(buzPin, true); esp_rom_gpio_connect_in_signal(PIN_PM_SOUND, SIG_IN_FUNC208_IDX, false);
     pinMode(buzPin, OUTPUT); esp_rom_gpio_connect_out_signal(buzPin, SIG_IN_FUNC208_IDX, false, false);
-  } else { pinMode(buzPin, OUTPUT); digitalWrite(buzPin, LOW); audioReclaimPins(); }
+  } else { pinMode(buzPin, OUTPUT); digitalWrite(buzPin, LOW); audioLend(buzPin, false); }
 }
 
 // ═══════════ Запуск і зупинка ════════════════════════════════════════════════

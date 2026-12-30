@@ -1,6 +1,8 @@
 #pragma once
 #include "Arduino.h"
 #define NEO_GRB 0
+#define NEO_RGB 6
+#define NEO_BRG 88
 #define NEO_KHZ800 0
 class Adafruit_NeoPixel {
  public:

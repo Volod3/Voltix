@@ -182,7 +182,7 @@ void irRxStart() {
   if (rxOn && rxPin == irRxPin) return;
   if (rx) { rx->disableIRIn(); delete rx; rx = nullptr; }
   rx = new IRrecv(irRxPin, 512, 20, true);   // буфер під довгі (кондиціонерні) посилки, пауза-кінець 20 мс
-  rxPin = irRxPin;
+  rxPin = irRxPin; audioLend(rxPin, true);
   pinMode(irRxPin, INPUT);
   // фільтр: невідомі сигнали коротші за 18 імпульсів — шум; допуск таймінгів 30%
   rx->setUnknownThreshold(vs.irRxFilter ? 18 : 6);
@@ -192,7 +192,7 @@ void irRxStart() {
 }
 
 void irRxStop() {
-  if (rx && rxOn) rx->disableIRIn();
+  if (rx && rxOn) { rx->disableIRIn(); audioLend(rxPin, false); }
   rxOn = false;
 }
 

@@ -253,6 +253,7 @@ static char gamePath[FS_PATH], eepPath[FS_PATH], pendingPath[FS_PATH] = "";
 static bool chip = false; static uint32_t chipT = 0, chipFrameT = 0; static float chipBar = 0;   // гра на справжньому Pro Micro
 static uint32_t lastT = 0, abHold = 0, sndT = 0;
 static bool renaming = false; static char newName[FS_NAME];
+void shopOpen(); void shopClose(); bool shopRun(); const char* shopPlay(); static bool shopping = false;      // shop_app.cpp — ігри з інтернету
 
 static void scanFiles() {
   nFiles = 0;
@@ -738,7 +739,7 @@ void arduboyService() {
 static char emuInfo[8];
 void appArduboyRun() {
   if (navJustEntered()) {
-    scanFiles(); listL = UiList(); renaming = false;
+    scanFiles(); listL = UiList(); if (nFiles) listL.idx = 1, listL.cur = 1; renaming = false; if (shopping) { shopping = false; shopClose(); }
     if (pendingPath[0]) { if (running) freeAll(); char p[FS_PATH]; strcpy(p, pendingPath); pendingPath[0] = 0; startPath(p); }
   }
 #if HAS_PROMICRO
@@ -767,7 +768,7 @@ void appArduboyRun() {
     KbResult r = kbRun();
     if (r == KB_DONE && newName[0]) {
       // перейменувати .hex і збереження .eep разом
-      char from[FS_PATH], to[FS_PATH]; snprintf(from, sizeof from, "/arduboy/%s", files[listL.idx].name);
+      char from[FS_PATH], to[FS_PATH]; snprintf(from, sizeof from, "/arduboy/%s", files[max(0, listL.idx - 1)].name);
       for (char* c = newName; *c; c++) if (*c == '/' || *c == '\\') *c = '_';
       snprintf(to, sizeof to, "/arduboy/%s.hex", newName);
 #if HAS_PROMICRO
@@ -783,24 +784,24 @@ void appArduboyRun() {
     if (r != KB_RUNNING) renaming = false;
     return;
   }
+  if (shopping) {
+    const bool on = shopRun(); const char* p = shopPlay(); if (on && !p[0]) return;
+    shopping = false; shopClose(); scanFiles(); listL.count = nFiles; keyConsumeAll();
+    if (p[0]) { for (int i = 0; i < nFiles; i++) if (!strcasecmp(files[i].name, p + 9)) { listL.idx = i + 1; listL.cur = i + 1; } startPath(p); return; } u8g2.startTransition(-1);
+  }
   u8g2.setInvert(invertColors);                            // після гри, що інвертувала екран, — як у налаштуваннях
-  listL.count = nFiles; listL.top = 12; listL.rowH = 17; listL.visible = 3; listL.wrap = true;
+  listL.count = nFiles + 1; listL.top = 12; listL.rowH = 17; listL.visible = 3; listL.wrap = true;      // перший рядок — «Get games»
   uiListInput(listL);
-  bool fired = false; float h = nFiles ? uiHold(BTN_A, 700, fired) : 0;
+  const int at = listL.idx - 1; bool fired = false; float h = at >= 0 ? uiHold(BTN_A, 700, fired) : 0;
   if (h > 0.25f) uiHoldShow(h, "Hold A: Rename");
-  if (fired) { strlcpy(newName, files[listL.idx].name, sizeof newName); if (char* d = strrchr(newName, '.')) *d = 0; kbOpen("Game name", newName, sizeof newName); renaming = true; return; }
+  if (fired) { strlcpy(newName, files[at].name, sizeof newName); if (char* d = strrchr(newName, '.')) *d = 0; kbOpen("Game name", newName, sizeof newName); renaming = true; return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
-  if ((keyTapped(BTN_A, 650) || keyPressed(BTN_RIGHT)) && nFiles) { audioEvent(SND_SELECT); keyConsumeAll(); { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[listL.idx].name); startPath(p); } return; }
+  if ((keyTapped(BTN_A, 650) || keyPressed(BTN_RIGHT))) { audioEvent(SND_SELECT); keyConsumeAll(); if (at < 0) { shopping = true; shopOpen(); u8g2.startTransition(1); return; } { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[at].name); startPath(p); } return; }
   u8g2.clearBuffer();
   uiHeader("Arduboy");
-  if (!nFiles) {
-    u8g2.drawXBM(56, 15, 16, 16, ICON_ARDUBOY);
-    u8g2.setFont(UI_FONT); uiCenterStr(42, "No games yet");
-    u8g2.setFont(u8g2_font_4x6_tf);
-    uiCenterStr(51, "upload .hex files to /arduboy");
-    uiCenterStr(59, "(web menu -> Files)");
-  } else {
+  {
     uiListDraw(listL, [](int i, int y, bool sel, void*) {
+      if (!i) { uiIconLive(4, y, ICON_GLOBE, sel); u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, "Get games", 92, sel); return; } i--;
       u8g2.drawXBM(4, y, 16, 16, ICON_ARDUBOY);           // один значок для всіх ігор Arduboy
       u8g2.setFont(UI_FONT);
       char n[FS_NAME]; strlcpy(n, files[i].name, sizeof n); n[strlen(n) - 4] = 0;
@@ -812,7 +813,7 @@ void appArduboyRun() {
       uiTextRow(26, y + 11, n, mark ? 76 : 92, sel);
       if (mark) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(103, y + 11, mark); }
     });
-    u8g2.setFont(u8g2_font_4x6_tf);
+    if (!nFiles) { u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(46, "No games yet. Download one"); uiCenterStr(54, "or put .hex files in /arduboy"); }
   }
   u8g2.sendBuffer();
 }
