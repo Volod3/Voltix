@@ -161,12 +161,13 @@ static void cUname() { put(flag('a') ? "GameOS voltix " VOLTIX_VERSION " FreeRTO
 static void cWho() { put(shellIsRoot() ? "root\n" : "player\n"); }
 static void cId() { put(shellIsRoot() ? "uid=0(root) gid=0(root)\n" : "uid=1000(player) groups=games,audio,wifi\n"); }
 static void cDate() { if (!netTimeValid()) { put("time unknown: connect to Wi-Fi\n"); return; } time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); putf("%04d-%02d-%02d %02d:%02d:%02d\n", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, m.tm_hour, m.tm_min, m.tm_sec); }
+bool shellScreen = false;                                       // вивід іде на екран приставки: там логотип малює сам термінал (рядки \x02)
 static void cFetch() {
-  static const char* const A[] = {" _______ ", "|  ___  |", "| |_>_| |", "| +   o |", "|_____o_|", "", "", ""}; char r[8][28]; uint32_t s = millis() / 1000; const PowerInfo& p = powerInfo();
-  snprintf(r[0], 28, "%s@voltix", shellIsRoot() ? "root" : "player"); snprintf(r[1], 28, "OS: GameOS " VOLTIX_VERSION); snprintf(r[2], 28, "Host: %s", boardName()); snprintf(r[3], 28, "Up: %uh %um", (unsigned)(s / 3600), (unsigned)(s / 60 % 60));
-  snprintf(r[4], 28, "CPU: %u MHz %.0fC", (unsigned)getCpuFrequencyMhz(), chipTemp()); snprintf(r[5], 28, "RAM: %uK free", (unsigned)(memFreeInternal() / 1024)); snprintf(r[6], 28, "Disk: %uK used", (unsigned)(fsUsedCached() / 1024));
-  if (p.meter) snprintf(r[7], 28, "Bat: %d%% %.0f mA", p.percent, fabsf(p.mA)); else snprintf(r[7], 28, "Bat: %d%%", getBatteryPercent());
-  for (int i = 0; i < 8; i++) putf("%-10s%s\n", A[i], r[i]);
+  if (shellScreen) for (int i = 0; i < 4; i++) putf("\x02%d\n", i); else put("_  _ ____ _    ___ _ _  _\n|  | |  | |     |  |  \\/\n \\/  |__| |___  |  | _/\\_\n\n");
+  const uint32_t s = millis() / 1000; const PowerInfo& p = powerInfo(); char b[24];
+  putf("%s@voltix   up %uh %02um\n", shellIsRoot() ? "root" : "player", (unsigned)(s / 3600), (unsigned)(s / 60 % 60));
+  snprintf(b, sizeof b, "CPU %uMHz %.0fC", (unsigned)getCpuFrequencyMhz(), chipTemp()); putf("%-16s RAM %uK free\n", b, (unsigned)(memFreeInternal() / 1024));
+  if (p.meter) snprintf(b, sizeof b, "Bat %d%% %.0fmA", p.percent, fabsf(p.mA)); else snprintf(b, sizeof b, "Bat %d%%", getBatteryPercent()); putf("%-16s Disk %uK\n", b, (unsigned)(fsUsedCached() / 1024));
 }
 #if HAS_INA226
 // sensors — усі датчики; sensors 3.31 — підігнати лінію 3.3 В під мультиметр; sensors cap 360 — місткість акумулятора
@@ -273,7 +274,8 @@ static void cSeq() { if (!needArg(1)) return; int a = ac > 2 ? atoi(av[1]) : 1, 
 static void cCow() { String s = ac > 1 ? rest(1) : in ? String(in) : String("moo"); s.trim(); if (s.length() > 26) s = s.substring(0, 26); String l; for (unsigned i = 0; i < s.length() + 2; i++) l += '-'; putf(" %s\n< %s >\n %s\n  \\  ^__^\n   \\ (oo)\\____\n     (__)\\    )\\\n         ||--w|\n         ||  ||\n", l.c_str(), s.c_str(), l.c_str()); }
 static void cFortune() { static const char* const F[] = {"There is no place like 127.0.0.1", "It works on my console.", "Have you tried turning it off and on?", "99 bugs in the code... fix one: 127 bugs.", "Real gamers read the serial log.", "Solder is just hot glue with ambitions."}; putf("%s\n", F[random(6)]); }
 static void cMatrix() { act = SA_MATRIX; } static void cSl() { act = SA_TRAIN; }
-static void cRick() { put("We're no strangers to love\nYou know the rules and so do I\nNever gonna give you up!\n"); audioPlayRtttl("rick:d=16,o=5,b=114:c,d,f,d,8a.,8a.,4g.,c,d,f,d,8g.,8g.,8f.,e,8d"); }
+extern const char RICK_RTTTL[] = "Rickroll:d=16,o=5,b=114:g#,a#,c#6,a#,8f.6,8f.6,4d#.6,g#,a#,c#6,a#,8d#.6,8d#.6,8c#.6,c6,8a#,g#,a#,c#6,a#,4c#6,8d#6,8c.6,a#,8g#,8g#,4d#6,2c#6";
+static void cRick() { put("We're no strangers to love\nYou know the rules and so do I\nNever gonna give you up!\n"); audioPlayRtttl(RICK_RTTTL); }
 static void cSudo(); static void cSu() { act = SA_SUDO; if (shellIsRoot()) { act = SA_NONE; rootShell = true; } } static void cHelp();
 
 // ai <питання> — відповідь пише термінал (pcterm.h); у конвеєрі ШІ бачить вихід попередньої команди: dmesg | ai що це?

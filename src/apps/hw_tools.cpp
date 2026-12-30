@@ -433,27 +433,29 @@ static bool airRun() {
 }
 
 // ═══════════ Мелодії: ноти біжать стрічкою, як у піаніно-ролі ════════════════
+struct BzN { uint16_t f, ms; }; static BzN* mel = nullptr; static int melN = 0; static const int MEL_MAX = 320;
+static void melLoad(int i) { if (!mel) mel = (BzN*)malloc(sizeof(BzN) * MEL_MAX); melN = 0; if (mel) audioParseRtttl(melodies[i].rtttl, [](uint16_t f, uint16_t ms, void*) { if (melN < MEL_MAX) mel[melN++] = {f, ms}; }, nullptr); }
 static int melI = 0, noteI = 0; static bool melPlay = false; static uint32_t noteT = 0; static float melBar = 0, melKick = 0;
 static bool melRun() {
-  uint32_t now = millis(); const BzM* m = &melodies[melI];
+  uint32_t now = millis(); if (!melN) melLoad(melI); if (!melN) return false;
   int d = keyPressed(BTN_RIGHT) - keyPressed(BTN_LEFT), v = keyRepeat(BTN_UP) - keyRepeat(BTN_DOWN);
-  if (d) { melI = (melI + d + MELODY_COUNT) % MELODY_COUNT; m = &melodies[melI]; noteI = 0; noteT = now; nameX = d * 50; audioHold(melPlay ? m->d[0].f : 0); if (!melPlay) audioEvent(SND_NAV); }
+  if (d) { melI = (melI + d + MELODY_COUNT) % MELODY_COUNT; melLoad(melI); noteI = 0; noteT = now; nameX = d * 50; audioHold(melPlay ? mel[0].f : 0, true); if (!melPlay) audioEvent(SND_NAV); }
   if (v) { buzVol = constrain((int)buzVol + v, 0, 5); saveSettings(); }
-  if (keyPressed(BTN_A)) { melPlay = !melPlay; noteT = now; audioHold(melPlay ? m->d[noteI].f : 0); }
+  if (keyPressed(BTN_A)) { melPlay = !melPlay; noteT = now; audioHold(melPlay ? mel[noteI].f : 0, true); }
   if (keyPressed(BTN_B)) { melPlay = false; noteI = 0; audioHold(0); audioEvent(SND_BACK); return false; }
-  while (melPlay && now - noteT >= m->d[noteI].ms) { noteT += m->d[noteI].ms; if (++noteI >= m->l) { noteI = 0; } if (m->d[noteI].f) melKick = 1; audioHold(m->d[noteI].f); }   // час додаємо, а не міряємо: темп не пливе
+  while (melPlay && now - noteT >= mel[noteI].ms) { noteT += mel[noteI].ms; if (++noteI >= melN) { noteI = 0; } if (mel[noteI].f) melKick = 1; audioHold(mel[noteI].f, true); }   // час додаємо, а не міряємо: темп не пливе
   animTo(nameX, 0, 0.3f); animTo(melKick, 0, 0.25f);
-  animTo(melBar, (float)noteI / m->l, 0.3f);
+  animTo(melBar, (float)noteI / melN, 0.3f);
 
   u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_7x13B_tf); u8g2.drawStr(3 + (int)nameX, 24, m->n); uiHeader("Melodies", ICON_MUSIC);
+  u8g2.setFont(u8g2_font_7x13B_tf); u8g2.drawStr(3 + (int)nameX, 24, melodies[melI].n); uiHeader("Melodies", ICON_MUSIC);
   char b[12]; snprintf(b, sizeof b, "%d of %d", melI + 1, MELODY_COUNT); smallR(126, 18, b);
   for (int i = 0; i < 5; i++) { int h = 1 + i; if (i < buzVol) u8g2.drawBox(106 + i * 4, 26 - h, 3, h); else u8g2.drawHLine(106 + i * 4, 25, 3); }
   const int HEAD = 30; float x = HEAD - (melPlay ? now - noteT : 0) / 11.0f; int i = noteI;
-  while (i > 0 && x > 0) x -= m->d[--i].ms / 11.0f;                    // що вже прозвучало — лівіше
-  for (; i < m->l && x < 128; i++) {
-    int w = max(2, (int)(m->d[i].ms / 11.0f)), xx = (int)floorf(x); x += m->d[i].ms / 11.0f; if (!m->d[i].f) continue;
-    int y = 49 - constrain((int)(log2f(m->d[i].f / 150.0f) * 6.2f), 0, 19), x1 = max(0, xx), x2 = min(127, xx + w - 1); if (x2 < x1) continue;
+  while (i > 0 && x > 0) x -= mel[--i].ms / 11.0f;                    // що вже прозвучало — лівіше
+  for (; i < melN && x < 128; i++) {
+    int w = max(2, (int)(mel[i].ms / 11.0f)), xx = (int)floorf(x); x += mel[i].ms / 11.0f; if (!mel[i].f) continue;
+    int y = 49 - constrain((int)(log2f(mel[i].f / 380.0f) * 7.4f), 0, 19), x1 = max(0, xx), x2 = min(127, xx + w - 1); if (x2 < x1) continue;
     if (i == noteI && melPlay) { int k = (int)(melKick * 2); u8g2.drawBox(x1, y - 1 - k, x2 - x1 + 1, 4 + k); } else if (i < noteI) { for (int q = x1; q <= x2; q += 2) u8g2.drawPixel(q, y + 1); } else u8g2.drawBox(x1, y, x2 - x1 + 1, 2);
   }
   for (int y = 29; y < 53; y += 2) u8g2.drawPixel(HEAD, y);
@@ -488,7 +490,7 @@ void hwToolStop() {
     case TOOL_SERVO: pwmOff(); irD2Locked = false; break;
     case TOOL_GPIO: gpioRelease(); break;
     case TOOL_AIR: if (airOff) netSetRadio(false); break;
-    case TOOL_MELODY: audioHold(0); melPlay = false; break;
+    case TOOL_MELODY: audioHold(0); melPlay = false; free(mel); mel = nullptr; melN = 0; break;
     default: break;
   }
   own(255); toolMode = TOOL_MENU;

@@ -45,7 +45,7 @@ AudioOut audioOutput();
 void audioSetPins(uint8_t buzzerPin, uint8_t auxPin);
 
 // Черга: кожен виклик додає ноту; повертається одразу
-void audioTone(uint16_t freqHz, uint16_t ms);
+void audioTone(uint16_t freqHz, uint16_t ms, uint8_t loud = 255);      // loud — гучність ноти відносно загальної (луна, наростання)
 void audioRest(uint16_t ms);
 void audioStop();                        // очищає чергу і глушить звук
 bool audioBusy();                        // щось грає або чекає в черзі
@@ -81,4 +81,4 @@ void audioBootLogo();        // фінал, коли зібралась назв
 int  audioQueued();          // нот у черзі (щоб не накопичувати звук навігації)   // після старих інструментів, що самі чіпали LEDC буззера
 
 // Тривала нота без автозупинки (для ігор, де звук триває кадр) — 0 = тиша
-void audioHold(uint16_t freqHz);
+void audioHold(uint16_t freqHz, bool pluck = false);

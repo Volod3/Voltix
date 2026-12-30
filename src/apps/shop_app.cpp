@@ -34,7 +34,14 @@ static bool parse(const char* s, size_t n) {
   markHave(); return nG > 0 && *base;
 }
 static bool loadCached() { File f = LittleFS.open(LIST_FILE, "r"); if (!f) return false; const size_t n = f.size(); char* b = n < 200000 ? (char*)bigAlloc(n + 1) : nullptr; bool ok = b && f.read((uint8_t*)b, n) == n; f.close(); ok = ok && parse(b, n); free(b); return ok; }
-void shopOpen() { scr = S_CATS; cl = UiList(); typing = false; fetching = false; if (!nG) loadCached(); else markHave(); if (!fresh && netState() == NET_CONNECTED) fetching = inetFetch(LIST_URL, IJ_SHOP); }
+// Той самий список вшито в прошивку: гортати можна одразу й без мережі, а з мережі приїжджає лише новіший
+#if defined(GAMEOS_EMU)
+static bool loadBuiltin() { FILE* f = fopen("../../docs/arduboy.txt", "rb"); if (!f) return false; std::string s; char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, f)) > 0) s.append(t, n); fclose(f); return parse(s.data(), s.size()); }
+#else
+extern const char LIST0[] asm("_binary_docs_arduboy_txt_start"), LIST1[] asm("_binary_docs_arduboy_txt_end");
+static bool loadBuiltin() { return parse(LIST0, LIST1 - LIST0 - 1); }
+#endif
+void shopOpen() { scr = S_CATS; cl = UiList(); typing = false; fetching = false; if (!nG) { if (!loadCached()) loadBuiltin(); } else markHave(); if (!fresh && netState() == NET_CONNECTED) fetching = inetFetch(LIST_URL, IJ_SHOP); }
 void shopClose() { drop(); }
 
 static void showCat(int c) {                                      // -1 — те, що знайшов пошук
@@ -84,7 +91,7 @@ bool shopRun() {                                                  // false — �
     uiHeader("Get games"); const bool on = netState() == NET_CONNECTED;
     if (on && !fetching && ok) fetching = inetFetch(LIST_URL, IJ_SHOP);
     if (fetching) { uiSpinner(64, 30, 9); u8g2.setFont(UI_FONT); uiCenterStr(54, "Getting the list..."); }
-    else { u8g2.drawXBM(56, 14, 16, 16, on ? ICON_GLOBE : ICON_WIFI); u8g2.setFont(UI_FONT); uiCenterStr(42, on ? "No answer" : "Needs Wi-Fi"); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(53, on ? "A: try again" : "300+ free games are waiting"); }
+    else { u8g2.drawXBM(56, 14, 16, 16, on ? ICON_GLOBE : ICON_WIFI); u8g2.setFont(UI_FONT); uiCenterStr(42, !on ? "Needs Wi-Fi" : inetStatus(IJ_SHOP) == IS_ERROR ? inetError(IJ_SHOP) : "No answer"); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(53, on ? "A: try again" : "300+ free games are waiting"); }
     u8g2.sendBuffer(); return true;
   }
   if (scr == S_CATS) {

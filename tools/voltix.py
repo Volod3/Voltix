@@ -42,6 +42,33 @@ ART = """
  │                    ╰───╯           │
  ╰╮           ━━━━    ━━━━           ╭╯
   ╰──────────────────────────────────╯""".strip("\n").split("\n")
+LOGO = """
+██╗   ██╗ ██████╗ ██╗  ████████╗██╗██╗  ██╗
+██║   ██║██╔═══██╗██║  ╚══██╔══╝██║╚██╗██╔╝
+██║   ██║██║   ██║██║     ██║   ██║ ╚███╔╝
+╚██╗ ██╔╝██║   ██║██║     ██║   ██║ ██╔██╗
+ ╚████╔╝ ╚██████╔╝███████╗██║   ██║██╔╝ ██╗
+  ╚═══╝   ╚═════╝ ╚══════╝╚═╝   ╚═╝╚═╝  ╚═╝""".strip("\n").split("\n")
+
+
+def logo(anim=False):                                # VOLTIX: блакить → фіолет → рожевий; перший раз літери запалює блискавка
+    if not TTY: print("\n".join(LOGO)); return
+    if shutil.get_terminal_size((100, 30)).columns < 46: print(c("1;96", " V O L T I X")); return
+    def col(x): t = x / 43; a, b, k = ((0, 229, 255), (124, 92, 255), t * 2) if t < .5 else ((124, 92, 255), (255, 92, 200), t * 2 - 1); return [round(p + (q - p) * k) for p, q in zip(a, b)]
+    def frame(edge):
+        o = []
+        for y, l in enumerate(LOGO):
+            r = "  "
+            for x, ch in enumerate(l):
+                d = edge - x - y * .8; rgb = col(x) if d > 5 else [255, 255, 255] if d > 0 else None
+                r += f"\x1b[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m{ch}" if rgb and ch != " " else " "
+            o.append(r + "\x1b[0m\x1b[K")
+        return "\n".join(o)
+    print()
+    if anim:
+        for e in range(0, 54, 3): sys.stdout.write(frame(e) + "\x1b[5A\r"); sys.stdout.flush(); time.sleep(.018)
+    print(frame(99))
+
 GRAD = [51, 51, 45, 45, 39, 39, 75, 75, 111, 111, 147, 147, 183, 183, 219, 219, 219, 219, 219]
 ICONS = {"OS": "◆", "Host": "▣", "Kernel": "⚙", "Uptime": "◷", "Screen": "▤", "CPU": "◼", "Memory": "▦", "PSRAM": "▦", "Disk": "◉", "Battery": "▮", "Network": "≋", "Bluetooth": "ᛒ", "Mode": "☾"}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -93,7 +120,8 @@ class Shell:
 
     def info(self): return dict(l.split("\t", 1) for l in self.d.cmd("info") if "\t" in l)
 
-    def fetch(self):
+    def fetch(self, anim=False):
+        logo(anim)
         i = self.info(); cols = shutil.get_terminal_size((100, 30)).columns
         rows = [cyan("player") + "@" + cyan("voltix"), dim("─" * 30)]
         for k, v in i.items():
@@ -242,7 +270,7 @@ def main():
         readline.set_history_length(500); readline.set_completer_delims(" |>"); readline.set_completer(sh.complete); readline.set_completion_append_character("") if hasattr(readline, "set_completion_append_character") else None; readline.parse_and_bind("tab: complete")
         import atexit; atexit.register(readline.write_history_file, hist)
     except (ImportError, OSError): pass
-    sh.fetch(); print(dim("help — список команд, exit — вийти"))
+    sh.fetch(True); print(dim("help — список команд, exit — вийти"))
     while True:
         try: line = input(f"\x01\x1b[1;{'31' if sh.prompt.startswith('root') else '36'}m\x02{sh.prompt}\x01\x1b[0m\x02" if TTY else sh.prompt)
         except (EOFError, KeyboardInterrupt): print(); break

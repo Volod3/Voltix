@@ -6,6 +6,8 @@
 #include "../system/board.h"
 #include "../system/pcterm.h"
 #include "../system/ai.h"
+extern bool shellScreen; void drawVoltix(int base); void glint(int x, int y0, int y1);
+static String runHere(const char* c) { shellScreen = true; String r = shellRun(c); shellScreen = false; return r; }
 
 static const int COLS = 32, VIS = 9, LH = 7, MAXL = HAS_PSRAM ? 160 : 50;
 struct TLine { char s[COLS * 2 + 2]; };
@@ -45,7 +47,7 @@ static void finish(const char* c, const String& r) {
   }
 }
 static void execute(const char* c) {
-  if (c) { char e[200]; snprintf(e, sizeof e, "%s%s", shellPrompt(), c); add(e); strlcpy(last, c, sizeof last); finish(c, shellRun(c)); return; }
+  if (c) { char e[200]; snprintf(e, sizeof e, "%s%s", shellPrompt(), c); add(e); strlcpy(last, c, sizeof last); finish(c, runHere(c)); return; }
   char p[128]; strlcpy(p, pendingSudo, sizeof p); pendingSudo[0] = 0; bool su = !strcmp(p, "su"); finish(p, su ? shellRun("sudo -s") : shellRun(p));       // після дозволу
 }
 
@@ -68,7 +70,7 @@ static void drawTrain() {
 
 void appTerminalRun() {
   if (!ln) { ln = (TLine*)bigCalloc(sizeof(TLine) * MAXL); if (!ln) { uiToast("Not enough memory"); navBack(); return; } }
-  if (navJustEntered()) { mode = T_SHOW; uiMenuClose(); if (!started) { started = true; add(shellRun("fastfetch").c_str()); shellAct(); add("Welcome! A: type, >: commands\n"); } }
+  if (navJustEntered()) { mode = T_SHOW; uiMenuClose(); if (!started) { started = true; add(runHere("fastfetch").c_str()); shellAct(); add("A: type  >: commands  B: back\n"); } }
   if (mode == T_MATRIX || mode == T_TRAIN) { if (keyPressed(BTN_A) || keyPressed(BTN_B)) { mode = T_SHOW; keyConsumeAll(); } else if (mode == T_MATRIX) drawMatrix(); else drawTrain(); return; }
   if (mode == T_AI) {                                        // ШІ пише відповідь: B — зупинити
     sysWake(); String o; if (keyPressed(BTN_B)) { aiTermStop(); mode = T_SHOW; add("^C\n"); keyConsumeAll(); }
@@ -108,7 +110,10 @@ void appTerminalRun() {
   int y0 = (int)roundf(-(scroll - floorf(scroll)) * LH);
   for (int k = 0; k <= VIS + 1; k++) {
     int i = (int)floorf(scroll) + k, y = y0 + (k + 1) * LH - 1; if (i < first || y < 5 || y > 69) continue;
-    if (i < vis) uiDrawUTF8(0, y, ln[i % MAXL].s);
+    if (i < vis && ln[i % MAXL].s[0] == 2) {                // логотип на чотири рядки; раз на кілька секунд по ньому пробігає блик
+      const int row = ln[i % MAXL].s[1] - '0', base = y - row * LH + 20; if (k && row) continue; drawVoltix(base); u8g2.setFont(u8g2_font_4x6_t_cyrillic);
+      const uint32_t g = millis() % 3600; if (g < 520 && vs.animSpeed != 3 && base < 64) glint(4 + (int)(g * 114 / 520), max(0, base - 25), base);
+    } else if (i < vis) uiDrawUTF8(0, y, ln[i % MAXL].s);
     else if (i == vis && done && mode == T_AI) {            // «думає»: зірочка крутиться, поруч — скільки знаків уже є
       static const char S[] = "|/-\\"; char b[40]; int w = aiWaitLeft(), n = strlen(aiLive()); if (w) snprintf(b, sizeof b, "%c free AI: wait %d s", S[(millis() / 110) & 3], w); else if (n) snprintf(b, sizeof b, "%c writing, %d", S[(millis() / 110) & 3], n); else snprintf(b, sizeof b, "%c thinking", S[(millis() / 110) & 3]);
       u8g2.drawStr(0, y, b);

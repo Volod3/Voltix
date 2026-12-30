@@ -254,7 +254,12 @@ static String fUrl[3], fBody[3], fPost[3], fType[3];
 static void jobFetch(InetJob j) {
   String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP];
 #if HAS_PSRAM
-  String& post = fPost[j - IJ_APP]; const bool sends = post.length(); int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), (j == IJ_SHOP ? 128 : 48) * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); char e[24];      // Вікіпедія відмовляє безіменним клієнтам
+  String& post = fPost[j - IJ_APP]; const bool sends = post.length(); int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), (j == IJ_SHOP ? 128 : 48) * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); char e[24];
+  if (j == IJ_SHOP && (code < 0 || code >= 403) && code != 404 && code != -100 && !strncmp(url.c_str(), "https://raw.githubusercontent.com/", 34)) {      // GitHub мовчить — той самий файл є в jsDelivr: /хто/що/гілка/шлях → gh/хто/що@гілка/шлях
+    const char* p = url.c_str() + 34; const char* a = strchr(p, '/'); const char* b = a ? strchr(a + 1, '/') : nullptr;
+    if (b) { String m = "https://cdn.jsdelivr.net/gh/"; m.concat(p, b - p); m += '@'; m += b + 1; code = httpDo(m.c_str(), body, 10000, nullptr, "", 128 * 1024, "GameOS/" VOLTIX_VERSION); }
+  }
+       // Вікіпедія відмовляє безіменним клієнтам
   if (code == 200 || (sends && code > 200 && code < 300)) { status[j] = IS_OK; return; }
   snprintf(e, sizeof e, code == -100 ? "Answer is too big" : code == -101 ? "Bad address" : code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e);
 #else

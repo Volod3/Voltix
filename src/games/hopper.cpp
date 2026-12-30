@@ -338,12 +338,12 @@ static bool hopBtnDown(uint8_t m) { return hopEdge & m; }
 // ============================================================
 
 struct HOP_NOTE { uint16_t hz, ms, rest; };
-static const HOP_NOTE hopSndStart[] = {{523,100,25},{587,100,25},{659,100,25},{698,100,25},{784,200,0},{0,0,0}};
-static const HOP_NOTE hopSndJump[]  = {{44,15,0},{87,15,0},{175,15,0},{349,15,0},{0,0,0}};          // дві найнижчі ноти оригіналу (11 і 22 Гц) не чутно
-static const HOP_NOTE hopSndClear[] = {{880,40,40},{1175,40,40},{1480,40,40},{0,0,0}};              // повторюється до наступного рівня
-static const HOP_NOTE hopSndOver[]  = {{196,120,10},{185,140,20},{175,160,30},{165,180,40},{156,200,50},{147,220,60},{139,240,70},{0,0,0}};
-static const HOP_NOTE hopSnd1[]     = {{440,10,0},{0,0,0}};
-static const HOP_NOTE hopSnd2[]     = {{587,20,0},{0,0,0}};
+static const HOP_NOTE hopSndStart[] = {{523,90,10},{659,90,10},{784,90,10},{1047,90,10},{784,90,10},{1047,260,0},{0,0,0}};
+static const HOP_NOTE hopSndJump[] = {{392,9,0},{494,9,0},{622,9,0},{784,10,0},{988,12,0},{0,0,0}};          // «стриб»: пружина вгору. Низькі ноти оригіналу (11–87 Гц) на буззері — лише клацання
+static const HOP_NOTE hopSndClear[] = {{784,70,0},{988,70,0},{1175,70,0},{1568,140,20},{1175,70,0},{1568,300,0},{0,0,0}};              // один раз: у колі це пищало до самого рівня
+static const HOP_NOTE hopSndOver[] = {{784,110,15},{740,110,15},{698,110,15},{659,220,30},{523,140,20},{392,380,0},{0,0,0}};
+static const HOP_NOTE hopSnd1[] = {{880,12,0},{0,0,0}};
+static const HOP_NOTE hopSnd2[] = {{880,14,0},{1319,22,0},{0,0,0}};
 static uint8_t hopSndPrio = 255;
 static void hopPlay(const HOP_NOTE* n, uint8_t prio) {
     if (!hopSound || !vs.gameSound) return;
@@ -660,7 +660,6 @@ static bool hopUpdateGame(void) {
     }
     if (hopState != HOP_STATE_OVER) hopMoveFloors(sx, sy, hopPlayerJump);
     hopMoveChips(sx, sy, hopPlayerJump);
-    if (hopState == HOP_STATE_CLEAR && !audioBusy()) hopPlay(hopSndClear, 2);
 
     if (hopState == HOP_STATE_GAME || hopState == HOP_STATE_OVER) {
         hopMovePlayer();

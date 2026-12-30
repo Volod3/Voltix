@@ -27,12 +27,12 @@ static void push(uint16_t f, uint16_t ms) {
   notes.push_back({s, s + ms, f}); queueEnd = s + ms;
   while (notes.size() > 200) notes.pop_front();
 }
-void audioTone(uint16_t f, uint16_t ms) { if (vol && ms) push(f, ms); }
+void audioTone(uint16_t f, uint16_t ms, uint8_t) { if (vol && ms) push(f, ms); }
 void audioRest(uint16_t ms) { if (ms) push(0, ms); }
 void audioStop() { std::lock_guard<std::mutex> l(nm); notes.clear(); queueEnd = 0; hold = 0; }
 int audioQueued() { std::lock_guard<std::mutex> l(nm); uint32_t now = millis(); int n = 0; for (auto& x : notes) if (x.end > now) n++; return n; }
 bool audioBusy() { return audioQueued() > 0; }
-void audioHold(uint16_t f) { hold = vol ? f : 0; }
+void audioHold(uint16_t f, bool) { hold = vol ? f : 0; }
 uint16_t audioCurrentFreq() {
   std::lock_guard<std::mutex> l(nm);
   uint32_t now = millis();

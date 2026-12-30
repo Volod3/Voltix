@@ -133,18 +133,20 @@ void audioEvent(SoundEvent ev) {
 // Тема зі своїм «boot» грає свою мелодію замість цього.
 static bool ownBoot() { return themeEv[SND_BOOT].length() > 0; }
 void audioBootHum(float k) {
-  if (k < 0) { audioHold(0); return; } if (ownBoot()) return;
-  const float w = sinf(millis() / 1000.0f * 6.2832f * (7 + 9 * k)); audioHold((uint16_t)(65 + 40 * k + 520 * k * k * k * k + w * (3 + 22 * k * k)));      // двигун розганяється, вібрато частішає
+  static int step = 0; if (k < 0) { step = 0; audioHold(0); return; } if (ownBoot()) return;
+  // розгін: тихі краплі частішають, гучнішають і піднімаються
+  static const uint16_t N[] = {392, 523, 587, 784, 880, 1047, 1175, 1568, 1760}; static const uint8_t AT[] = {2, 24, 42, 56, 67, 76, 84, 90, 95};
+  while (step < 9 && k * 100 >= AT[step]) { audioTone(N[step], 34, 70 + step * 20); step++; }
 }
-static void arp(const uint16_t* n, int cnt, int ms, int times) { for (int t = 0; t < times; t++) for (int i = 0; i < cnt; i++) audioTone(n[i], ms); }
 void audioBootHit() {
-  audioHold(0); if (ownBoot()) { audioEvent(SND_BOOT); return; }
-  for (int i = 0; i < 12; i++) audioTone((uint16_t)(1500 * powf(0.80f, i)), 11);                          // удар: стрімко вниз
-  audioTone(98, 60); audioRest(25);
-  static const uint16_t UP[] = {440, 523, 659, 880, 1047, 1319, 1760}; for (int r = 0; r < 2; r++) for (int i = 0; i < 7; i++) audioTone(UP[i] >> (r ? 0 : 1), 34);      // іскри злітаються в літери
+  audioStop(); if (ownBoot()) { audioEvent(SND_BOOT); return; }
+  for (int i = 0; i < 7; i++) audioTone((uint16_t)(1300 * powf(0.72f, i)), 9);                             // удар
+  audioRest(45);
+  static const uint16_t F[][3] = {{784, 105, 255}, {1047, 105, 255}, {1319, 105, 255}, {1568, 210, 255}, {1319, 105, 230}, {1568, 330, 255}, {1568, 90, 90}, {1568, 90, 40}};      // клич: соль-до-мі-соль, мі-соль і луна
+  for (auto& n : F) audioTone(n[0], n[1], n[2]);
 }
 void audioBootLogo() {
   if (ownBoot()) return;
-  static const uint16_t F[] = {349, 440, 523, 698}, G[] = {392, 494, 587, 784}, C[] = {523, 659, 784, 1047}, C2[] = {1047, 1319, 1568, 2093};
-  arp(F, 4, 26, 2); arp(G, 4, 26, 2); arp(C, 4, 24, 3); audioRest(30); arp(C2, 4, 30, 1); audioTone(2093, 150); audioRest(40); audioTone(1568, 40); audioTone(2093, 220);
+  static const uint16_t C[][3] = {{1397, 90, 230}, {1760, 90, 230}, {2093, 90, 240}, {1568, 90, 240}, {1976, 90, 240}, {2349, 90, 250}, {2093, 80, 255}, {2637, 80, 255}, {3136, 80, 255}, {2093, 420, 255}, {2093, 110, 80}, {2093, 110, 35}};      // фа — соль — до: розв'язка
+  for (auto& n : C) audioTone(n[0], n[1], n[2]);
 }

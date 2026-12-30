@@ -144,8 +144,8 @@ static const int PAD_W = 100, PAD_H = 90; static uint8_t padBody[PAD_W * PAD_H /
 static void padMake() {
   padReady = true; for (int y = 0; y < PAD_H; y++) for (int x = 0; x < PAD_W; x++) {
     const float g = fabsf((x + 0.5f - PAD_W / 2) / 4), v = (y + 0.5f - PAD_H / 2) / 4;
-    // бампери — дві плашки над корпусом, відділені щілиною; їхній низ повторює дугу корпусу
-    const bool bumper = inCapsule(g, v, 5.2f, -8.6f, 8.6f, -7.2f, 1.9f) && !inCapsule(g, v, 0, -2.0f, 5.9f, -2.0f, 6.6f);
+    // бампери — два невеликі виступи на плечах корпусу
+    const bool bumper = inCapsule(g, v, 5.1f, -7.7f, 7.0f, -7.2f, 1.25f);
     if (!bumper && !inCapsule(g, v, 0, -2.0f, 5.9f, -2.0f, 5.7f) && !inCapsule(g, v, 7.4f, -1, 9.2f, 5.0f, 2.75f)) continue;
     if (fabsf(g - 1.3f) < 0.75f && fabsf(v + 3.6f) < 0.4f) continue; const int i = y * PAD_W + x; padBody[i >> 3] |= 1 << (i & 7);
   }
@@ -259,7 +259,7 @@ static const char* const A_MUTE[]    = {"......#.......", ".....##.......", "...
 static const char* const A_TORCH[]   = {".1....1....1.", "..1...1...1..", ".............", "..#########..", "..#########..", "...#######...", "....#####....", "....##.##....", "....##.##....", "....#####....", "....#####....", "....#####....", ".....###....."};
 static const char* const A_BULB[]    = {"....#####....", "..##.....##..", ".##.......##.", ".#...1.1...#.", ".#..1.1.1..#.", ".#..1.1.1..#.", ".##..1.1..##.", "..##.1.1.##..", "...#.1.1.#...", "...#######...", ".............", "...#######...", "....#####...."};
 static const char* const A_BT[]      = {"....##...", "....###..", "#...#.##.", "##..#..##", ".##.#.##.", "..#####..", "...###...", "..#####..", ".##.#.##.", "##..#..##", "#...#.##.", "....###..", "....##..."};
-static const char* const A_WIFI[]    = {"....3333333....", "..33333333333..", ".3333.....3333.", "333....2....333", ".3..2222222..3.", "...222222222...", "..222.....222..", "...2..###..2...", ".....#####.....", "......###......", ".......#......."};
+static const char* const A_WIFI[]    = {"....3333333....", "..33333333333..", ".333.......333.", "33...........33", ".....22222.....", "...222222222...", "...22.....22...", "...............", "......###......", "......###......", "......###......"};
 struct TileArt { const char* const* rows; uint8_t n; };
 static float glow[5];                                        // 0 — вимкнено, 1 — увімкнено, плавно
 static void drawTileIcon(int i, int oy, bool sel) {
@@ -425,7 +425,7 @@ static const ListItem APPS[] = {
   {"Wi-Fi", ICON_WIFI, MODE_WIFI, ""},
   {"Bluetooth", ICON_BT, MODE_BLUETOOTH, "mouse, keys"},
 #if defined(BOARD_ULTRA)
-  {"USB to PC", ICON_MOUSE, MODE_USBPC, "mouse, keys"},
+  {"USB to PC", ICON_USB, MODE_USBPC, "mouse, keys"},
 #endif
   {"Calculator", ICON_CALC, MODE_CALCULATOR, ""},
   {"Timer", ICON_TIMER, MODE_TIMER, ""},

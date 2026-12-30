@@ -115,6 +115,7 @@ static void drawSay(int x, int y, int w, int pct, bool chg) {
   u8g2.drawLine(x, y + 6, x - 4, y + 9); u8g2.drawLine(x - 4, y + 9, x, y + 12);
   u8g2.setFont(u8g2_font_4x6_tf); char b[24];
   strlcpy(b, say, min((int)sizeof b, min(vis, cut) + 1)); u8g2.drawStr(x + 4, y + (cut < len ? 8 : 12), b);
+  if (cut < len && len - cut - 1 > COLS) len = cut + 1 + COLS, vis = min(vis, len);      // запобіжник: за рамку не вилізе ніщо
   if (cut < len && vis > cut) { strlcpy(b, say + cut + 1, min((int)sizeof b, vis - cut)); u8g2.drawStr(x + 4, y + 15, b); }
 }
 
@@ -319,7 +320,7 @@ void appBatteryRun() {
   if (keyPressed(BTN_LEFT) && page > 0) { page--; audioEvent(SND_NAV); }
   if (keyPressed(BTN_A)) {
     vs.powerSave = vs.powerSave == 2 ? 1 : 2; settingsSave(); audioEvent(vs.powerSave == 2 ? SND_TOGGLE_ON : SND_TOGGLE_OFF); page = 0;
-    sayNow(vs.powerSave != 2 ? "Full speed! Saving starts at 20%" : powerInfo().state == PWR_BATTERY ? "Small steps now. We will last longer" : "Good. I will save off the cable");
+    sayNow(vs.powerSave != 2 ? "Full speed! I save from 20%" : powerInfo().state == PWR_BATTERY ? "Small steps now. We last longer" : "Good. I will save off the cable");
   }
   if (keyPressed(BTN_B) || (sliding && keyPressed(BTN_UP))) { audioEvent(SND_BACK); if (sliding) navSlide(-2); navBack(); return; }
   // сторінка перегортається за чверть секунди і стає рівно на місце: пружина довго доїжджала, і з краю стирчав шматок сусідньої

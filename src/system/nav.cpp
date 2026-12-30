@@ -27,11 +27,13 @@ static int navDepth(GameMode m) {
 void navGo(GameMode m) {
   if (m == currentMode) return;
   if (backTop < 8) backStack[backTop++] = currentMode;
+  if (m != currentMode) audioHold(0);
   currentMode = m;
 }
 
 void navBack() {
   GameMode to = backTop > 0 ? backStack[--backTop] : navParent(currentMode);
+  if (to != currentMode) audioHold(0);
   currentMode = to;
 }
 

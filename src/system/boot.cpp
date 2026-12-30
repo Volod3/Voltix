@@ -123,7 +123,7 @@ static int grab(uint8_t (*out)[2]) {                                     // св
   for (int x = 0; x < 128; x++) for (int y = 0; y < 64; y++) if (b[(y >> 3) * 128 + x] >> (y & 7) & 1 && n < SPARKS) { out[n][0] = x; out[n][1] = y; n++; }
   return n;
 }
-static void drawVoltix() { u8g2.setFont(u8g2_font_logisoso24_tr); const char* s = "VOLTIX"; int w = 0; for (const char* c = s; *c; c++) { char k[2] = {*c, 0}; w += u8g2.getStrWidth(k) + 2; } int x = 65 - w / 2; for (const char* c = s; *c; c++) { char k[2] = {*c, 0}; u8g2.drawStr(x, 41, k); x += u8g2.getStrWidth(k) + 2; } }
+void drawVoltix(int base = 41) { u8g2.setFont(u8g2_font_logisoso24_tr); const char* s = "VOLTIX"; int w = 0; for (const char* c = s; *c; c++) { char k[2] = {*c, 0}; w += u8g2.getStrWidth(k) + 2; } int x = 65 - w / 2; for (const char* c = s; *c; c++) { char k[2] = {*c, 0}; u8g2.drawStr(x, base, k); x += u8g2.getStrWidth(k) + 2; } }
 static const int LX = 7, LY = 18;
 static void drawGameos(int dx = 0) { u8g2.setBitmapMode(1); u8g2.drawXBM(LX + dx, LY, GOS_BIGLOGO_W, GOS_BIGLOGO_H, GOS_BIGLOGO); }
 static void bolt(int x0, int y0, int x1, int y1, int wild, int thick, uint32_t seed) {        // ламана блискавка; seed — форма
@@ -131,7 +131,7 @@ static void bolt(int x0, int y0, int x1, int y1, int wild, int thick, uint32_t s
   int px = x0, py = y0; for (int i = 1; i <= 7; i++) { int x = x0 + (x1 - x0) * i / 7 + (i < 7 ? rnd(wild) : 0), y = y0 + (y1 - y0) * i / 7; for (int k = 0; k < thick; k++) u8g2.drawLine(constrain(px + k, 0, 127), py, constrain(x + k, 0, 127), y);
     if (thick > 1 && (i == 3 || i == 5)) u8g2.drawLine(constrain(x, 0, 127), y, constrain(x + (i == 3 ? 16 : -18), 0, 127), min(63, y + 9)); px = x; py = y; }
 }
-static void glint(int x, int y0, int y1) { u8g2.setDrawColor(0); for (int w = 0; w < 5; w++) if (w != 2) u8g2.drawLine(constrain(x + w + 7, 0, 127), y0, constrain(x + w, 0, 127), y1); u8g2.setDrawColor(1); }
+void glint(int x, int y0, int y1) { u8g2.setDrawColor(0); for (int w = 0; w < 5; w++) if (w != 2) u8g2.drawLine(constrain(x + w + 7, 0, 127), y0, constrain(x + w, 0, 127), y1); u8g2.setDrawColor(1); }
 
 // Найдовші паузи між кадрами вступу — видно командою jank
 void jankIntro(uint32_t ms, uint32_t at);

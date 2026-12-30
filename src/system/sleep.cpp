@@ -49,6 +49,7 @@ void sleepBoot() {
 #if HAS_PROMICRO
   gpio_deep_sleep_hold_dis();
   for (gpio_num_t p : HELD) gpio_hold_dis(p);
+  for (int p : {18, 21, 38, 39, 40}) gpio_hold_dis((gpio_num_t)p);
 #endif
 }
 
@@ -63,6 +64,7 @@ static void goSleep(uint32_t sec) {
 #if HAS_PROMICRO
   digitalWrite(IR_PIN, LOW); pinMode(IR_PIN, OUTPUT); digitalWrite(IR_PIN, LOW);
   for (gpio_num_t p : HELD) gpio_hold_en(p);
+  if (vs.audioOut != 1) { ledcDetachPin(buzPin); pinMode(buzPin, OUTPUT); digitalWrite(buzPin, LOW); gpio_hold_en((gpio_num_t)buzPin); }      // інакше вимкнена приставка попискує: пін висить у повітрі
   gpio_deep_sleep_hold_en();
 #endif
   Serial.println("[GameOS] power off"); Serial.flush();

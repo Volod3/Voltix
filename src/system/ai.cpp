@@ -629,7 +629,7 @@ static void work(Job* j) {
     if (j->prov == AP_FREE && code == 200) freeAt = millis() | 1;
     waitTill = 0;
     if (liveLen || code == 200 || code == 400 || code == 401 || code == 403 || code == 404) break;
-    if (code == 402 && j->prov == AP_FREE && limited < 4) {      // одна відповідь на 45 с на всю мережу Wi-Fi: чекаємо самі й рівно стільки, скільки каже сервіс
+    if (code == 402 && j->prov == AP_FREE && limited < 4 && retryS < 120) {      // одна відповідь на 45 с на всю мережу Wi-Fi: чекаємо самі й рівно стільки, скільки каже сервіс
       limited++; tr--; waitAll = constrain(retryS > 0 ? retryS : 45, 1, 60) + 1; waitTill = (millis() + waitAll * 1000) | 1;
       while ((int32_t)(waitTill - millis()) > 0 && !stopReq) vTaskDelay(pdMS_TO_TICKS(100)); waitTill = 0; continue;
     }
@@ -640,7 +640,7 @@ static void work(Job* j) {
     char e[96];
     switch (code) {
       case 401: case 403: strcpy(e, "Wrong key: check Keys"); break;
-      case 402: strcpy(e, j->prov == AP_FREE ? "Free AI: 1 answer per 45 s, wait" : "No credits left on this key"); break;
+      case 402: if (j->prov == AP_FREE && retryS >= 120) snprintf(e, sizeof e, "Free limit is used up. Wait %d h or add a free key", (retryS + 3599) / 3600); else strcpy(e, j->prov == AP_FREE ? "Free AI: 1 answer per 45 s, wait" : "No credits left on this key"); break;
       case 451: strcpy(e, "The AI declined to answer this"); break;
       case 413: strcpy(e, "The picture is too big"); break;
       case 404: case 400: strlcpy(e, why[0] ? why : "Model is not available", sizeof e); break;

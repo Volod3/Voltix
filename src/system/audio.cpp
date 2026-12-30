@@ -18,7 +18,7 @@ static const i2s_port_t AUX_PORT = I2S_NUM_0;
 static const int AUX_BLOCK = 256;          // кадрів за один запис у DMA
 static const uint32_t SYNTH_RATE = 32000;  // частота синтезу тонів на AUX
 
-struct Note { uint16_t freq, ms; uint8_t gen; };     // gen — номер «епохи»: audioStop() починає нову, і ноти старої мовчать
+struct Note { uint16_t freq, ms; uint8_t gen, loud; };     // gen — номер «епохи»: audioStop() починає нову, і ноти старої мовчать
 
 static QueueHandle_t q = nullptr;
 static TaskHandle_t task = nullptr;
@@ -26,7 +26,7 @@ static volatile uint8_t vol = 3;
 static volatile AudioOut out = AUDIO_OUT_BUZZER;
 static volatile uint8_t buzPinV = 5, auxPinV = 15;
 static volatile uint8_t gen = 0;
-static volatile uint16_t holdFreq = 0;
+static volatile uint16_t holdFreq = 0; static volatile bool holdPluck = false; static volatile uint8_t holdSeq = 0;
 static volatile bool busyFlag = false;
 static volatile uint8_t level = 0;
 static volatile uint16_t curFreq = 0;
@@ -101,21 +101,26 @@ static bool buzRouted() {
   return GPIO.func_out_sel_cfg[buzPinV].func_sel == LEDC_HS_SIG_OUT0_IDX + BUZ_CH;
 #endif
 }
-static void buzWrite(uint16_t f) {
+// Нота згасає, як у музичної скриньки: удар і плавний спад. Рівний писк тієї самої висоти звучить як будильник
+static uint8_t envelope(uint32_t e) { return e < 12 ? 255 : 90 + (uint8_t)(165 * expf(-(float)(e - 12) / 170.0f)); }
+// Пін буззера ніколи не висить у повітрі: без ноти на ньому рівний нуль, інакше транзистор ловить завади і буззер пищить сам
+static bool buzReady() {
+  if (pinsHeld || audioPinLent() || !wantBuzzer()) return false;
+  if (buzAttached && buzAttachedPin == buzPinV && buzRouted()) return true;
+  if (buzAttached && buzAttachedPin != buzPinV) { ledcDetachPin(buzAttachedPin); pinMode(buzAttachedPin, INPUT); }
+  ledcSetup(BUZ_CH, 2000, 11); ledcWrite(BUZ_CH, 0); ledcAttachPin(buzPinV, BUZ_CH);
+  buzAttached = true; buzAttachedPin = buzPinV; return true;
+}
+static uint16_t buzDuty(uint8_t amp) { static const uint8_t duty[6] = {0, 9, 22, 48, 88, 128}; return max(6, (duty[vol > 5 ? 5 : vol] << 3) * amp / 255); }
+static void buzWrite(uint16_t f, uint8_t amp) {
   if (pinsHeld || audioPinLent()) return;
   if (!wantBuzzer() || vol == 0 || f == 0) {
     if (buzAttached) ledcWrite(BUZ_CH, 0);
     return;
   }
-  if (!buzAttached || buzAttachedPin != buzPinV || !buzRouted()) {
-    if (buzAttached && buzAttachedPin != buzPinV) { ledcDetachPin(buzAttachedPin); pinMode(buzAttachedPin, INPUT); }
-    ledcSetup(BUZ_CH, 2000, 11);
-    ledcAttachPin(buzPinV, BUZ_CH);
-    buzAttached = true; buzAttachedPin = buzPinV;
-  }
-  static const uint8_t duty[6] = {0, 9, 22, 48, 88, 128};
+  if (!buzReady()) return;
   ledcChangeFrequency(BUZ_CH, max<uint16_t>(f, 40), 11);     // 11 біт: із 8 бітами таймер не вміє нижче 305 Гц, і низькі ноти звучали попередньою
-  ledcWrite(BUZ_CH, duty[vol > 5 ? 5 : vol] << 3);
+  ledcWrite(BUZ_CH, buzDuty(amp));
 }
 
 // ── WAV ───────────────────────────────────────────────────────────────────────
@@ -158,14 +163,14 @@ static bool wavOpen(const char* path, uint32_t base = 0) {
 
 // ── Синтез тону для AUX ───────────────────────────────────────────────────────
 static uint32_t phase = 0;
-static int16_t renderTone(uint16_t f) {
+static int16_t renderTone(uint16_t f, uint8_t amp) {
   if (f == 0) return 0;
   phase += (uint32_t)(((uint64_t)f << 32) / auxRate);
   // м'який меандр: трохи заокруглені фронти, щоб не різало вухо
   int32_t p = (int32_t)(phase >> 16) - 32768;           // пилка -32768..32767
   int32_t tri = (p < 0 ? -p : p) * 2 - 32768;            // трикутник
   int32_t sq = (phase & 0x80000000u) ? 22000 : -22000;   // меандр
-  return (int16_t)((sq * 3 + tri) / 4);
+  return (int16_t)((sq * 3 + tri) / 4 * amp / 255);
 }
 
 static int16_t volScale(int32_t s) {
@@ -175,7 +180,7 @@ static int16_t volScale(int32_t s) {
 
 // ── Основна задача ────────────────────────────────────────────────────────────
 static void audioTask(void*) {
-  Note cur = {0, 0, 0}; uint8_t seen = 0;
+  Note cur = {0, 0, 0, 255}; uint8_t seen = 0, hSeq = 0, ampWas = 0; uint32_t onset = 0, idleT = 0;
   uint32_t noteEnd = 0;
   bool noteOn = false;
   int16_t buf[AUX_BLOCK * 2];
@@ -190,17 +195,20 @@ static void audioTask(void*) {
       TickType_t wait = (wantAux() && (wavOn || holdFreq)) ? 0 : pdMS_TO_TICKS(holdFreq ? 2 : 20);
       if (xQueueReceive(q, &cur, wait) == pdTRUE) {
         if (cur.gen != gen) continue;
-        noteOn = true; noteEnd = millis() + cur.ms;
+        noteOn = true; onset = millis(); noteEnd = onset + cur.ms;
       }
     }
     uint16_t f = noteOn ? cur.freq : holdFreq;
-    curFreq = f;
+    curFreq = f; if (!noteOn && hSeq != holdSeq) onset = millis(); hSeq = holdSeq;
+    const bool soft = noteOn ? cur.ms >= 60 : (bool)holdPluck; uint8_t amp = soft ? envelope(millis() - onset) : 255; if (noteOn) amp = amp * cur.loud / 255;
     busyFlag = noteOn || wavOn || uxQueueMessagesWaiting(q) > 0;
 
     // буззер — просто частота
     static uint16_t lastBuz = 0xFFFF;
     if (auxOn && !wantAux()) { auxStop(); lastBuz = 0xFFFF; }   // пін спершу звільняє AUX, потім бере буззер
-    if (f != lastBuz) { buzWrite(f); lastBuz = f; }
+    if (f != lastBuz || (f && noteOn && cur.freq && onset == millis())) { buzWrite(f, amp); lastBuz = f; ampWas = amp; }
+    else if (f && abs(amp - ampWas) > 5) { ampWas = amp; if (buzReady() && vol) ledcWrite(BUZ_CH, buzDuty(amp)); }
+    else if (!f && millis() - idleT > 200) { idleT = millis(); buzReady(); }
 
     if (wantAux() && (wavOn || f || noteOn)) {
       uint32_t rate = wavOn ? wavRate : SYNTH_RATE;
@@ -224,14 +232,14 @@ static void audioTask(void*) {
             s = ((int32_t)p[0] - 128) << 8;
             if (wavCh == 2) s = (s + (((int32_t)p[1] - 128) << 8)) / 2;
           }
-          if (f) s = (s + renderTone(f) / 2);
+          if (f) s = (s + renderTone(f, amp) / 2);
           int16_t v = volScale(s);
           buf[2 * i] = v; buf[2 * i + 1] = v;
         }
         wavPlayed += got;
         if (got <= 0 || wavPlayed >= wavDataLen) { wavOn = false; wav.close(); }
       } else {
-        for (int i = 0; i < n; i++) { int16_t v = volScale(renderTone(f)); buf[2*i] = v; buf[2*i+1] = v; }
+        for (int i = 0; i < n; i++) { int16_t v = volScale(renderTone(f, amp)); buf[2*i] = v; buf[2*i+1] = v; }
       }
       if (n > 0) {
         int pk = 0;
@@ -274,15 +282,15 @@ void audioSetPins(uint8_t b, uint8_t a) {
 bool isGameMode();
 static bool gameMuted() { return !vs.gameSound && isGameMode(); }   // «Game sounds» у налаштуваннях
 
-void audioTone(uint16_t f, uint16_t ms) {
+void audioTone(uint16_t f, uint16_t ms, uint8_t loud) {
   if (!q || vol == 0 || ms == 0 || gameMuted()) return;
-  Note n = {f, ms, gen};
+  Note n = {f, ms, gen, loud};
   xQueueSend(q, &n, 0);
 }
-void audioRest(uint16_t ms) { if (q && ms) { Note n = {0, ms, gen}; xQueueSend(q, &n, 0); } }
+void audioRest(uint16_t ms) { if (q && ms) { Note n = {0, ms, gen, 255}; xQueueSend(q, &n, 0); } }
 void audioStop() { gen = gen + 1; holdFreq = 0; if (q) xQueueReset(q); }
 bool audioBusy() { return busyFlag || (q && uxQueueMessagesWaiting(q)); }
-void audioHold(uint16_t f) { holdFreq = (vol && !gameMuted() ? f : 0); }
+void audioHold(uint16_t f, bool pluck) { holdPluck = pluck; holdFreq = (vol && !gameMuted() ? f : 0); if (pluck) holdSeq = holdSeq + 1; }
 
 // ── WAV API ──────────────────────────────────────────────────────────────────
 bool audioPlayWav(const char* path) {
