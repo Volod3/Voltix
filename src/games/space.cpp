@@ -1,690 +1,185 @@
-// Voltix — гра SPACE
-// Винесено з основного файлу; спільні функції системи — у voltix.h
-#include "../voltix.h"
+// GameOS — гра SPACE (на спільному рушії games/engine)
+// Хвилі прибульців влітають дугою, стають у стрій, гойдаються і пікірують; кожна п'ята хвиля — бос.
+// Стрій хвилі — три рядки по 8 символів: 1 — малюк, 2 — краб, 3 — танк (два влучання). Свою хвилю додати легко.
+#include "engine.h"
 
 namespace Space {
-  #define DISPLAY_WIDTH 128
-  #define DISPLAY_HEIGHT 64
-  #define MAX_STARS 15
-  #define MAX_ENEMIES 12
-  #define MAX_BULLETS 4
-  #define MAX_ENEMY_BULLETS 5
-  #define PLAYER_WIDTH 10
-  #define PLAYER_HEIGHT 8
-  #define ENEMY_WIDTH 8
-  #define ENEMY_HEIGHT 6
+static const int HS_ADDR = 92; static const uint8_t HS_MAGIC = 0xA7; static const int NE = 24, NS = 10, NB = 14, NC = 3, NST = 22, PY = 56;
+static const char* const WAVE[][3] = {
+  {"..1111..", ".111111.", "........"}, {".2.22.2.", "11111111", "........"}, {"1.2222.1", ".1.11.1.", "..1..1.."}, {"...33...", "..2222..", ".111111."},
+  {"3......3", "2.2222.2", "1.1111.1"}, {".3.33.3.", ".222222.", "11....11"}, {"2.2..2.2", ".3.33.3.", "2.2..2.2"}, {"33333333", "22222222", "11111111"},
+};
+static const int NW = sizeof WAVE / sizeof WAVE[0];
+static const char* const PIC[3][2][6] = {                               // два кадри: «крокують» разом
+  {{"..#..#..", ".######.", "##.##.##", "########", ".#....#.", "#......#"}, {"..#..#..", ".######.", "##.##.##", "########", ".#....#.", "..#..#.."}},
+  {{"#..##..#", "#.####.#", "##.##.##", "########", "..#..#..", ".#....#."}, {"...##...", "..####..", "##.##.##", "########", "#.#..#.#", "#..##..#"}},
+  {{"..####..", "########", "#..##..#", "########", ".##..##.", "##....##"}, {"..####..", "########", "#..##..#", "########", ".##..##.", "..#..#.."}},
+};
+enum ESt : uint8_t { NONE, ENTER, SLOT, DIVE, BACK };
+struct En { ESt s; uint8_t type, hp; float x, y, sx, sy, x0, y0, t, hit; };
+struct Shot { float x, y, vx, vy; bool on; };
+enum Up : uint8_t { U_DOUBLE, U_RAPID, U_SHIELD, U_BOMB, U_LIFE, U_N };
+struct Cap { float x, y; Up u; bool on; };
+static En en[NE]; static Shot sh[NS], eb[NB]; static Cap cap[NC]; static float sx_[NST], sy_[NST];
+static float px, pv, reload, dblT, rapT, shdT, safeT, sway, waveT, warp, ufoX, ufoT, bossX, bossT, bossFire, bossHit, flash; static int lives = 3, wave, bossHp, bossMax, combo; static bool hard, boss, record, bestOk = false;
+static uint32_t score, best;
+enum St : uint8_t { TITLE, PLAY, CLEAR, DYING, OVER } static st = TITLE;
 
-  enum InvadersState { 
-    INVADERS_STATE_MENU, 
-    INVADERS_STATE_DIFFICULTY, 
-    INVADERS_STATE_PLAYING, 
-    INVADERS_STATE_PAUSED,
-    INVADERS_STATE_GAMEOVER 
-  };
-  
-  enum GameModeInv { 
-    GAMEMODE_CLASSIC, 
-    GAMEMODE_EXTREME 
-  };
-
-  struct Star { 
-    int x, y, brightness; 
-  };
-  
-  struct Bullet { 
-    float x, y; 
-    bool active; 
-  };
-  
-  struct EnemyBullet { 
-    float x, y; 
-    bool active; 
-  };
-  
-  struct Enemy { 
-    float x, y, vx, vy; 
-    bool active; 
-    unsigned long last_shot_time; 
-  };
-
-  bool _even = false;      // логіка — півкроками 60 разів на секунду; що рахується цілими, оновлюємо через кадр
-  Star _stars[MAX_STARS];
-  Bullet _bullets[MAX_BULLETS];
-  EnemyBullet _enemy_bullets[MAX_ENEMY_BULLETS];
-  Enemy _enemies[MAX_ENEMIES];
-  
-  int _player_x;
-  int _score;
-  int _lives;
-  InvadersState _state;
-  GameModeInv _gamemode;
-  unsigned long _last_time;
-  unsigned long _last_shot_time;
-  unsigned long _enemy_spawn_time;
-  unsigned long _game_start_time;
-  float _enemy_speed;
-
-  // ── Space highscore (EEPROM addr 70..72) ─────────────────────────────────
-  #define SPACE_HS_ADDR  70
-  #define SPACE_HS_MAGIC 0xA7
-  static uint16_t _highScore = 0;
-  static bool     _hsLoaded  = false;
-
-  static void spaceSaveHigh() {
-    EEPROM.write(SPACE_HS_ADDR,     SPACE_HS_MAGIC);
-    EEPROM.write(SPACE_HS_ADDR + 1, _highScore & 0xFF);
-    EEPROM.write(SPACE_HS_ADDR + 2, (_highScore >> 8) & 0xFF);
-    EEPROM.commit();
+static void saveBest() { if (score > best) { best = score; record = true; gBestSave(HS_ADDR, HS_MAGIC, best); } }
+static float slotX(const En& e) { return e.sx + sinf(sway) * 6; }
+static void startWave() {
+  for (En& e : en) e.s = NONE; for (Shot& b : eb) b.on = false; boss = wave % 5 == 4; waveT = 0; ufoT = random(80, 160) / 10.0f; ufoX = -30;
+  if (boss) { bossMax = bossHp = 16 + wave * 2; bossX = 64; bossT = bossHit = 0; bossFire = 2.2f; return; }
+  const char* const* w = WAVE[(wave - wave / 5) % NW]; int n = 0;
+  for (int r = 0; r < 3; r++) for (int c = 0; c < 8; c++) if (w[r][c] != '.') {
+    En& e = en[n]; e = En(); e.s = ENTER; e.type = w[r][c] - '1'; e.hp = e.type == 2 ? 2 : 1; e.sx = 11 + c * 14; e.sy = 11 + r * 9;
+    e.x0 = r & 1 ? 136 : -16; e.y0 = 46 - r * 10; e.t = -0.07f * n - r * 0.25f; e.x = e.x0; e.y = e.y0; n++;
   }
-  static void spaceLoadHigh() {
-    if (EEPROM.read(SPACE_HS_ADDR) != SPACE_HS_MAGIC) {
-      _highScore = 0;
-    } else {
-      _highScore = (uint16_t)EEPROM.read(SPACE_HS_ADDR + 1)
-                 | ((uint16_t)EEPROM.read(SPACE_HS_ADDR + 2) << 8);
-    }
-    _hsLoaded = true;
+}
+static void newGame() {
+  score = 0; lives = 3; wave = combo = 0; record = false; px = 60; pv = reload = dblT = rapT = shdT = warp = 0; safeT = 2; for (Shot& s : sh) s.on = false; for (Cap& c : cap) c.on = false;
+  gFxClear(); startWave(); st = PLAY; sndSpaceLevel(); vibroGame(80);
+}
+static void enemyShot(float x, float y, float vx, float vy) { for (Shot& b : eb) if (!b.on) { b = {x, y, vx, vy, true}; return; } }
+static void drop(float x, float y, int chance) { if (random(100) < chance) for (Cap& c : cap) if (!c.on) { int r = random(100); c = {x, y, r < 34 ? U_DOUBLE : r < 62 ? U_RAPID : r < 82 ? U_SHIELD : r < 93 ? U_BOMB : U_LIFE, true}; return; } }
+static void addScore(float x, float y, int v) { if (hard) v *= 2; v += v * min(combo / 8, 4) / 2; score += v; char b[8]; snprintf(b, sizeof b, "+%d", v); gPop(x, y, b); }
+static void kill(En& e) {
+  e.s = NONE; combo++; addScore(e.x + 4, e.y, 10 * (e.type + 1)); gBurst(e.x + 4, e.y + 3, 10, 45, 0.5f); sndSpaceKill(); vibroGame(30); ledFlash(255, 100, 0, 300); drop(e.x, e.y, 9);
+}
+static void hurtPlayer() {
+  if (safeT > 0 || st != PLAY) return; combo = 0;
+  if (shdT > 0) { shdT = 0; safeT = 1; gBurst(px + 4, PY, 14, 50); sndSpaceBreak(); return; }
+  lives--; sndSpaceHit(); vibroGame(140); ledFlash(255, 0, 0, 700); gShake(5); gBurst(px + 4, PY + 3, 26, 65, 0.8f); dblT = rapT = 0; waveT = 0; st = DYING; if (lives <= 0) sndSpaceOver();
+}
+static void take(Up u) {
+  static const char* const N[U_N] = {"DOUBLE", "RAPID", "SHIELD", "BOMB", "+1 UP"}; gPop(px + 4, PY - 6, N[u]); sndSpaceStart(); vibroGame(40); ledFlash(0, 200, 120, 400);
+  switch (u) {
+    case U_DOUBLE: dblT = 14; break; case U_RAPID: rapT = 12; break; case U_SHIELD: shdT = 15; break; case U_LIFE: lives = min(lives + 1, 5); break;
+    default: gShake(5); flash = 0.12f; for (Shot& b : eb) b.on = false; for (En& e : en) if (e.s && e.y > -4) kill(e); if (boss) { bossHp -= 8; bossHit = 0.2f; } break;
   }
+}
+static void bossDead() {
+  boss = false; for (int i = 0; i < 6; i++) gBurst(bossX + random(-14, 15), 18 + random(-5, 6), 9, 70, 1.0f); gShake(6); flash = 0.15f; addScore(bossX, 16, 300); drop(bossX - 10, 18, 100); drop(bossX + 6, 18, 100); sndSpaceKill(); vibroGame(200);
+}
 
-  // ── Вибух при знищенні ворога ─────────────────────────────
-  #define MAX_EXPL_PTS 8
-  struct ExplPt { float x, y, vx, vy; uint8_t life; };
-  ExplPt _expl[MAX_EXPL_PTS];
-
-  void spawnExplosion(int cx, int cy) {
-    for (uint8_t i = 0; i < MAX_EXPL_PTS; i++) {
-      float angle = i * (6.2832f / MAX_EXPL_PTS) + random(10) * 0.1f;
-      float spd = 0.6f + random(8) * 0.15f;
-      _expl[i] = { (float)cx, (float)cy, cosf(angle)*spd, sinf(angle)*spd, (uint8_t)(5 + random(5)) };
+static void step(float dt) {
+  float mul = 1 + min(wave, 20) * 0.04f + (hard ? 0.3f : 0); sway += dt * 1.1f; waveT += dt;
+  if (st == PLAY || st == CLEAR) {
+    float want = ((int)keyDown(BTN_RIGHT) - (int)keyDown(BTN_LEFT)) * 92.0f; pv += (want - pv) * min(1.0f, dt * (want ? 14 : 20)); px = constrain(px + pv * dt, 0.0f, 119.0f);
+    reload -= dt; if (keyDown(BTN_A) && reload <= 0) {
+      reload = rapT > 0 ? 0.11f : 0.24f; int k = dblT > 0 ? 2 : 1; for (int i = 0; i < k; i++) for (Shot& s : sh) if (!s.on) { s = {k == 2 ? px + 1 + i * 6 : px + 4, PY - 2.0f, 0, -135, true}; break; } sndSpaceShoot();
     }
   }
-
-  void updateDrawExplosions() {
-    for (uint8_t i = 0; i < MAX_EXPL_PTS; i++) {
-      if (_expl[i].life == 0) continue;
-      _expl[i].x += _expl[i].vx * 0.5f;
-      _expl[i].y += _expl[i].vy * 0.5f;
-      if (_even) _expl[i].life--;
-      u8g2.drawPixel((int)_expl[i].x, (int)_expl[i].y);
+  dblT = max(0.0f, dblT - dt); rapT = max(0.0f, rapT - dt); shdT = max(0.0f, shdT - dt); safeT = max(0.0f, safeT - dt); bossHit = max(0.0f, bossHit - dt);
+  int alive = 0, total = 0; for (En& e : en) total += e.s != NONE; float diveP = (total <= 3 ? 0.9f : 0.45f) * mul / max(1, total) * dt * 100000;      // що менше лишилось, то сміливіші
+  for (En& e : en) if (e.s) {
+    alive++; e.hit = max(0.0f, e.hit - dt); e.t += dt;
+    if (e.s == ENTER) { float k = constrain(e.t * 0.95f, 0.0f, 1.0f), q = 1 - k, cx = e.x0 < 0 ? 118 : 2, cy = 50; e.x = q * q * e.x0 + 2 * q * k * cx + k * k * slotX(e); e.y = q * q * e.y0 + 2 * q * k * cy * 0.7f + k * k * e.sy; if (k >= 1) { e.s = SLOT; e.t = random(100) / 100.0f; } }
+    else if (e.s == SLOT) {
+      e.x = slotX(e); e.y = e.sy + sinf(sway * 2 + e.sx * 0.1f) * 1.2f;
+      if (st == PLAY && waveT > 3) { if (random(100000) < diveP * (e.type == 1 ? 1.4f : 1)) { e.s = DIVE; e.t = 0; e.x0 = e.x; } else if (e.type != 0 && random(100000) < 7000 * mul * dt) enemyShot(e.x + 4, e.y + 6, 0, 34 * mul); }
     }
-  }
-
-  // ── Двигун гравця — трейл пікселів ───────────────────────
-  #define ENGINE_TRAIL 5
-  struct EnginePt { int x, y; uint8_t life; };
-  EnginePt _engine[ENGINE_TRAIL];
-  uint8_t _engineHead = 0;
-
-  void updateEngineTrail() {
-    int ex = _player_x + PLAYER_WIDTH / 2;
-    int ey = DISPLAY_HEIGHT - 1;
-    _engine[_engineHead % ENGINE_TRAIL] = { ex + (int)(random(3)) - 1, ey, (uint8_t)(3 + random(3)) };
-    _engineHead++;
-  }
-
-  void drawEngineTrail() {
-    for (uint8_t i = 0; i < ENGINE_TRAIL; i++) {
-      if (_engine[i].life == 0) continue;
-      u8g2.drawPixel(_engine[i].x, _engine[i].y);
-      if (_even) _engine[i].life--;
+    else if (e.s == DIVE) {
+      e.y += (24 + e.t * 16) * mul * dt; float to = px - e.x0; e.x0 += constrain(to, -26.0f, 26.0f) * dt * 0.8f; e.x = constrain(e.x0 + sinf(e.t * 4) * 10, 0.0f, 120.0f);
+      if (e.y < 36 && random(100000) < 45000 * dt) enemyShot(e.x + 4, e.y + 6, constrain((px - e.x) * 0.25f, -12.0f, 12.0f), 38 * mul);
+      if (e.y > 64) { e.s = BACK; e.y = -8; e.t = 0; }
     }
+    else { e.x += (slotX(e) - e.x) * min(1.0f, dt * 4); e.y += (e.sy - e.y) * min(1.0f, dt * 3); if (fabsf(e.y - e.sy) < 0.6f) e.s = SLOT; }
+    if (st == PLAY && e.y + 5 > PY && e.y < PY + 6 && e.x + 7 > px && e.x < px + 8 && safeT <= 0) { kill(e); hurtPlayer(); }
   }
+  if (boss) {
+    alive++; bossT += dt; bossX = 64 + sinf(bossT * 0.9f * mul) * 44;
+    if (st == PLAY && bossT > 1.4f && (bossFire -= dt) <= 0) { static int n = 0; bossFire = (bossHp < bossMax / 2 ? 0.75f : 1.15f) / mul; if (n++ & 1) for (int i = -1; i < 2; i++) enemyShot(bossX, 25, i * 15, 34 * mul); else enemyShot(bossX, 25, constrain((px + 4 - bossX) * 0.7f, -45.0f, 45.0f), 40 * mul); }
+    if (bossHp <= 0) { bossDead(); alive--; }
+  }
+  if (!boss && ufoX < -20) { if (st == PLAY && (ufoT -= dt) <= 0) ufoX = -14; } else if (ufoX > -20) { ufoX += 34 * dt; if (ufoX > 130) { ufoX = -30; ufoT = random(120, 220) / 10.0f; } }
+  for (Shot& s : sh) if (s.on) {
+    float y1 = s.y; s.y += s.vy * dt; if (s.y < 6) { s.on = false; if (random(3) == 0) combo = max(0, combo - 1); continue; }
+    for (En& e : en) if (e.s && s.on && s.x >= e.x - 1 && s.x <= e.x + 8 && y1 >= e.y && s.y <= e.y + 6) { s.on = false; if (--e.hp) { e.hit = 0.12f; gBurst(s.x, e.y + 6, 3, 25, 0.25f); buzTone(500, 8); } else kill(e); }
+    if (s.on && boss && bossT > 1 && fabsf(s.x - bossX) < 15 && s.y <= 25 && y1 >= 10) { s.on = false; bossHp--; bossHit = 0.1f; score += 5; gBurst(s.x, 25, 3, 30, 0.25f); buzTone(420, 8); }
+    if (s.on && ufoX > -14 && s.x >= ufoX && s.x <= ufoX + 12 && s.y <= 13) { s.on = false; addScore(ufoX + 6, 14, 50); gBurst(ufoX + 6, 10, 16, 55, 0.6f); drop(ufoX, 10, 100); ufoX = -30; ufoT = 20; sndSpaceKill(); }
+  }
+  for (Shot& b : eb) if (b.on) { b.x += b.vx * dt; b.y += b.vy * dt; if (b.y > 64 || b.x < 0 || b.x > 127) b.on = false; else if (st == PLAY && b.y > PY && b.x >= px && b.x <= px + 8) { b.on = false; hurtPlayer(); } }
+  for (Cap& c : cap) if (c.on) { c.y += 20 * dt; if (st == PLAY && c.y + 7 > PY && c.x + 8 > px && c.x < px + 9) { c.on = false; take(c.u); } else if (c.y > 64) c.on = false; }
+  if (st == PLAY && !alive) { st = CLEAR; waveT = 0; saveBest(); sndSpaceLevel(); }
+  if (st == CLEAR && waveT > 1.9f) { wave++; st = PLAY; startWave(); }
+  if (st == DYING && waveT > 1.3f) { if (lives <= 0) { saveBest(); st = OVER; } else { st = PLAY; px = 60; pv = 0; safeT = 2.2f; } }
+}
 
-  // ── LED: багато кольорів, плавно залежать від стану ─────────
-  static unsigned long _ledT = 0;
-  static float _ledHue = 43690.0f; // стартовий hue (синій)
-
-  void ledSpaceIdle() {
+// ── Малювання ───────────────────────────────────────────────────────────────
+static void stars(float dt, float v) {
+  static bool ok = false; if (!ok) { ok = true; for (int i = 0; i < NST; i++) { sx_[i] = random(128); sy_[i] = random(64); } }
+  for (int i = 0; i < NST; i++) { int k = i % 3 + 1; sy_[i] += k * 7 * v * dt; if (sy_[i] > 63) { sy_[i] = 0; sx_[i] = random(128); } u8g2.drawVLine((int)sx_[i], (int)sy_[i], v > 3 ? k * 3 : k == 3 ? 2 : 1); }
+}
+static void alien(int x, int y, int type, int f) { for (int r = 0; r < 6; r++) for (int c = 0; c < 8; c++) if (PIC[type][f][r][c] == '#' && x + c >= 0 && y + r >= 0) u8g2.drawPixel(x + c, y + r); }
+static void ship(int x, int y) {
+  u8g2.drawVLine(x + 4, y, 7); u8g2.drawBox(x + 3, y + 2, 3, 4); u8g2.drawBox(x + 1, y + 4, 7, 2); u8g2.drawVLine(x, y + 3, 4); u8g2.drawVLine(x + 8, y + 3, 4);
+  int f = random(1, 4); if (y + 7 < 64) u8g2.drawVLine(x + 4, y + 7, min(f, 63 - y - 6));
+}
+static void icon(int x, int y, Up u) {
+  u8g2.setDrawColor(0); u8g2.drawBox(x, y, 9, 8); u8g2.setDrawColor(1); u8g2.drawRFrame(x, y, 9, 8, 1);
+  switch (u) {
+    case U_DOUBLE: u8g2.drawVLine(x + 3, y + 2, 4); u8g2.drawVLine(x + 5, y + 2, 4); break; case U_RAPID: for (int i = 0; i < 3; i++) { u8g2.drawPixel(x + 3 + i % 2, y + 2 + i); u8g2.drawPixel(x + 5 + i % 2, y + 2 + i); } u8g2.drawHLine(x + 3, y + 5, 3); break;
+    case U_SHIELD: u8g2.drawHLine(x + 2, y + 2, 5); u8g2.drawBox(x + 3, y + 3, 3, 2); u8g2.drawPixel(x + 4, y + 5); break; case U_BOMB: u8g2.drawBox(x + 3, y + 3, 3, 3); u8g2.drawPixel(x + 6, y + 2); break;
+    default: u8g2.drawVLine(x + 4, y + 2, 4); u8g2.drawHLine(x + 2, y + 4, 5); break;
+  }
+}
+static void draw(float dt) {
+  u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); warp += ((st == CLEAR ? 9.0f : 1.0f) - warp) * min(1.0f, dt * 4); stars(dt, warp);
+  int f = (int)(sway * 2.5f) & 1;
+  for (En& e : en) if (e.s && !(e.hit > 0 && (millis() / 30) & 1)) alien((int)roundf(e.x), (int)roundf(e.y), e.type, f);
+  if (ufoX > -14) { int x = (int)ufoX; u8g2.drawHLine(x + 3, 9, 6); u8g2.drawBox(x + 1, 10, 10, 2); u8g2.drawHLine(x + 3, 12, 6); u8g2.setDrawColor(0); for (int i = 0; i < 3; i++) u8g2.drawPixel(x + 2 + (i * 3 + (int)(millis() / 90)) % 8, 11); u8g2.setDrawColor(1); }
+  if (boss) {
+    int x = (int)roundf(bossX), y = 10 + (int)(-24 * (1 - easeOutCubic(min(1.0f, bossT)))), lx = constrain((int)((px + 4 - bossX) / 20), -2, 2); if (bossHit > 0) x += random(-1, 2);
+    u8g2.drawRBox(x - 14, y + 2, 29, 10, 3); u8g2.drawBox(x - 8, y, 17, 14); u8g2.drawBox(x - 13, y + 11, 4, f ? 5 : 3); u8g2.drawBox(x + 10, y + 11, 4, f ? 3 : 5); u8g2.setDrawColor(0);
+    u8g2.drawBox(x - 9, y + 4, 6, 4); u8g2.drawBox(x + 4, y + 4, 6, 4); if (bossHp < bossMax / 2) { u8g2.drawLine(x - 9, y + 2, x - 4, y + 4); u8g2.drawLine(x + 9, y + 2, x + 4, y + 4); } u8g2.drawBox(x - 4, y + 10, 9, bossFire < 0.25f ? 3 : 1); u8g2.setDrawColor(1); u8g2.drawBox(x - 7 + lx, y + 5, 2, 2); u8g2.drawBox(x + 6 + lx, y + 5, 2, 2);
+  }
+  for (Shot& s : sh) if (s.on) u8g2.drawVLine((int)s.x, (int)s.y, 4);
+  for (Shot& b : eb) if (b.on) { u8g2.drawVLine((int)b.x, (int)b.y, 2); u8g2.drawPixel((int)b.x + ((millis() / 60) & 1 ? 1 : -1), (int)b.y + 1); }
+  for (Cap& c : cap) if (c.on) icon((int)c.x, (int)c.y, c.u);
+  if (st != DYING && !(safeT > 0 && (millis() / 70) & 1)) { int x = (int)roundf(px); ship(x, PY); if (shdT > 0 && (shdT > 3 || (millis() / 100) & 1)) u8g2.drawCircle(x + 4, PY + 4, 7, U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_UPPER_RIGHT); }
+  gFxDraw(dt);
+  // верхній рядок: очки, множник або здоров'я боса, життя
+  char b[16]; u8g2.setDrawColor(0); u8g2.drawBox(0, 0, 128, 7); u8g2.setDrawColor(1); u8g2.setFont(u8g2_font_4x6_tf); snprintf(b, sizeof b, "%lu", (unsigned long)score); u8g2.drawStr(1, 6, b);
+  if (boss) { u8g2.drawFrame(40, 1, 48, 5); u8g2.drawBox(41, 2, max(0, bossHp * 46 / bossMax), 3); }
+  else { int m = min(combo / 8, 4); if (m) snprintf(b, sizeof b, "x%d.%d", 1 + m / 2, m & 1 ? 5 : 0); else snprintf(b, sizeof b, "wave %d", wave + 1); uiCenterStr(6, b); }
+  for (int i = 0; i < min(lives, 5); i++) { int x = 122 - i * 7; u8g2.drawPixel(x + 2, 1); u8g2.drawHLine(x + 1, 2, 3); u8g2.drawBox(x, 3, 5, 2); }
+  if (st == CLEAR || (st == PLAY && waveT < 1.6f && !(st == PLAY && wave == 0 && waveT > 1.3f))) {
+    float t = waveT, k = t < 0.3f ? easeOutBack(t / 0.3f) : t > 1.3f ? max(0.0f, 1 - (t - 1.3f) * 4) : 1; int x = 64 + (int)((1 - k) * (st == CLEAR ? -130 : 130)); char m[20];
+    if (st == CLEAR) strcpy(m, "WAVE CLEAR!"); else if (boss) strcpy(m, "BOSS!"); else snprintf(m, sizeof m, "WAVE %d", wave + 1);
+    if (k > 0.05f && x > 0 && x < 128) { u8g2.setFont(u8g2_font_7x13B_tf); int w = u8g2.getStrWidth(m); u8g2.setDrawColor(0); u8g2.drawBox(max(0, x - w / 2 - 2), 33, min(w + 4, 128), 13); u8g2.setDrawColor(1); u8g2.drawStr(x - w / 2, 44, m); }
+  }
+  if (flash > 0) { flash -= dt; u8g2.setDrawColor(2); u8g2.drawBox(0, 0, 128, 64); u8g2.setDrawColor(1); }
+}
+static void led() {                                                     // колір — за життями, пульс частішає на останньому
 #if CFG_USE_NEOPIXEL
-    if (!ledEnabled) return;
-    if (ledFlashUpdate()) return;
-    unsigned long now = millis();
-    if (now - _ledT < 14) return;
-    _ledT = now;
-
-    // Швидкість пульсу: прискорюється зі score
-    float pulseSpeed = max(220.0f, 950.0f - (_score / 10) * 25.0f);
-    float pulse = 0.5f + 0.5f * sinf(now / pulseSpeed);
-
-    uint16_t hue;
-    uint8_t  sat = 255;
-
-    if (_lives >= 3) {
-      // 3 life: повільний drift по синьо-фіолетово-cyan спектру
-      _ledHue += 60.0f; // ~4° за крок = повний оберт ~15 сек
-      if (_ledHue > 65536.0f) _ledHue -= 65536.0f;
-      hue = (uint16_t)_ledHue;
-      // обмежуємо діапазон: 32768–55000 (синій→фіолетовий→cyan)
-      uint16_t h2 = 32768 + (uint16_t)((uint32_t)hue % 22232);
-      hue = h2;
-    } else if (_lives == 2) {
-      // 2 life: жовто-помаранчевий пульс
-      hue = (uint16_t)(5460 + 3000 * sinf(now / 600.0f)); // жовтий±
-      sat = 240;
-    } else {
-      // 1 life: тривожний червоний, швидший пульс
-      hue = 0;
-      pulseSpeed = max(150.0f, pulseSpeed * 0.5f);
-      pulse = 0.5f + 0.5f * sinf(now / pulseSpeed);
-    }
-
-    uint8_t br = (uint8_t)(35 + pulse * 195);
-    strip.setBrightness(ledBrightness);
-    strip.setPixelColor(0, strip.gamma32(strip.ColorHSV(hue, sat, br)));
-    strip.show();
+  static uint32_t t = 0; if (!ledEnabled || ledFlashUpdate() || millis() - t < 30) return; t = millis();
+  float p = 0.5f + 0.5f * sinf(t / (lives > 1 ? 700.0f : 170.0f)); uint16_t h = lives >= 3 ? 36000 + (t * 3) % 16000 : lives == 2 ? 7000 : 0;
+  strip.setBrightness(ledBrightness); strip.setPixelColor(0, strip.gamma32(strip.ColorHSV(h, 250, 35 + p * 195))); strip.show();
 #endif
+}
+static void titleBack(float t, float dt) {
+  stars(dt, 1.6f); int f = (int)(t * 3) & 1;
+  for (int i = 0; i < 7; i++) alien((int)(4 + i * 18 + sinf(t * 1.2f) * 4), 30 + (i & 1) * 2 + (int)(sinf(t * 2 + i) * 2) + (i > 1 && i < 5 ? 60 : 8), i % 3, f);
+  ship(59 + (int)(sinf(t * 0.8f) * 50), 50);
+}
+static void leave() { saveBest(); st = TITLE; currentMode = MODE_GAMES; }
+
+void run() {
+  if (!bestOk) { best = gBestLoad(HS_ADDR, HS_MAGIC); if (!best && EEPROM.read(70) == 0xA7) best = EEPROM.read(71) | EEPROM.read(72) << 8; bestOk = true; }   // рекорд старих версій
+  float dt = gDt(); led();
+  if (gPaused()) { GAct a = gPauseRun(); if (a == G_RESTART) newGame(); else if (a == G_EXIT) leave(); return; }
+  if (st == TITLE) {
+    if (keyPressed(BTN_LEFT) || keyPressed(BTN_RIGHT)) { hard = !hard; audioEvent(SND_NAV); }
+    GAct a = gTitle("SPACE", hard ? "< Hard, score x2 >" : "< Normal >", best, titleBack); if (a == G_PLAY) newGame(); else if (a == G_EXIT) currentMode = MODE_GAMES; return;
   }
-
-  void initStars() {
-    for (int i = 0; i < MAX_STARS; i++) {
-      _stars[i].x = random(0, DISPLAY_WIDTH);
-      _stars[i].y = random(0, DISPLAY_HEIGHT);
-      _stars[i].brightness = random(0, 3);
-    }
-  }
-
-  void updateStars() {
-    for (int i = 0; i < MAX_STARS; i++) {
-      _stars[i].y += (_stars[i].brightness + 1);
-      if (_stars[i].y >= DISPLAY_HEIGHT) {
-        _stars[i].y = 0;
-        _stars[i].x = random(0, DISPLAY_WIDTH);
-        _stars[i].brightness = random(0, 3);
-      }
-    }
-  }
-
-  void drawStars() {
-    for (int i = 0; i < MAX_STARS; i++) {
-      if (_stars[i].brightness == 0) {
-        u8g2.drawPixel(_stars[i].x, _stars[i].y);
-      } else if (_stars[i].brightness == 1) {
-        u8g2.drawPixel(_stars[i].x, _stars[i].y);
-        u8g2.drawPixel(_stars[i].x + 1, _stars[i].y);
-      } else {
-        u8g2.drawBox(_stars[i].x, _stars[i].y, 2, 2);
-      }
-    }
-  }
-
-  void drawPlayer(int x, int y) {
-    u8g2.drawTriangle(x + PLAYER_WIDTH / 2, y, x, y + PLAYER_HEIGHT, x + PLAYER_WIDTH, y + PLAYER_HEIGHT);
-  }
-
-  void drawEnemy(int x, int y) {
-    u8g2.drawTriangle(x + 2, y, x, y + ENEMY_HEIGHT, x + ENEMY_WIDTH, y + ENEMY_HEIGHT);
-  }
-
-  void drawMenu() {
-    u8g2.clearBuffer();
-    drawStars();
-    u8g2.setFont(u8g2_font_ncenB10_tf);
-    u8g2.drawStr(20, 15, "SPACE");
-    u8g2.drawStr(15, 28, "INVADERS");
-    drawPlayer(DISPLAY_WIDTH / 2 - PLAYER_WIDTH / 2, 40);
-    drawEnemy(20, 43);
-    drawEnemy(DISPLAY_WIDTH - 25, 43);
-    u8g2.setFont(u8g2_font_5x7_tf);
-    u8g2.drawStr(38, 58, "A: START");
-    // HI score — лівий нижній куток, не вилазить за екран
-    if (_highScore > 0) {
-      u8g2.setFont(u8g2_font_4x6_tf);
-      char hbuf[20];
-      sprintf(hbuf, "HI:%u", _highScore);
-      // обрізаємо якщо занадто широко (макс 40px зліва)
-      int hw = u8g2.getStrWidth(hbuf);
-      if (hw > 42) sprintf(hbuf, "HI:%.4u", _highScore); // fallback: 4 знаки
-      u8g2.drawStr(0, 63, hbuf);
-    }
-    // (рядок стану в іграх не малюємо — він закривав HUD)
-    u8g2.sendBuffer();
-  }
-
-  void drawDifficultyMenu() {
-    u8g2.clearBuffer();
-    drawStars();
-    u8g2.setFont(u8g2_font_5x7_tf);
-    u8g2.drawStr(18, 8, "DIFFICULTY");
-    u8g2.drawHLine(0, 12, 128);
-    
-    int classicY = 32;
-    if (_gamemode == GAMEMODE_CLASSIC) {
-      u8g2.drawStr(25, classicY, "> EASY");
-    } else {
-      u8g2.drawStr(30, classicY, "EASY");
-    }
-    
-    int extremeY = 48;
-    if (_gamemode == GAMEMODE_EXTREME) {
-      u8g2.drawStr(25, extremeY, "> HARDCORE");
-    } else {
-      u8g2.drawStr(30, extremeY, "HARDCORE");
-    }
-    // (рядок стану в іграх не малюємо — він закривав HUD)
-    u8g2.sendBuffer();
-  }
-
-  void resetGame() {
-    _score = 0;
-    _lives = (_gamemode == GAMEMODE_CLASSIC) ? 3 : 5;
-    _player_x = (DISPLAY_WIDTH - PLAYER_WIDTH) / 2;
-    _enemy_spawn_time = millis();
-    _game_start_time = millis();
-    _last_shot_time = 0;
-    _enemy_speed = (_gamemode == GAMEMODE_EXTREME) ? 0.8 : 1.0;
-    _engineHead = 0;
-    
-    for (int i = 0; i < MAX_BULLETS; i++) _bullets[i].active = false;
-    for (int i = 0; i < MAX_ENEMIES; i++) _enemies[i].active = false;
-    for (int i = 0; i < MAX_ENEMY_BULLETS; i++) _enemy_bullets[i].active = false;
-    for (uint8_t i = 0; i < MAX_EXPL_PTS; i++) _expl[i].life = 0;
-    for (uint8_t i = 0; i < ENGINE_TRAIL; i++) _engine[i].life = 0;
-    _ledHue = 43690.0f;
-    
-    int initialEnemies = 5;
-    float spd = (_gamemode == GAMEMODE_CLASSIC) ? 0.4f : 0.3f;
-    float spy = (_gamemode == GAMEMODE_CLASSIC) ? 0.45f : 0.18f;
-    for (int i = 0; i < initialEnemies; i++) {
-      _enemies[i].x = random(10, DISPLAY_WIDTH - ENEMY_WIDTH - 10);
-      _enemies[i].y = random(5, 15);
-      _enemies[i].active = true;
-      _enemies[i].vx = random(2) ? spd : -spd;
-      _enemies[i].vy = spy;
-      _enemies[i].last_shot_time = millis();
-    }
-  }
-
-  void playerShoot() {
-    for (int i = 0; i < MAX_BULLETS; i++) {
-      if (!_bullets[i].active) {
-        _bullets[i].x = _player_x + PLAYER_WIDTH / 2;
-        _bullets[i].y = DISPLAY_HEIGHT - PLAYER_HEIGHT - 2;
-        _bullets[i].active = true;
-        sndSpaceShoot();
-        vibroGame(15);
-        break;
-      }
-    }
-  }
-
-  void enemyShoot(int idx) {
-    for (int i = 0; i < MAX_ENEMY_BULLETS; i++) {
-      if (!_enemy_bullets[i].active) {
-        _enemy_bullets[i].x = _enemies[idx].x + ENEMY_WIDTH / 2;
-        _enemy_bullets[i].y = _enemies[idx].y + ENEMY_HEIGHT;
-        _enemy_bullets[i].active = true;
-        break;
-      }
-    }
-  }
-
-  void renderGame() {
-    u8g2.clearBuffer();
-    drawStars();
-    
-    u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.setCursor(2, 7);
-    u8g2.print("S:");
-    u8g2.print(_score);
-    u8g2.setCursor(70, 7);
-    u8g2.print("L:");
-    u8g2.print(_lives);
-    
-    for (int i = 0; i < MAX_ENEMIES; i++) {
-      if (_enemies[i].active) {
-        drawEnemy((int)_enemies[i].x, (int)_enemies[i].y);
-      }
-    }
-    
-    for (int i = 0; i < MAX_BULLETS; i++) {
-      if (_bullets[i].active) {
-        u8g2.drawBox((int)_bullets[i].x, (int)_bullets[i].y, 1, 3);
-      }
-    }
-    
-    for (int i = 0; i < MAX_ENEMY_BULLETS; i++) {
-      if (_enemy_bullets[i].active) {
-        u8g2.drawBox((int)_enemy_bullets[i].x, (int)_enemy_bullets[i].y, 1, 2);
-      }
-    }
-
-    updateDrawExplosions();
-    drawEngineTrail();
-    drawPlayer(_player_x, DISPLAY_HEIGHT - PLAYER_HEIGHT);
-    // (рядок стану в іграх не малюємо — він закривав HUD)
-    u8g2.sendBuffer();
-  }
-
-  void renderGameOver() {
-    u8g2.clearBuffer();
-    drawStars();
-    u8g2.setFont(u8g2_font_ncenB10_tf);
-    u8g2.drawStr(20, 25, "GAME OVER");
-    u8g2.setFont(u8g2_font_5x7_tf);
-    // Score по центру
-    char sbuf[20]; sprintf(sbuf, "Score: %d", _score);
-    u8g2.drawStr((128 - u8g2.getStrWidth(sbuf)) / 2, 38, sbuf);
-    // Рекорд
-    if (_highScore > 0) {
-      bool isNew = ((uint16_t)_score == _highScore && _score > 0);
-      u8g2.setFont(u8g2_font_4x6_tf);
-      if (isNew) {
-        const char* nr = "* NEW BEST! *";
-        u8g2.drawStr((128 - u8g2.getStrWidth(nr)) / 2, 48, nr);
-      } else {
-        char hbuf[20]; sprintf(hbuf, "Best: %u", _highScore);
-        u8g2.drawStr((128 - u8g2.getStrWidth(hbuf)) / 2, 48, hbuf);
-      }
-    }
-    u8g2.setFont(u8g2_font_5x7_tf);
-    u8g2.drawStr((128 - u8g2.getStrWidth("A:RETRY  B:MENU")) / 2, 60, "A:RETRY  B:MENU");
-    // (рядок стану в іграх не малюємо — він закривав HUD)
-    u8g2.sendBuffer();
-  }
-
-  void updateGame() {
-    if (btn(BTN_LEFT)) {
-      _player_x = max(0, _player_x - (_even ? 2 : 1));
-    }
-    if (btn(BTN_RIGHT)) {
-      _player_x = min(DISPLAY_WIDTH - PLAYER_WIDTH, _player_x + (_even ? 2 : 1));
-    }
-    
-    if (btn(BTN_A) && millis() - _last_shot_time > 80) {
-      playerShoot();
-      _last_shot_time = millis();
-    }
-
-    if (_even) updateEngineTrail();
-    
-    for (int i = 0; i < MAX_BULLETS; i++) {
-      if (_bullets[i].active) {
-        _bullets[i].y -= 2;
-        if (_bullets[i].y < 0) _bullets[i].active = false;
-      }
-    }
-    
-    for (int i = 0; i < MAX_ENEMY_BULLETS; i++) {
-      if (_enemy_bullets[i].active) {
-        _enemy_bullets[i].y += 1;
-        if (_enemy_bullets[i].y >= DISPLAY_HEIGHT) _enemy_bullets[i].active = false;
-      }
-    }
-    
-    int activeEnemies = 0;
-    for (int i = 0; i < MAX_ENEMIES; i++) {
-      if (_enemies[i].active) activeEnemies++;
-    }
-    
-    // EASY: перші 5 сек — повільний спавн (3000мс), потім частіший (900мс)
-    // HARDCORE: стабільний спавн 1200мс
-    int spawnDelay;
-    if (_gamemode == GAMEMODE_CLASSIC) {
-      bool earlyGame = (millis() - _game_start_time < 5000);
-      spawnDelay = earlyGame ? 3000 : 900;
-    } else {
-      spawnDelay = 1200;
-    }
-    
-    if (activeEnemies < 5 && millis() - _enemy_spawn_time > spawnDelay) {
-      float spd = (_gamemode == GAMEMODE_CLASSIC) ? 0.4f : 0.3f;
-      float spy = (_gamemode == GAMEMODE_CLASSIC) ? 0.45f : 0.18f;
-      for (int i = 0; i < MAX_ENEMIES; i++) {
-        if (!_enemies[i].active) {
-          _enemies[i].x = random(10, DISPLAY_WIDTH - ENEMY_WIDTH - 10);
-          _enemies[i].y = random(5, 15);
-          _enemies[i].active = true;
-          _enemies[i].vx = random(2) ? spd : -spd;
-          _enemies[i].vy = spy;
-          _enemies[i].last_shot_time = millis();
-          break;
-        }
-      }
-      _enemy_spawn_time = millis();
-    }
-    
-    for (int i = 0; i < MAX_ENEMIES; i++) {
-      if (_enemies[i].active) {
-        _enemies[i].x += _enemies[i].vx * 0.5f;
-        _enemies[i].y += _enemies[i].vy * 0.5f;
-        
-        if (_enemies[i].x <= 0 || _enemies[i].x + ENEMY_WIDTH >= DISPLAY_WIDTH) {
-          _enemies[i].vx = -_enemies[i].vx;
-        }
-        
-        // CLASSIC: вороги не стріляють, тільки рухаються вниз
-        // EXTREME: стрілянина раз на ~2 секунди
-        if (_gamemode == GAMEMODE_EXTREME) {
-          if (millis() - _enemies[i].last_shot_time > 2000) {
-            enemyShoot(i);
-            _enemies[i].last_shot_time = millis();
-          }
-        }
-        
-        if (_enemies[i].y + ENEMY_HEIGHT >= DISPLAY_HEIGHT) {
-          _enemies[i].active = false;
-          _lives--;
-          sndSpaceBreak();
-          vibroGame(100);
-          // яскравий червоний спалах — ворог прорвався
-          ledFlash(255, 0, 0, 600);
-          if (_lives <= 0) {
-            sndSpaceOver();
-            if ((uint16_t)_score > _highScore) { _highScore = (uint16_t)_score; spaceSaveHigh(); }
-            _state = INVADERS_STATE_GAMEOVER;
-          }
-        }
-      }
-    }
-    
-    for (int i = 0; i < MAX_BULLETS; i++) {
-      if (_bullets[i].active) {
-        for (int j = 0; j < MAX_ENEMIES; j++) {
-          if (_enemies[j].active) {
-            if (_bullets[i].x >= _enemies[j].x && 
-                _bullets[i].x <= _enemies[j].x + ENEMY_WIDTH &&
-                _bullets[i].y >= _enemies[j].y && 
-                _bullets[i].y <= _enemies[j].y + ENEMY_HEIGHT) {
-              _bullets[i].active = false;
-              spawnExplosion((int)_enemies[j].x + ENEMY_WIDTH/2, (int)_enemies[j].y + ENEMY_HEIGHT/2);
-              _enemies[j].active = false;
-              _score += 15;
-              sndSpaceKill();
-              vibroGame(40);
-              // помаранчевий спалах при вбивстві → плавно гасне
-              ledFlash(255, 100, 0, 350);
-            }
-          }
-        }
-      }
-    }
-    
-    int playerY = DISPLAY_HEIGHT - PLAYER_HEIGHT;
-    for (int i = 0; i < MAX_ENEMY_BULLETS; i++) {
-      if (_enemy_bullets[i].active) {
-        if (_enemy_bullets[i].x >= _player_x && 
-            _enemy_bullets[i].x <= _player_x + PLAYER_WIDTH &&
-            _enemy_bullets[i].y >= playerY) {
-          _enemy_bullets[i].active = false;
-          _lives--;
-          sndSpaceHit();
-          vibroGame(120);
-          // сильний червоний спалах при попаданні в гравця
-          ledFlash(255, 0, 0, 700);
-          if (_lives <= 0) {
-            sndSpaceOver();
-            if ((uint16_t)_score > _highScore) { _highScore = (uint16_t)_score; spaceSaveHigh(); }
-            _state = INVADERS_STATE_GAMEOVER;
-          }
-        }
-      }
-    }
-    
-    // Плавний LED між подіями — пульс що залежить від life і score
-    ledSpaceIdle();
-  }
-
-  void init() {
-    _state = INVADERS_STATE_MENU;
-    _last_time = millis();
-    _gamemode = GAMEMODE_CLASSIC;
-    initStars();
-    resetGame();
-    setLed(100, 0, 180);
-    if (!_hsLoaded) spaceLoadHigh();
-  }
-
-  void run() {
-    // A+B одночасно → вихід у меню ігор (зберігаємо рекорд)
-    bool _spA = (keyDown(BTN_A)), _spB = (keyDown(BTN_B));
-    if (_spA && _spB) {
-      if ((uint16_t)_score > _highScore) { _highScore = (uint16_t)_score; spaceSaveHigh(); }
-      currentMode = MODE_GAMES;
-      keyConsumeAll();
-      exitLockUntil = millis() + 400;
-      return;
-    }
-
-    if(checkExit()) {
-      if ((uint16_t)_score > _highScore) { _highScore = (uint16_t)_score; }
-      spaceSaveHigh();
-      currentMode = MODE_GAMES;
-      exitLockUntil = millis() + 400;
-      return;
-    }
-
-    _even = !_even;
-    if (_even) updateStars();
-
-    switch (_state) {
-      case INVADERS_STATE_MENU:
-        drawMenu();
-        // ── Space меню: плавне переливання по всьому спектру ─────────────────
-        {
-#if CFG_USE_NEOPIXEL
-          if (ledEnabled && !ledFlashUpdate()) {
-            static unsigned long _spLedT = 0;
-            static uint16_t _spHue = 0;
-            unsigned long _t = millis();
-            if (_t - _spLedT >= 14) {
-              _spLedT = _t;
-              _spHue += 180;
-              float pulse = 0.55f + 0.45f * sinf(_t / 1100.0f);
-              uint8_t br = (uint8_t)(pulse * 200.0f);
-              strip.setBrightness(ledBrightness);
-              strip.setPixelColor(0, strip.gamma32(strip.ColorHSV(_spHue, 255, br)));
-              strip.show();
-            }
-          } else if (!ledEnabled) {
-            strip.setBrightness(0); strip.setPixelColor(0,0); strip.show();
-          }
-#endif
-        }
-        {
-          static unsigned long _spMenuLk = 0;
-          unsigned long _spNow2 = millis();
-          if (keyPressed(BTN_A)) {
-            _state = INVADERS_STATE_DIFFICULTY;
-            sndSpaceStart(); vibroGame(60);
-            _spMenuLk = _spNow2;
-          }
-          if (keyPressed(BTN_B)) {
-            // Вихід назад до списку ігор
-            currentMode = MODE_GAMES;
-            gamesMenuIndex = 2; gamesMenuPos = 2;
-            menuBackBeep(); vibroGame(30);
-            _spMenuLk = _spNow2;
-          }
-        }
-        break;
-        
-      case INVADERS_STATE_DIFFICULTY:
-        drawDifficultyMenu();
-        ledEffectAurora();
-        {
-          static unsigned long _spDiffLk = 0;
-          unsigned long _spNow3 = millis();
-          if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) {
-            _gamemode = (_gamemode == GAMEMODE_CLASSIC) ? GAMEMODE_EXTREME : GAMEMODE_CLASSIC;
-            menuNavBeep(); vibroGame(30);
-            _spDiffLk = _spNow3;
-          }
-          if (keyPressed(BTN_A)) {
-            resetGame();
-            _state = INVADERS_STATE_PLAYING;
-            sndSpaceLevel(); vibroGame(80);
-            _spDiffLk = _spNow3;
-          }
-          if (keyPressed(BTN_B)) {
-            _state = INVADERS_STATE_MENU;
-            menuBackBeep(); vibroGame(25);
-            _spDiffLk = _spNow3;
-          }
-        }
-        break;
-        
-      case INVADERS_STATE_PLAYING:
-        _last_time = millis();
-        // B → пауза
-        if (keyPressed(BTN_B)) {
-          _state = INVADERS_STATE_PAUSED;
-          menuBackBeep();
-          vibroGame(20);
-         
-          break;
-        }
-        updateGame();
-        renderGame();
-        break;
-
-      case INVADERS_STATE_PAUSED: {
-        static bool _spPauseDrw = false;
-        if (!_spPauseDrw) {
-          renderGame(); // знімок поточного кадру гри
-          u8g2.setDrawColor(0); u8g2.drawBox(18, 18, 92, 30); u8g2.setDrawColor(1);
-          u8g2.drawRFrame(18, 18, 92, 30, 3);
-          u8g2.setFont(u8g2_font_7x13B_tr);
-          int _pw2 = u8g2.getStrWidth("PAUSE");
-          u8g2.drawStr((128-_pw2)/2, 31, "PAUSE");
-          u8g2.setFont(u8g2_font_4x6_tf);
-          const char* _ph2 = "A:resume  B:menu";
-          u8g2.drawStr((128-u8g2.getStrWidth(_ph2))/2, 44, _ph2);
-          u8g2.sendBuffer();
-          _spPauseDrw = true;
-        }
-        static bool _spPausePrevA = true;
-        bool _spA = keyPressed(BTN_A);      // одне натискання — одна дія (без «проскакування» паузи)
-        bool _spB = keyPressed(BTN_B);
-        if (_spA) {
-          _state = INVADERS_STATE_PLAYING; _spPauseDrw = false;
-        }
-        if (_spB) {
-          // Зберігаємо рекорд при виході з паузи
-          if ((uint16_t)_score > _highScore) { _highScore=(uint16_t)_score; spaceSaveHigh(); }
-          _state = INVADERS_STATE_MENU; _spPauseDrw = false; vibroMenu(20);
-        }
-        _spPausePrevA = _spA;
-        break;
-      }
-        
-      case INVADERS_STATE_GAMEOVER:
-        renderGameOver();
-        ledEffectFire();
-        if (keyPressed(BTN_A)) {
-          resetGame();
-          _state = INVADERS_STATE_PLAYING;
-          vibroMenu(50);
-        } else if (keyPressed(BTN_B)) {
-          _state = INVADERS_STATE_MENU;
-          vibroMenu(50);
-         
-        }
-        break;
-    }
-  }
+  if (st == OVER) { GAct a = gOver("GAME OVER", score, best, record); if (a == G_RESTART) newGame(); else if (a == G_EXIT) { st = TITLE; keyConsumeAll(); } return; }
+  if (keyPressed(BTN_B)) { draw(0); saveBest(); gPauseOpen(); return; }
+  step(dt); draw(dt); gPresent(dt);
+}
 } // namespace Space
 
 // ── Точки входу для системи ─────────────────────────────────
-void gameSpaceInit() { Space::init(); }
-void gameSpaceReset() { Space::_state = Space::INVADERS_STATE_MENU; Space::resetGame(); Space::initStars(); }
+void gameSpaceInit() {}
+void gameSpaceReset() { Space::st = Space::TITLE; }
 void gameSpaceRun() { Space::run(); }

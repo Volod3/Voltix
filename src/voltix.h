@@ -43,6 +43,8 @@ enum GameMode {
  , MODE_MORSE
  , MODE_APPS
  , MODE_USBPC
+ , MODE_TANKS
+ , MODE_COUNT
 };
 
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────

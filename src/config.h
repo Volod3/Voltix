@@ -152,10 +152,12 @@ static_assert(pincheck::allowed(pincheck::N), "Використано забор
 //   0..19   налаштування системи (vmain.cpp: saveSettings/loadSettings)
 //   22      старий рекорд Snake (лише читається)
 //   30..55  рекорди Hopper                     (games/hopper.cpp, HOP_EEPROM_ADDR)
-//   56..58  рекорд Flappy (magic + uint16)
-//   70..73  рекорд Space                       (games/space.cpp, SPACE_HS_ADDR)
+//   56..58  старий рекорд Flappy (лише читається)
+//   62..66  рекорд Flappy                      (games/flappy.cpp, HS_ADDR)
+//   70..72  старий рекорд Space (лише читається)
 //   74..76  рекорд Arkanoid                    (games/arkanoid.cpp, ARK_HS_ADDR)
 //   77..91  рекорди Snake: 3 режими × 5 байтів  (games/snake.cpp, HS_ADDR)
+//   92..96  рекорд Space                       (games/space.cpp, HS_ADDR)
 //   100..   налаштування Voltix 4 (system/settings)
 #define FLAPPY_EEPROM_ADDR 56
 

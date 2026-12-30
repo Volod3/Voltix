@@ -6,6 +6,7 @@
 // Якщо є незбережені зміни, B відкриває меню з «Save & exit» — нічого не губиться.
 // Ліміти: файл до 16 КБ і до 400 рядків; рядок до 254 символів (довші розбиваються).
 #include "../voltix.h"
+#include "../system/clip.h"
 #include <new>
 
 #define ED_MAX_LINES 400
@@ -19,7 +20,7 @@ static bool dirty = false, closed = false, menuOn = false, typing = false, inser
 static UiList lineL, menuL;
 static char buf[ED_LINE_CAP];
 
-static const char* const EMENU[7] = {"Edit line", "Insert below", "Insert above", "Delete line", "Save", "Save & exit", "Discard & exit"};
+static const char* const EMENU[] = {"Edit line", "Insert below", "Insert above", "Delete line", "Save", "Save & exit", "Discard & exit", "Copy line", "Cut line", "Paste below", "Copy all text"};
 
 static void freeAll() { delete[] L; L = nullptr; nL = 0; }
 
@@ -132,7 +133,7 @@ bool editorRun() {
   }
 
   if (menuOn) {
-    menuL.count = 7; menuL.top = 13; menuL.rowH = 12; menuL.visible = 4;
+    menuL.count = sizeof EMENU / sizeof EMENU[0]; menuL.top = 13; menuL.rowH = 12; menuL.visible = 4;
     uiListInput(menuL);
     if (keyPressed(BTN_B)) { menuOn = false; audioEvent(SND_BACK); return true; }
     if (keyPressed(BTN_A)) {
@@ -144,6 +145,12 @@ bool editorRun() {
         case 3: menuOn = false; deleteLine(lineL.idx); lineL.idx = min(lineL.idx, nL - 1); uiToast("Line deleted", ICON_TEXT); return true;
         case 4: save(); menuOn = false; return true;
         case 5: if (save()) return exitNow(); menuOn = false; return true;
+        case 7: case 8: clipSetText(L[lineL.idx].c_str()); if (menuL.idx == 8) { deleteLine(lineL.idx); lineL.idx = min(lineL.idx, nL - 1); } uiToast(menuL.idx == 8 ? "Line cut" : "Line copied", ICON_CHECK, 900); menuOn = false; return true;
+        case 9: {                                          // кілька рядків у буфері — кілька рядків у файлі
+          const char* p = clipText(); if (!*p) { uiToast("Clipboard is empty", ICON_TEXT); return true; }
+          while (*p) { const char* e = strchr(p, '\n'); size_t n = min((size_t)(e ? e - p : strlen(p)), (size_t)ED_LINE_CAP - 1); while (n && n < strlen(p) && (p[n] & 0xC0) == 0x80) n--; char t[ED_LINE_CAP]; memcpy(t, p, n); t[n] = 0; String one = t; if (!insertLine(lineL.idx + 1, one)) break; lineL.idx++; p += n; if (*p == '\n') p++; }
+          menuOn = false; return true; }
+        case 10: { String all; for (int i = 0; i < nL; i++) { all += L[i]; all += '\n'; } clipSetText(all.c_str()); uiToast("Text copied", ICON_CHECK, 900); menuOn = false; return true; }
         case 6:
           if (!dirty || uiConfirm("Discard?", "Changes will be lost")) return exitNow();
           return true;

@@ -135,6 +135,7 @@ void kbOpen(const char* title, char* buf, size_t cap, uint8_t flags = KB_PLAIN);
 KbResult kbRun();                   // малює і обробляє кнопки, сам шле кадр
 bool kbIsActive();                  // для фізичної клавіатури (Bluetooth) і набору з телефона
 void kbInputChar(char c);
+void kbCtrl(char c);                                     // Ctrl+C / X / V
 void kbInputText(const char* utf8);
 void kbInputBackspace();
 void kbInputEnter();

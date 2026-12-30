@@ -322,10 +322,12 @@ float batteryCalibration = 1.067f; // Коефіцієнт калібровки 
 bool inCalibrationMenu = false;
 
 
+// Єдиний список ігрових екранів: нову гру дописуйте тут і в navParent()
+bool modeIsGame() {
+ switch (currentMode) { case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID: case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: return true; default: return false; }
+}
 bool isGameMode() {
- return (currentMode == MODE_SNAKE || currentMode == MODE_PONG ||
- currentMode == MODE_SPACE || currentMode == MODE_ARKANOID ||
- currentMode == MODE_HOPPER || currentMode == MODE_FLAPPY || currentMode == MODE_ARDUBOY);
+ return modeIsGame();
 }
 
 // Антидребезг без затримок: стан вважається стабільним, якщо пін не змінювався 6 мс.
@@ -989,7 +991,6 @@ static bool ssAnyButton() {   // фізичні кнопки, веб-пульт,
   return false;
 }
 
-bool modeIsGame() { return currentMode==MODE_SNAKE || currentMode==MODE_PONG || currentMode==MODE_SPACE || currentMode==MODE_ARKANOID || currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY || currentMode==MODE_ARDUBOY; }
 // Повертає таймаут: в іграх ЗАВЖДИ вимкнено, в меню/apps — SS_TIMEOUT_MENU_CFG
 static unsigned long ssGetTimeout() {
   if (modeIsGame()) return 0xFFFFFFFFUL; // в іграх скрінсейвер ніколи не активується
@@ -1677,9 +1678,7 @@ void applyMenuLed() {
  if (toolMode == TOOL_LED || (toolMode == TOOL_TV && currentMode == MODE_TOOLS)) return;
 
  // LED ефект з tools (webLedMode==99) — активний тільки в меню/apps, не в іграх
- bool _inGame = (currentMode==MODE_SNAKE || currentMode==MODE_PONG ||
-                 currentMode==MODE_SPACE || currentMode==MODE_ARKANOID ||
-                 currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY);
+ bool _inGame = modeIsGame();
  if (!_inGame && webLedMode == 99 && webEffectStr.length() > 0 && ledEnabled) return;
  if(!ledEnabled) {
   strip.setBrightness(0); strip.setPixelColor(0,0); strip.show();
@@ -1702,9 +1701,7 @@ void applyMenuLed() {
  float s, t; uint8_t r,g,b; uint32_t c=0; uint16_t h;
 
  // userLedLocked: ефект з TOOL_LED — тільки в меню/apps, не в іграх
- bool _inGame3 = (currentMode==MODE_SNAKE || currentMode==MODE_PONG ||
-                  currentMode==MODE_SPACE || currentMode==MODE_ARKANOID ||
-                  currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY);
+ bool _inGame3 = modeIsGame();
  bool _forceColor = userLedLocked && !_inGame3;
 
  if (!_forceColor) switch(currentMode) {
@@ -1838,9 +1835,7 @@ void applyWebEffect() {
 #endif
  if (webLedMode != 99 || !ledEnabled || webEffectStr.length() == 0) return;
  // В іграх — не перебиваємо ігрові LED ефекти
- bool _inGame2 = (currentMode==MODE_SNAKE || currentMode==MODE_PONG ||
-                  currentMode==MODE_SPACE || currentMode==MODE_ARKANOID ||
-                  currentMode==MODE_HOPPER || currentMode==MODE_FLAPPY);
+ bool _inGame2 = modeIsGame();
  if (_inGame2) return;
  strip.setBrightness(ledBrightness);
  unsigned long now = millis();
@@ -2032,6 +2027,8 @@ void loop() {
  applyMenuLed();
  gameFlappyRun();
  break;
+
+ case MODE_TANKS: { extern void gameTanksReset(), gameTanksRun(); if (gNeedReset) { gameTanksReset(); gNeedReset = false; } applyMenuLed(); gameTanksRun(); break; }
  
  case MODE_CALCULATOR:
  applyMenuLed();
@@ -2115,5 +2112,5 @@ void loop() {
  applyBuiltinLed(); // D2 строго за builtinLedEnabled — завжди
  usbFrameStat((micros() - frameUs) / 1000.0f);
  // Ці ігри рахують рух «на кадр», тож крок задає обмежувач. Pong і Hopper мають власний фіксований крок
- frameLimiter(currentMode==MODE_SPACE || currentMode==MODE_FLAPPY);   // Snake і Arkanoid рахують час самі, Pong має власний фіксований крок
+ frameLimiter();   // усі ігри рахують час самі: частота кадрів швидкості не міняє
 }

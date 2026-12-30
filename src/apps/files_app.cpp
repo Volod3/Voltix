@@ -3,6 +3,7 @@
 // B — тека вище / вихід. Зверху шлях, знизу заповненість пам'яті.
 #include "../voltix.h"
 #include "../system/board.h"
+#include "../system/clip.h"
 
 bool viewerCanOpen(const char* p);
 bool viewerOpen(const char* p);
@@ -122,10 +123,10 @@ static void item(int i, int y, bool sel, void*) {
 }
 
 static bool runMenu() {                                   // true — відкрився інший екран
-  enum { F_OPEN, F_EDIT, F_RENAME, F_DELETE, F_FILE, F_DIR, F_N };
+  enum { F_OPEN, F_EDIT, F_COPY, F_MOVE, F_RENAME, F_DELETE, F_FILE, F_DIR, F_PASTE, F_N };
   char sz[12] = ""; const Entry& e = ents[fl.idx]; if (!e.dir) fmtSize(e.size, sz, sizeof sz);
-  UiMenuItem it[F_N] = {{"Open", sz}, {"Edit", ""}, {"Rename", ""}, {"Delete", ""}, {"New file", ""}, {"New folder", ""}};
-  int r = uiMenuRun(it, F_N);
+  UiMenuItem it[F_N] = {{"Open", sz}, {"Edit", ""}, {"Copy", ""}, {"Move", ""}, {"Rename", ""}, {"Delete", ""}, {"New file", ""}, {"New folder", ""}, {"Paste here", ""}};
+  int r = uiMenuRun(it, clipFile()[0] ? F_N : F_PASTE);      // «Paste» — лише коли є що вставляти
   if (r < 0) return false;
   uiMenuClose();
   char p[FS_PATH]; fullPath(e.name, p, sizeof p);
@@ -135,6 +136,8 @@ static bool runMenu() {                                   // true — відкр
       if (e.dir) { uiToast("Folders can't be edited", ICON_FOLDER); audioEvent(SND_ERROR); return false; }
       if (!editorOpen(p, false)) { audioEvent(SND_ERROR); return false; }
       inEditor = true; u8g2.startTransition(1); return true;
+    case F_COPY: case F_MOVE: clipSetFile(p, r == F_MOVE); uiToast("Now open a folder", ICON_FOLDER); audioEvent(SND_SHUTTER); return false;
+    case F_PASTE: if (clipPasteFile(cwd)) scan(); return false;
     case F_RENAME: strlcpy(renameBuf, e.name, sizeof renameBuf); kbOpen("New name", renameBuf, sizeof renameBuf); renaming = true; newKind = 0; return true;
     case F_DELETE:
       if (uiConfirm("Delete?", e.name, e.dir ? "folder must be empty" : nullptr)) {
@@ -183,6 +186,7 @@ void appFilesRun() {
     fl.hold = h > 200 ? min(1.0f, (h - 200) / 400.0f) : 0;
     if (nEnts && h >= 600) { keyConsume(BTN_A); fl.hold = 0; uiMenuOpen(); }
     else if (nEnts && (keyTapped(BTN_A, 600) || keyPressed(BTN_RIGHT))) openEntry(ents[fl.idx]);
+    else if (!nEnts && h >= 600 && clipFile()[0]) { keyConsume(BTN_A); if (clipPasteFile(cwd)) scan(); }
     else if (!nEnts && keyTapped(BTN_A, 600)) { newKind = 1; renameBuf[0] = 0; kbOpen("New file name", renameBuf, sizeof renameBuf); renaming = true; }
     if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) {
       audioEvent(SND_BACK);
@@ -195,7 +199,7 @@ void appFilesRun() {
   uiHeader(strcmp(cwd, "/") ? cwd : "Files", ICON_FOLDER);
   if (!nEnts) {
     u8g2.setFont(UI_FONT); uiCenterStr(30, "Empty folder");
-    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, "A: new file, or upload by web");
+    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(40, clipFile()[0] ? "A: new file, hold A: paste" : "A: new file, or upload by web");
     // скільки пам'яті зайнято — підписана смужка
     char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)(fsUsedCached() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
     uiCenterStr(54, b);

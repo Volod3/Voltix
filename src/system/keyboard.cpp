@@ -6,6 +6,7 @@
 #include "../voltix.h"
 #include "net.h"
 #include "words.h"
+#include "clip.h"
 
 // Сторінки: 0 — англ. малі, 1 — англ. великі, 2 — символи, 3 — укр. малі, 4 — укр. великі.
 static const char* const KB_EN[3][4] = {
@@ -26,7 +27,7 @@ enum { ROW_TEXT = -2, ROW_SUG = -1, ROW_SPEC = 4 };
 
 static struct {
   char* buf; size_t cap; uint8_t flags; char title[24];
-  int row, col, page, sel; float cx, cy, vx, vy, cw, vw;
+  int row, col, page, sel; uint8_t menu; float cx, cy, vx, vy, cw, vw;
   size_t cur;                                             // курсор у тексті (байти)
   bool active, ua, lock, held, phone;
   uint32_t lastTypeT, phoneT;
@@ -161,7 +162,7 @@ void kbOpen(const char* title, char* buf, size_t cap, uint8_t flags) {
   kb.buf = buf; kb.cap = cap; kb.flags = flags; kb.ua = ua && !(flags & KB_PASS); kb.active = true;
   kb.cur = strlen(buf); kb.row = 1; kb.cy = 1; kb.cw = 1; kb.page = kb.ua ? 3 : 0;
   strlcpy(kb.title, title, sizeof kb.title);
-  setPage(); sugDirty = true; enterPending = false;
+  setPage(); sugDirty = true; enterPending = false; uiMenuCancel();
   keyConsumeAll();
 }
 
@@ -237,20 +238,38 @@ static KbResult phoneRun() {
   return KB_RUNNING;
 }
 
-// ══ Кадр ══════════════════════════════════════════════════════════════════════
-static const uint8_t PH[7] = {0x1f, 0x11, 0x11, 0x11, 0x11, 0x1f, 0x1b};      // телефон 5×7
-KbResult kbRun() {
-  if (!kb.active) return KB_CANCEL;
-  if (enterPending) { enterPending = false; return finish(KB_DONE); }
-  if (kb.phone) return phoneRun();
-  const int KW = 12, KH = 8, X0 = 4, Y0 = 23;
-  if (sugDirty) suggest();
+// ══ Меню тексту: буфер обміну і заготовки ═════════════════════════════════════
+static void menuRun() {                                   // малюється поверх клавіатури, перед sendBuffer()
+  static const char** tp; static int nt = 0; static const char* const CTL[4] = {"Copy all", "Paste", "Templates", "Clear"};
+  int r;
+  if (kb.menu == 1) {
+    bool pass = kb.flags & KB_PASS; UiMenuItem m[4]; for (int i = 0; i < 4; i++) m[i] = {CTL[i], ""}; if (!clipText()[0]) m[1].value = "empty"; if (pass) m[0].value = "hidden";
+    r = uiMenuRun(m, 4);
+    if (r == 0) { if (pass || !kb.buf[0]) audioEvent(SND_ERROR); else { clipSetText(kb.buf); uiToast("Copied", ICON_CHECK, 900); } }
+    if (r == 1) { if (clipText()[0]) { insertN(clipText(), strlen(clipText())); setPage(); } else audioEvent(SND_ERROR); }
+    if (r == 2) { nt = clipTemplates(&tp); if (nt) { kb.menu = 2; uiMenuCancel(); uiMenuOpen(0, "Templates"); return; } }
+    if (r == 3) { kb.cur = strlen(kb.buf); eraseTo(0); setPage(); }
+  } else {
+    UiMenuItem m[16]; for (int i = 0; i < nt; i++) m[i] = {tp[i], nullptr}; r = uiMenuRun(m, nt);
+    if (r >= 0) { insertN(tp[r], strlen(tp[r])); setPage(); }
+  }
+  if (r != -1) uiMenuClose();
+  if (!uiMenuActive()) { if (kb.menu == 2) clipTemplatesFree(); kb.menu = 0; keyConsumeAll(); }
+}
+void kbCtrl(char c) {                                     // Ctrl+C / X / V / A справжньої клавіатури
+  if (!kb.active) return; bool pass = kb.flags & KB_PASS;
+  if (c == 'v') { insertN(clipText(), strlen(clipText())); setPage(); }
+  else if ((c == 'c' || c == 'x') && !pass && kb.buf[0]) { clipSetText(kb.buf); if (c == 'x') { kb.cur = strlen(kb.buf); eraseTo(0); setPage(); } }
+  audioEvent(SND_KEY);
+}
 
-  // ── ввід ───────────────────────────────────────────────────────────────────
+// ══ Кнопки ════════════════════════════════════════════════════════════════════
+static KbResult input() {
   if (kb.row == ROW_TEXT) {                               // курсор у тексті
     if (keyRepeat(BTN_LEFT) && kb.cur) { kb.cur = prevPos(kb.cur); touched(); audioEvent(SND_NAV); }
     if (keyRepeat(BTN_RIGHT) && kb.buf[kb.cur]) { do kb.cur++; while ((kb.buf[kb.cur] & 0xC0) == 0x80); touched(); audioEvent(SND_NAV); }
-    if (keyPressed(BTN_A)) { kb.row = 1; setPage(); audioEvent(SND_SELECT); keyConsume(BTN_A); }
+    if (keyHeldMs(BTN_A) > 450) { keyConsume(BTN_A); kb.menu = 1; uiMenuOpen(0, "Text"); }        // утримати A — копіювати, вставити, заготовки
+    else if (keyTapped(BTN_A, 450)) { kb.row = 1; setPage(); audioEvent(SND_SELECT); keyConsume(BTN_A); }
   } else if (kb.row == ROW_SUG) {
     int n = max(1, nSug);
     if (kb.sel >= n) kb.sel = n - 1;
@@ -307,6 +326,20 @@ KbResult kbRun() {
       audioEvent(SND_KEY);
     }
   }
+  return KB_RUNNING;
+}
+
+// ══ Кадр ══════════════════════════════════════════════════════════════════════
+static const uint8_t PH[7] = {0x1f, 0x11, 0x11, 0x11, 0x11, 0x1f, 0x1b};      // телефон 5×7
+KbResult kbRun() {
+  if (!kb.active) return KB_CANCEL;
+  if (enterPending) { enterPending = false; return finish(KB_DONE); }
+  if (kb.phone) return phoneRun();
+  const int KW = 12, KH = 8, X0 = 4, Y0 = 23;
+  if (sugDirty) suggest();
+
+  bool menu = kb.menu || uiMenuActive();
+  if (!menu) { KbResult r = input(); if (r != KB_RUNNING) return r; }
   if (sugDirty) suggest();
   if (kb.row == ROW_SUG && !nSug) kb.row = 0;
 
@@ -341,7 +374,8 @@ KbResult kbRun() {
   }
   // підказки (ширина комірки — за довжиною слова) або назва поля
   const int SY = 14; static int sgX[4];
-  if (nSug) {
+  if (kb.row == ROW_TEXT) { u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(SY + 6, "hold A: copy, paste, phrases"); }
+  else if (nSug) {
     u8g2.setFont(UI_FONT);
     int w[3], sum = 0; for (int i = 0; i < nSug; i++) { w[i] = min(110, uiUTF8Width(sug[i])) + 7; sum += w[i]; }
     while (nSug > 1 && sum > 128) sum -= w[--nSug];       // найрідше слово не влізло — його не показуємо
@@ -354,7 +388,7 @@ KbResult kbRun() {
     }
     if (kb.sel >= nSug) kb.sel = nSug - 1;
   } else if (si) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(2, SY + 6, kb.title); }
-  if (!nSug || !(kb.flags & KB_SMART)) { u8g2.setFont(u8g2_font_4x6_tf); const char* m = kb.lock ? "CAPS" : kb.ua ? "UA" : "EN"; u8g2.drawStr(126 - u8g2.getStrWidth(m), SY + 6, m); }
+  if (kb.row != ROW_TEXT && (!nSug || !(kb.flags & KB_SMART))) { u8g2.setFont(u8g2_font_4x6_tf); const char* m = kb.lock ? "CAPS" : kb.ua ? "UA" : "EN"; u8g2.drawStr(126 - u8g2.getStrWidth(m), SY + 6, m); }
   // клавіші
   u8g2.setFont(u8g2_font_5x7_t_cyrillic);
   for (int r = 0; r < 4; r++)
@@ -380,6 +414,7 @@ KbResult kbRun() {
     bool press = keyDown(BTN_A);
     uiXorBox(x + press, y + press, min(127 - x, w) - 2 * press, KH + 1 - 2 * press);
   }
+  if (menu) menuRun();
   u8g2.sendBuffer();
   return KB_RUNNING;
 }

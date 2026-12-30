@@ -56,6 +56,7 @@ static void handleKeyboard(const uint8_t* d) {           // d: mod, 0, k1..k6
     if (kbIsActive()) {
       if (u == 0x2A) kbInputBackspace();
       else if (u == 0x28 || u == 0x58) kbInputEnter();
+      else if (d[0] & 0x11) { if (u == 6 || u == 0x1B || u == 0x19) kbCtrl(u == 6 ? 'c' : u == 0x1B ? 'x' : 'v'); }
       else if (char c = usageToChar(u, shift)) kbInputChar(c);
       else { uint8_t p = usageToPin(u); if (p != 0xFF) keyRemote(p, true); }
     } else { uint8_t p = usageToPin(u); if (p != 0xFF) keyRemote(p, true); }

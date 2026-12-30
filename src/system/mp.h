@@ -27,4 +27,4 @@ uint32_t mpPingMs();                  // приблизна затримка
 void mpEnd();
 
 // Номери ігор (щоб приставки в різних іграх не плутали пакети)
-enum : uint8_t { MPG_PONG = 1, MPG_SNAKE = 2, MPG_USER = 100 };
+enum : uint8_t { MPG_PONG = 1, MPG_SNAKE = 2, MPG_FLAPPY = 3, MPG_TANKS = 4, MPG_USER = 100 };

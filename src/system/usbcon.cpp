@@ -10,6 +10,7 @@
 #include "sleep.h"
 #include "usbdev.h"
 #include "../voltix.h"
+#include "clip.h"
 #include "board.h"
 #include "net.h"
 #include <WiFi.h>
@@ -134,10 +135,7 @@ static void copyFile(char* arg, bool move) {
   char* to = strchr(arg, '|'); if (!to) { Serial.println("cp <from>|<to>"); return; } *to++ = 0;
   if (LittleFS.exists(to)) { Serial.println("already exists"); return; }
   if (move) { Serial.println(LittleFS.rename(arg, to) ? "moved" : "failed"); fsInvalidate(); return; }
-  File a = LittleFS.open(arg); if (!a || a.isDirectory()) { Serial.println("no file"); return; }
-  File b = LittleFS.open(to, "w"); static uint8_t buf[2048]; size_t n; bool ok = (bool)b;
-  while (ok && (n = a.read(buf, sizeof buf)) > 0) { ok = b.write(buf, n) == n; esp_task_wdt_reset(); }
-  if (b) b.close(); if (!ok) LittleFS.remove(to); fsInvalidate(); Serial.println(ok ? "copied" : "failed");
+  Serial.println(fileCopy(arg, to) ? "copied" : "failed");
 }
 
 static void crashInfo() {
@@ -177,11 +175,11 @@ static void run(char* s) {
   } else if (!strcmp(s, "ap")) { if (atoi(arg)) netApStart(); else netApStop();
   } else if (!strcmp(s, "type")) { kbInputText(arg); }
   else if (!strcmp(s, "shot")) hexOut(u8g2.lastFrame(), 1024);
-  else if (!strcmp(s, "mode")) { if (*arg) { int m = atoi(arg); if (!isdigit(*arg)) { m = -1; for (int i = 0; i <= MODE_USBPC; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; } if (m >= 0 && m <= MODE_USBPC) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
+  else if (!strcmp(s, "mode")) { if (*arg) { int m = atoi(arg); if (!isdigit(*arg)) { m = -1; for (int i = 0; i < MODE_COUNT; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; } if (m >= 0 && m < MODE_COUNT) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
   else if (!strcmp(s, "home")) { extern void launcherReset(), toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }
   else if (!strcmp(s, "mem")) mem();
   else if (!strcmp(s, "info")) info();
-  else if (!strcmp(s, "apps")) { for (int i = 0; i <= MODE_USBPC; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }
+  else if (!strcmp(s, "apps")) { for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }
   else if (!strcmp(s, "cp") || !strcmp(s, "mv")) copyFile(arg, *s == 'm');
   else if (!strcmp(s, "pwr")) { const PowerInfo& p = powerInfo(); Serial.printf("meter %d, %.3f V, %.1f mA (avg %.1f), state %d, %d%%, %d min, cap %u mAh\n", p.meter, p.volts, p.mA, p.mAavg, p.state, p.percent, p.minutes, vs.batCap); }
   else if (!strcmp(s, "ls")) lsDir(*arg ? arg : "/");

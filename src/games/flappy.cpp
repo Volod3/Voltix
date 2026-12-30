@@ -1,451 +1,129 @@
-// Voltix — гра FLAPPY
-// Винесено з основного файлу; спільні функції системи — у voltix.h
-#include "../voltix.h"
+// GameOS — гра FLAPPY (на спільному рушії games/engine)
+// Труби рахуються з номера й спільного числа seed, тому двоє приставок бачать однакову трасу без жодного обміну нею.
+// Режими: сам, двоє на одній приставці (хрестовина проти A), гонка онлайн.
+#include "engine.h"
+#include "../system/mp.h"
 
-// ============================================================
-// FLAPPY BALL — port of FloatyBall/FlappyBall (Chris Martinez / Scott Allen)
-// Adapted for ESP32 + U8g2 SH1106 128x64. No external files.
-// Sound uses global buzVol. Controls: A/B/UP/DOWN = jump, B long = exit.
-// ============================================================
 namespace Flappy {
+static const int HS_ADDR = 62, BX = 32, R = 4, PW = 12, STEP = 64, FIRST = 170; static const uint8_t HS_MAGIC = 0xF3;
+enum Mode : uint8_t { SOLO, TWO, ONLINE, MODES };
+static const char* const HINT[MODES] = {"< 1 player >", "< 2 players >", "< online race >"};
+struct Bird { float y, v, wing, tilt, diedAt; bool alive, down; int score; };
+struct Net { uint32_t seed; int16_t y; uint16_t score; uint8_t round, alive; };
+static Bird bd[2]; static uint32_t seed, best; static float dist, readyT, deadT, hintT; static uint8_t mode = SOLO, round_ = 0; static bool host = true, bestOk = false, record, haveSeed;
+enum St : uint8_t { TITLE, LOBBY, READY, PLAY, FALL, OVER } static st = TITLE;
 
-// ── Constants ────────────────────────────────────────────────────────────────
-#define FB_FPS            30
-#define FB_FRAC           6
-#define FB_ACCEL          16
-#define FB_JUMP_V         (-144)
-#define FB_NEG_OFF        64
-#define FB_PIPE_MAX       4
-#define FB_PIPE_MOVE      2
-#define FB_GAP_MAX        30
-#define FB_GAP_MIN        18
-#define FB_GAP_REDUCE     5
-#define FB_PIPE_W         12
-#define FB_CAP_W          2
-#define FB_CAP_H          3
-#define FB_PIPE_MINH      6
-#define FB_GEN_FRAMES     32
-#define FB_BALL_R         4
-#define FB_BALL_X         32
-#define FB_BALL_Y_START   31   // HEIGHT/2 - 1
-
-
-// ── State ─────────────────────────────────────────────────────────────────────
-static uint8_t  fbState        = 0;  // 0=wait, 1=play, 2=gameover
-static uint16_t fbScore        = 0;
-static uint16_t fbHighScore    = 0;
-static const int16_t FB_NO_PIPE = -100;   // труби немає; від'ємний x — труба плавно виїжджає за край
-static int16_t  fbPipeX[FB_PIPE_MAX];
-static int8_t   fbPipeGapY[FB_PIPE_MAX];
-static uint8_t  fbPipeGap      = FB_GAP_MAX;
-static uint8_t  fbReduceCnt    = FB_GAP_REDUCE;
-static int8_t   fbBallY        = FB_BALL_Y_START;
-static int8_t   fbBallYprev    = FB_BALL_Y_START;
-static int8_t   fbBallYi       = FB_BALL_Y_START;
-static int       fbBallV        = 0;
-static uint8_t  fbBallFrame    = 0;
-static int8_t   fbFlapper      = FB_BALL_R;
-static int8_t   fbScoreX       = 0;
-static int8_t   fbScoreY       = 0;
-static uint8_t  fbScoreRiser   = 0;
-static bool     fbInited       = false;
-static uint32_t fbLastFrame    = 0;
-static uint32_t fbGameOverT    = 0;  // час входу в game over
-static bool     fbGoAnimDone   = false;
-
-// ── Фон меню: труби їдуть, пташка сама пролітає між ними ─────────────────────
-static float    fbMenuPipeX[3];
-static int8_t   fbMenuGapY[3];
-static float    fbMenuY = 31, fbMenuV = 0;
-static const int FB_MENU_GAP = 28, FB_MENU_STEP = 56, FB_MENU_BALL_X = 13;
-static int8_t   fbMenuFlap     = 4;
-static uint8_t  fbMenuBlink    = 0;
-
-// ── EEPROM збереження рекорду (той самий формат що у Space/Arkanoid) ──────────
-#define FB_EEPROM_MAGIC 0xF2  // bumped to force re-init if corrupted
-static void fbSaveHighScore() {
-  EEPROM.write(FLAPPY_EEPROM_ADDR,     FB_EEPROM_MAGIC);
-  EEPROM.write(FLAPPY_EEPROM_ADDR + 1, fbHighScore & 0xFF);
-  EEPROM.write(FLAPPY_EEPROM_ADDR + 2, (fbHighScore >> 8) & 0xFF);
-  EEPROM.commit();
+static uint32_t mix(uint32_t i) { uint32_t h = seed ^ (i * 2654435761u); h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; return h; }
+static int gapH(int i) { return max(19, 31 - i / 5); }
+static float gapY(int i, float d) {                                     // верх проходу; з 15-ї труби проходи починають плавати
+  int g = gapH(i); float y = 6 + mix(i) % (50 - g); if (i >= 15) y += sinf(d * 0.025f + i) * min(6.0f, (i - 14) * 0.6f); return constrain(y, 5.0f, 57.0f - g);
 }
-static void fbLoadHighScore() {
-  if (EEPROM.read(FLAPPY_EEPROM_ADDR) != FB_EEPROM_MAGIC) {
-    fbHighScore = 0;
-    // Ініціалізуємо EEPROM з нульовим рекордом
-    EEPROM.write(FLAPPY_EEPROM_ADDR,     FB_EEPROM_MAGIC);
-    EEPROM.write(FLAPPY_EEPROM_ADDR + 1, 0);
-    EEPROM.write(FLAPPY_EEPROM_ADDR + 2, 0);
-    EEPROM.commit();
-    return;
-  }
-  fbHighScore = (uint16_t)EEPROM.read(FLAPPY_EEPROM_ADDR + 1)
-              | ((uint16_t)EEPROM.read(FLAPPY_EEPROM_ADDR + 2) << 8);
-}
+static float pipeX(int i, float d) { return FIRST + i * STEP - d; }
+static int birdX(int k) { return mode == SOLO ? BX : BX - k * 12; }
+static void saveBest() { if (mode == SOLO && (uint32_t)bd[0].score > best) { best = bd[0].score; record = true; gBestSave(HS_ADDR, HS_MAGIC, best); } }
 
-// ── Sound helpers (фонова аудіосистема — гра не зупиняється) ─────────────────
-static void fbBeep(uint16_t freq, uint16_t ms) { audioTone(freq, ms); }
-static void fbBeepAsync(uint16_t freq) { audioHold(freq); }
-static void fbBeepOff() { audioHold(0); }
-
-// ── Physics ───────────────────────────────────────────────────────────────────
-static void fbBeginJump() {
-  fbBeepAsync(65);  // low thump
-  fbBallV     = FB_JUMP_V;
-  fbBallFrame = 0;
-  fbBallYi    = fbBallY;
+static void start(uint32_t s) {
+  seed = s; dist = readyT = deadT = 0; record = false; gFxClear(); for (int k = 0; k < 2; k++) { bd[k] = Bird(); bd[k].y = 28 + k * 8; bd[k].alive = k == 0 || mode != SOLO; } st = READY; sndSnakeStart();
 }
-static void fbStartFalling() {
-  fbBallFrame = 0;
-  fbBallYi    = fbBallY;
-  fbBallV     = 0;
+static void flap(Bird& b) { if (!b.alive) return; b.v = -68; b.wing = 1; buzTone(520, 6); }
+static void crash(int k) {
+  Bird& b = bd[k]; b.alive = false; b.diedAt = dist + birdX(k); b.v = min(b.v, -30.0f); gBurst(birdX(k), b.y, 16, 55, 0.6f); gShake(4); vibroGame(120); ledFlash(220, 0, 0, 600); audioTone(262, 60); audioTone(196, 80); audioTone(147, 120);
 }
-static void fbMoveFloaty() {
-  fbBallYprev = fbBallY;
-  fbBallFrame++;
-  fbBallV += (FB_ACCEL / 2);
-  fbBallY = (int8_t)(((((int32_t)fbBallV * fbBallFrame)
-            + ((int32_t)FB_NEG_OFF << FB_FRAC)
-            + (1 << (FB_FRAC - 1)))
-             >> FB_FRAC)
-              - FB_NEG_OFF)
-               + fbBallYi;
-}
-
-// ── Pipes ─────────────────────────────────────────────────────────────────────
-static void fbGenPipe() {
-  for (uint8_t x = 0; x < FB_PIPE_MAX; x++) {
-    if (fbPipeX[x] <= FB_NO_PIPE) {
-      fbPipeX[x]    = 127;
-      fbPipeGapY[x] = (int8_t)random(FB_PIPE_MINH, 64 - FB_PIPE_MINH - fbPipeGap);
-      return;
-    }
-  }
-}
-static bool fbCheckPipe(uint8_t x) {
-  int8_t AxA = FB_BALL_X - (FB_BALL_R-1);
-  int8_t AxB = FB_BALL_X + (FB_BALL_R-1);
-  int8_t AyA = fbBallY   - (FB_BALL_R-1);
-  int8_t AyB = fbBallY   + (FB_BALL_R-1);
-  int16_t px = fbPipeX[x];
-  int8_t py = fbPipeGapY[x];  // top pipe
-  if (AxA < px+FB_PIPE_W && AxB > px && AyA < py && AyB > 0) return true;
-  // top cap
-  if (AxA < px+FB_PIPE_W+FB_CAP_W*2 && AxB > px-FB_CAP_W && AyA < py && AyB > py-FB_CAP_H) return true;
-  // bottom pipe
-  if (AxA < px+FB_PIPE_W && AxB > px && AyA < 63 && AyB > py+fbPipeGap) return true;
-  // bottom cap
-  if (AxA < px+FB_PIPE_W+FB_CAP_W*2 && AxB > px-FB_CAP_W && AyA < py+fbPipeGap+FB_CAP_H && AyB > py+fbPipeGap) return true;
+static bool hits(int k) {
+  float x = birdX(k), y = bd[k].y; if (y + R >= 62) return true; int i0 = max(0, (int)((dist + x - FIRST - PW - 4) / STEP));
+  for (int i = i0; i < i0 + 2; i++) { float px = pipeX(i, dist), gy = gapY(i, dist); int g = gapH(i); if (x + R - 1 > px - 1 && x - R + 1 < px + PW + 1 && (y - R + 1 < gy || y + R - 1 > gy + g)) return true; }
   return false;
 }
+static void move(int k, float dt, bool lead) {
+  Bird& b = bd[k]; b.v += 225 * dt; b.y += b.v * dt; b.wing = max(0.0f, b.wing - dt * 4); b.tilt += (constrain(b.v / 25, -3.0f, 4.0f) - b.tilt) * min(1.0f, dt * 10);
+  if (b.y < R) { b.y = R; b.v = max(b.v, 0.0f); }
+  if (!b.alive) { if (b.y > 58) { b.y = 58; b.v = 0; if (!b.down) { b.down = true; gBurst(birdX(k), 60, 5, 25, 0.3f); } } if (mode != SOLO && lead) return; return; }
+  int s = max(0, (int)floorf((dist + birdX(k) - R - FIRST - PW) / STEP) + 1);
+  if (s > b.score) { b.score = s; char t[8]; snprintf(t, sizeof t, "%d", s); gPop(birdX(k), b.y - 8, t); audioTone(s % 10 ? 1319 : 1760, 30); if (s % 10 == 0) { gBurst(birdX(k), b.y, 18, 60, 0.7f); vibroGame(40); } ledFlash(0, 180, 80, 200); }
+  if (hits(k)) crash(k);
+}
 
-// ── Draw ──────────────────────────────────────────────────────────────────────
-static void fbDrawFloor() {
-  u8g2.drawHLine(0, 63, 128);
+// ── Малювання ───────────────────────────────────────────────────────────────
+static void bird(int x, float yf, float wing, float tilt, bool alive, bool ghost) {
+  int y = (int)roundf(yf), w = wing > 0 ? (int)(sinf(wing * 9) * 4) : 1;
+  u8g2.setDrawColor(0); u8g2.drawDisc(x, y, R); u8g2.setDrawColor(1); if (ghost) { for (int a = 0; a < 10; a++) u8g2.drawPixel(x + (int)roundf(cosf(a * 0.628f) * R), y + (int)roundf(sinf(a * 0.628f) * R)); } else u8g2.drawCircle(x, y, R);
+  u8g2.drawLine(x - 1, y + 1, x - R - 1, y + 1 + w); u8g2.drawHLine(x + R, y + (int)(tilt / 2), 3);      // крило і дзьоб: дивиться туди, куди летить
+  if (alive) u8g2.drawPixel(x + 1, y - 2); else { u8g2.drawPixel(x, y - 3); u8g2.drawPixel(x + 2, y - 3); u8g2.drawPixel(x + 1, y - 2); u8g2.drawPixel(x, y - 1); u8g2.drawPixel(x + 2, y - 1); }
 }
-static void fbDrawBird(int x, int y, int flap) {
-  u8g2.setDrawColor(0);
-  u8g2.drawDisc(x, y, FB_BALL_R);
-  u8g2.setDrawColor(1);
-  u8g2.drawCircle(x, y, FB_BALL_R);
-  u8g2.drawLine(x, y, x-(FB_BALL_R+1), y-flap);
-  u8g2.drawPixel(x-(FB_BALL_R+1), y-flap+1);
-  u8g2.drawPixel(x+1, y-2);
+static void scenery(float d) {
+  for (int i = 0; i < 4; i++) { int x = 140 - (int)fmodf(d * 0.12f + i * 47, 170), y = 8 + (i * 13) % 22; u8g2.drawHLine(x, y + 2, 9); u8g2.drawPixel(x + 2, y + 1); u8g2.drawHLine(x + 3, y, 3); u8g2.drawPixel(x + 6, y + 1); }
+  for (int x = 0; x < 128; x += 2) { float w = (x + (int)(d * 0.3f) / 2 * 2) * 0.05f; int h = (int)(6 + 4 * sinf(w) + 3 * sinf(w * 2.3f)); u8g2.drawPixel(x, 61 - h); if (h > 4) u8g2.drawPixel(x + 1, 61 - h / 2); }
 }
-static void fbDrawBall() {
-  fbFlapper--;
-  if (fbFlapper < 0) fbFlapper = FB_BALL_R;
-  fbDrawBird(FB_BALL_X, fbBallY, fbFlapper);
+static void pipe(int x, int gy, int g) {
+  auto part = [&](int y0, int h, int cap) { if (h < 1) return; u8g2.setDrawColor(0); u8g2.drawBox(x, y0, PW, h); u8g2.setDrawColor(1); u8g2.drawFrame(x, y0, PW, h); u8g2.drawVLine(x + 2, y0, h); for (int y = y0 + 1; y < y0 + h; y += 2) u8g2.drawPixel(x + PW - 3, y); u8g2.setDrawColor(0); u8g2.drawBox(x - 2, cap, PW + 4, 4); u8g2.setDrawColor(1); u8g2.drawFrame(x - 2, cap, PW + 4, 4); };
+  u8g2.setClipWindow(0, 0, 128, 62); part(0, gy, gy - 4); part(gy + g, 62 - gy - g, gy + g); u8g2.setMaxClipWindow();
 }
-static void fbDrawPipe(int16_t px, int8_t py, int gap) {
-  u8g2.drawFrame(px, 0, FB_PIPE_W, py);
-  u8g2.drawFrame(px, py+gap, FB_PIPE_W, 64-py-gap);
-  u8g2.drawFrame(px-FB_CAP_W, py-FB_CAP_H, FB_PIPE_W+FB_CAP_W*2, FB_CAP_H);
-  u8g2.drawFrame(px-FB_CAP_W, py+gap, FB_PIPE_W+FB_CAP_W*2, FB_CAP_H);
-  u8g2.drawLine(px+2, 0, px+2, py-5);
-  u8g2.drawLine(px+2, py+gap+5, px+2, 61);
+static void world(float d) {
+  scenery(d); int i0 = max(0, (int)((d - FIRST - PW - 4) / STEP)); for (int i = i0; i < i0 + 4; i++) { int x = (int)floorf(pipeX(i, d)); if (x < 130 && x > -PW - 4) pipe(x, (int)gapY(i, d), gapH(i)); }
+  u8g2.drawHLine(0, 62, 128); for (int x = -(int)fmodf(d, 6); x < 128; x += 6) u8g2.drawHLine(max(0, x), 63, 3);
 }
-static void fbDrawPipes() {
-  for (uint8_t x = 0; x < FB_PIPE_MAX; x++) if (fbPipeX[x] > FB_NO_PIPE) fbDrawPipe(fbPipeX[x], fbPipeGapY[x], fbPipeGap);
-}
-static void fbDrawScore() {
-  if (fbScoreRiser > 0) {
-    u8g2.setFont(u8g2_font_5x7_tf);
-    char buf[8]; itoa(fbScore, buf, 10);
-    u8g2.drawStr(fbScoreX, fbScoreY - (8 - fbScoreRiser), buf);
-    fbScoreRiser--;
+static void draw(float dt) {
+  u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); world(dist); char b[16];
+  for (int k = mode == SOLO ? 0 : 1; k >= 0; k--) bird(birdX(k), bd[k].y, bd[k].wing, bd[k].tilt, bd[k].alive, k == 1);
+  gFxDraw(dt); u8g2.setFont(mode == SOLO ? u8g2_font_7x13B_tf : u8g2_font_6x10_tf);
+  if (mode == SOLO) snprintf(b, sizeof b, "%d", bd[0].score); else snprintf(b, sizeof b, "%d:%d", bd[0].score, bd[1].score);
+  int w = u8g2.getStrWidth(b); u8g2.setDrawColor(0); u8g2.drawBox(125 - w, 0, w + 3, 12); u8g2.setDrawColor(1); u8g2.drawStr(126 - w, 10, b);
+  if (st == READY) {
+    const char* t = mode == TWO ? "P1: D-pad   P2: A" : mode == ONLINE ? "Get ready!" : "A - flap"; u8g2.setFont(UI_FONT); int w2 = u8g2.getStrWidth(t) + 10, y = 44 + (int)(easeOutCubic(min(1.0f, readyT * 3)) * -4); u8g2.setDrawColor(0); u8g2.drawRBox(70 - w2 / 2, y, w2, 13, 3); u8g2.setDrawColor(1); u8g2.drawRFrame(70 - w2 / 2, y, w2, 13, 3); uiCenterFit(70, y + 10, t, 124);
   }
-  // current score top-right
-  u8g2.setFont(u8g2_font_5x7_tf);
-  char buf[8]; itoa(fbScore, buf, 10);
-  u8g2.drawStr(128 - u8g2.getStrWidth(buf) - 2, 8, buf);
 }
-
-static bool fbJumpPressed() {
-  return (keyDown(BTN_A) || keyDown(BTN_B) ||
-          keyDown(BTN_UP) || keyDown(BTN_DOWN));
+static void titleBack(float t, float) {                                 // за назвою пташка сама летить крізь труби
+  static float y = 31, v = 0; seed = 7; float d = 140 + t * 42; world(d); int i = max(0, (int)((d + 14 - FIRST - PW - R) / STEP) + 1); float dt = min(uiDt(), 0.05f); if (t < 0.05f) { y = 31; v = 0; }
+  float aim = gapY(i, d) + gapH(i) * 0.5f + 4; v += 160 * dt; y = constrain(y + v * dt, 5.0f, 57.0f); if (v > 0 && y > aim) v = -48; static float wg = 0; wg = v < 0 ? 0.7f + v / 100 : 0; bird(14, y, wg, v / 25, true, false);
 }
+static void leave() { saveBest(); if (mode == ONLINE) mpEnd(); st = TITLE; currentMode = MODE_GAMES; }
 
-// ── Init / reset ──────────────────────────────────────────────────────────────
-static void fbReset() {
-  fbState      = 0;
-  fbScore      = 0;
-  fbScoreRiser = 0;
-  fbBallY      = FB_BALL_Y_START;
-  fbBallYprev  = FB_BALL_Y_START;
-  fbBallYi     = FB_BALL_Y_START;
-  fbBallV      = 0;
-  fbBallFrame  = 0;
-  fbFlapper    = FB_BALL_R;
-  fbPipeGap    = FB_GAP_MAX;
-  fbReduceCnt  = FB_GAP_REDUCE;
-  for (uint8_t x = 0; x < FB_PIPE_MAX; x++) fbPipeX[x] = FB_NO_PIPE;
-}
-
-// ── Main run ──────────────────────────────────────────────────────────────────
 void run() {
-  static uint32_t bHoldStart = 0;
-  uint32_t now = millis();
-
-  // Ініціалізація при першому вході або після gNeedReset
-  if (!fbInited) {
-    fbLoadHighScore();  // завантажуємо рекорд з EEPROM
-    uint16_t savedHigh = fbHighScore;
-    fbReset();
-    fbHighScore = savedHigh;
-    fbInited     = true;
-    fbLastFrame  = millis();
-    // скидаємо демо-анімацію меню
-    for (int i = 0; i < 3; i++) { fbMenuPipeX[i] = 60 + i * FB_MENU_STEP; fbMenuGapY[i] = random(8, 28); }
-    fbMenuY = 31; fbMenuV = 0; fbMenuFlap = 4; fbMenuBlink = 0;
-  }
-
-  // B long press → вихід у меню ігор
-  bool bDown = (keyDown(BTN_B));
-  if (bDown) {
-    if (bHoldStart == 0) bHoldStart = now;
-    if (now - bHoldStart >= 600) {
-      bHoldStart = 0;
-      // Зберігаємо рекорд при виході якщо він кращий
-      if (fbScore > fbHighScore) { fbHighScore = fbScore; fbSaveHighScore(); }
-      else { fbSaveHighScore(); } // завжди записуємо щоб не пропало
-      fbInited = false;
-      currentMode = MODE_GAMES;
-      keyConsumeAll();
-      exitLockUntil = now + 300;
-      return;
-    }
-  } else {
-    bHoldStart = 0;
-  }
-
-  // Логіка — 30 кроків/с (як в оригіналі), екран — 60: у проміжному кадрі все домальовується на півкроку вперед
-  static bool half = false; half = !half && fbState != 0;      // меню саме малює всі 60 кадрів
-  if (half) {
-    int16_t px[FB_PIPE_MAX]; memcpy(px, fbPipeX, sizeof px); int8_t by = fbBallY; bool move = fbState == 1;
-    if (move) for (int16_t& x : fbPipeX) if (x > FB_NO_PIPE) x -= FB_PIPE_MOVE / 2;
-    if (move || !fbGoAnimDone) fbBallY = constrain(by + (by - fbBallYprev) / 2, FB_BALL_R, 63 - FB_BALL_R);
-    if (move || !fbGoAnimDone) { u8g2.clearBuffer(); int8_t fl = fbFlapper; uint8_t ri = fbScoreRiser; fbDrawPipes(); fbDrawFloor(); fbDrawBall(); if (move) fbDrawScore(); fbFlapper = fl; fbScoreRiser = ri; u8g2.sendBuffer(); }
-    memcpy(fbPipeX, px, sizeof px); fbBallY = by;
+  if (!bestOk) { best = gBestLoad(HS_ADDR, HS_MAGIC); if (!best && EEPROM.read(FLAPPY_EEPROM_ADDR) == 0xF2) best = EEPROM.read(FLAPPY_EEPROM_ADDR + 1) | EEPROM.read(FLAPPY_EEPROM_ADDR + 2) << 8; bestOk = true; }
+  float dt = gDt(); if (mode == ONLINE) dt = min(uiDt(), 0.05f);       // онлайн швидкість в обох однакова
+  if (gPaused()) { GAct a = gPauseRun(); if (a == G_RESTART) start(random(1, 1 << 30)); else if (a == G_EXIT) leave(); return; }
+  if (st == TITLE) {
+    if (keyPressed(BTN_RIGHT)) { mode = (mode + 1) % MODES; audioEvent(SND_NAV); } if (keyPressed(BTN_LEFT)) { mode = (mode + MODES - 1) % MODES; audioEvent(SND_NAV); }
+    GAct a = gTitle("FLAPPY", HINT[mode], best, titleBack);
+    if (a == G_EXIT) currentMode = MODE_GAMES; else if (a == G_PLAY) { keyConsumeAll(); if (mode == ONLINE) { mpLobbyOpen(MPG_FLAPPY); st = LOBBY; } else start(random(1, 1 << 30)); }
     return;
   }
-  fbLastFrame = now;
-
-  u8g2.clearBuffer();
-
-  // ── State 0: меню з анімованим фоном ───────────────────────────────────────
-  if (fbState == 0) {
-    int next = -1;
-    for (int i = 0; i < 3; i++) {
-      fbMenuPipeX[i] -= 0.7f;
-      if (fbMenuPipeX[i] < -FB_PIPE_W - FB_CAP_W) { fbMenuPipeX[i] += 3 * FB_MENU_STEP; fbMenuGapY[i] = random(8, 28); }
-      if (fbMenuPipeX[i] + FB_PIPE_W + FB_CAP_W > FB_MENU_BALL_X - FB_BALL_R && (next < 0 || fbMenuPipeX[i] < fbMenuPipeX[next])) next = i;
-    }
-    // автопілот: падає і підстрибує, щойно опустилась нижче середини найближчого проходу
-    fbMenuV += 0.055f; fbMenuY += fbMenuV;
-    if (fbMenuV > 0 && fbMenuY > fbMenuGapY[next] + FB_MENU_GAP / 2 + 4) fbMenuV = -0.85f;
-    fbMenuY = constrain(fbMenuY, (float)FB_BALL_R, 62.0f - FB_BALL_R);
-    if (fbMenuBlink & 1) { if (--fbMenuFlap < 0) fbMenuFlap = FB_BALL_R; }
-    fbMenuBlink = (fbMenuBlink + 1) % 80;
-
-    // ── Малюємо ─────────────────────────────────────────────────────────────
-    for (int i = 0; i < 3; i++) fbDrawPipe((int16_t)floorf(fbMenuPipeX[i]), fbMenuGapY[i], FB_MENU_GAP);
-    fbDrawFloor();
-    fbDrawBird(FB_MENU_BALL_X, (int)fbMenuY, fbMenuFlap);
-
-    // ── Табличка ─────────────────────────────────────────────────────────────
-    const int ph = fbHighScore ? 40 : 32, py = 32 - ph / 2;
-    u8g2.setDrawColor(0);
-    u8g2.drawBox(32, py - 2, 72, ph + 4);
-    u8g2.setDrawColor(1);
-    u8g2.drawRFrame(34, py, 68, ph, 3);
-
-    u8g2.setFont(u8g2_font_7x13B_tr);
-    const char* title = "FLAPPY";
-    u8g2.drawStr(68 - u8g2.getStrWidth(title) / 2, py + 14, title);
-
-    if (fbHighScore > 0) {
-      u8g2.setFont(u8g2_font_5x7_tf);
-      char buf[14]; sprintf(buf, "BEST %u", fbHighScore);
-      u8g2.drawStr(68 - u8g2.getStrWidth(buf) / 2, py + 24, buf);
-    }
-
-    if (fbMenuBlink < 52) {
-      u8g2.setFont(u8g2_font_5x7_tf);
-      const char* tap = "A: START";
-      u8g2.drawStr(68 - u8g2.getStrWidth(tap) / 2, py + ph - 5, tap);
-    }
-
-    {
-      static unsigned long _fbMenuEnter = 0;
-      if (_fbMenuEnter == 0) _fbMenuEnter = millis();
-      // Затримка 400мс після входу щоб не стартувало одразу
-      if (millis() - _fbMenuEnter > 400 && fbJumpPressed()) {
-        _fbMenuEnter = 0;
-        fbState = 1;
-        fbBeginJump();
-      }
-      // B — вихід до списку ігор без long press
-      if (keyDown(BTN_B) && millis() - _fbMenuEnter > 300) {
-        _fbMenuEnter = 0;
-        if (fbScore > fbHighScore) { fbHighScore = fbScore; fbSaveHighScore(); }
-        fbInited = false;
-        currentMode = MODE_GAMES;
-        gamesMenuIndex = 5; gamesMenuPos = 5;
-        keyConsumeAll();
-        exitLockUntil = millis() + 300;
-      }
-    }
+  if (st == LOBBY) {
+    MpLobbyResult r = mpLobbyRun("Flappy race", host);
+    if (r == MP_READY) { round_ = 1; haveSeed = host; start(host ? random(1, 1 << 30) : 1); } else if (r == MP_CANCEL) st = TITLE; return;
   }
-
-  // ── State 1: гра ────────────────────────────────────────────────────────────
-  if (fbState == 1) {
-    if (fbBallYprev <= fbBallY && fbJumpPressed()) {
-      fbBeginJump();
+  if (mode == ONLINE) {                                                 // своя пташка — тут, чужа — з ефіру; трасу задає хост
+    Net o; if (mpRecv(&o, sizeof o) == sizeof o) {
+      if (!host && (!haveSeed || o.round != round_)) { haveSeed = true; round_ = o.round; start(o.seed); }
+      else if (o.round == round_) { bd[1].y = o.y / 16.0f; bd[1].score = o.score; if (bd[1].alive && !o.alive && st != READY) gBurst(birdX(1), bd[1].y, 14, 50); bd[1].alive = o.alive; }
     }
-
-    fbMoveFloaty();
-    fbBeepOff();
-
-    if (fbBallY < FB_BALL_R) { fbBallY = FB_BALL_R; fbStartFalling(); }
-
-    static uint8_t fbGenCount = 0;
-    fbGenCount++;
-    if (fbGenCount >= FB_GEN_FRAMES) { fbGenCount = 0; fbGenPipe(); }
-
-    bool hit = false;
-    for (uint8_t x = 0; x < FB_PIPE_MAX; x++) {
-      if (fbPipeX[x] <= FB_NO_PIPE) continue;
-      fbPipeX[x] -= FB_PIPE_MOVE;
-      if (fbPipeX[x] + FB_PIPE_W + FB_CAP_W * 2 < 0) { fbPipeX[x] = FB_NO_PIPE; continue; }
-
-      // Рахунок — куля пройшла трубу
-      // Труба пройшла коли правий край труби зрівнявся з лівим краєм кулі
-      if ((fbPipeX[x] + FB_PIPE_W) >= (FB_BALL_X - FB_BALL_R) &&
-          (fbPipeX[x] + FB_PIPE_W) < (FB_BALL_X - FB_BALL_R + FB_PIPE_MOVE)) {
-        fbScore++;
-        if (fbScore > fbHighScore) fbHighScore = fbScore;        // у флеш — коли гру закінчено: запис посеред польоту смикав картинку
-        fbReduceCnt--;
-        fbScoreRiser = 8;
-        fbScoreX = FB_BALL_X;
-        fbScoreY = max((int8_t)12, (int8_t)(fbBallY - FB_BALL_R - 8));
-        if (buzVol > 0) { fbBeepAsync(1319); } // E6 — приємний звук очка
-      }
-
-      if (!hit && fbCheckPipe(x)) hit = true;
-    }
-
-    bool hitFloor = (fbBallY + FB_BALL_R >= 63);
-
-    if (hit || hitFloor) {
-      if (hitFloor) fbBallY = 63 - FB_BALL_R;
-      fbState     = 2; fbSaveHighScore();
-      fbGameOverT = now;
-      fbGoAnimDone = hitFloor;
-      fbStartFalling();
-      fbBeepOff();
-      if (buzVol > 0) { fbBeep(262,60); fbBeep(196,80); fbBeep(147,120); }
-    }
-
-    if ((fbPipeGap > FB_GAP_MIN) && (fbReduceCnt <= 0)) {
-      fbPipeGap--;
-      fbReduceCnt = FB_GAP_REDUCE;
-    }
-
-    fbDrawPipes();
-    fbDrawFloor();
-    fbDrawBall();
-    fbDrawScore();
+    Net m = {seed, (int16_t)(bd[0].y * 16), (uint16_t)bd[0].score, round_, bd[0].alive}; if (haveSeed) mpSend(&m, sizeof m);
+    if (!mpLinked()) { uiToast("Opponent left", nullptr, 1500); mpEnd(); st = TITLE; return; }
   }
-
-  // ── State 2: game over ───────────────────────────────────────────────────────
-  if (fbState == 2) {
-    uint32_t elapsed = now - fbGameOverT;
-
-    // Анімація падіння кулі на підлогу
-    if (!fbGoAnimDone) {
-      fbMoveFloaty();
-      if (fbBallY + FB_BALL_R >= 63) {
-        fbBallY      = 63 - FB_BALL_R;
-        fbGoAnimDone = true;
-      }
-      fbDrawPipes();
-      fbDrawFloor();
-      fbDrawBall();
-    } else {
-      // Game over: гра на фоні + мінімальна overlay
-      fbDrawPipes();
-      fbDrawFloor();
-      fbDrawBall();
-
-      // Панель: x=18, y=10, w=92, h=42 → нижній край y=52 (з запасом)
-      u8g2.setDrawColor(0);
-      u8g2.drawBox(19, 11, 90, 40);
-      u8g2.setDrawColor(1);
-      u8g2.drawRFrame(18, 10, 92, 42, 2);
-
-      // "GAME OVER" рядок 1 (y=21, 7px шрифт → baseline)
-      u8g2.setFont(u8g2_font_5x7_tf);
-      const char* go = "GAME OVER";
-      u8g2.drawStr((128 - u8g2.getStrWidth(go)) / 2, 21, go);
-
-      // Тонка лінія після заголовку
-      u8g2.drawHLine(22, 23, 84);
-
-      // Рахунок великим шрифтом (13px висота, baseline y=38)
-      u8g2.setFont(u8g2_font_7x13B_tr);
-      char sc[8]; sprintf(sc, "%u", fbScore);
-      u8g2.drawStr((128 - u8g2.getStrWidth(sc)) / 2, 37, sc);
-
-      // Новий рекорд або best — маленький рядок (y=48, всередині рамки до y=52)
-      bool isNew = (fbScore > 0 && fbScore == fbHighScore);
-      u8g2.setFont(u8g2_font_4x6_tf);
-      if (isNew) {
-        const char* nr = "* NEW BEST *";
-        u8g2.drawStr((128 - u8g2.getStrWidth(nr)) / 2, 48, nr);
-      } else if (fbHighScore > 0) {
-        char bs[16]; sprintf(bs, "best: %u", fbHighScore);
-        u8g2.drawStr((128 - u8g2.getStrWidth(bs)) / 2, 48, bs);
-      }
-
-      // Прийняти кнопку тільки після 700мс
-      if (elapsed > 700 && fbJumpPressed() && !bDown) {
-        fbBeepOff();
-        keyConsumeAll();   // утримана кнопка не стрибне вдруге (чекати відпускання не треба)
-        uint16_t savedHigh = fbHighScore;
-        fbReset();
-        fbHighScore = savedHigh;
-        fbState = 0;
-      }
-    }
+  if (st == OVER) {
+    char t[20]; float d = bd[0].score - bd[1].score; if (!d && mode == TWO) d = bd[0].diedAt - bd[1].diedAt; bool win = d > 0, tie = fabsf(d) < 0.5f;      // однаково труб — хто пролетів далі
+    if (mode == SOLO) strcpy(t, "GAME OVER"); else strcpy(t, tie ? "DRAW!" : mode == TWO ? (win ? "PLAYER 1 WINS" : "PLAYER 2 WINS") : win ? "YOU WIN!" : "YOU LOSE");
+    GAct a = gOver(t, bd[0].score, best, record, mode == SOLO ? nullptr : mode == ONLINE && !host ? "host starts again" : "pipes passed");
+    if (a == G_RESTART) { if (mode == ONLINE && !host) return; round_++; start(random(1, 1 << 30)); } else if (a == G_EXIT) { if (mode == ONLINE) mpEnd(); st = TITLE; keyConsumeAll(); }
+    ledFlashUpdate(); return;
   }
-
-  u8g2.sendBuffer();
-  esp_task_wdt_reset();
+  if (keyPressed(BTN_B) && mode != ONLINE && st != FALL) { draw(0); saveBest(); gPauseOpen(); return; }
+  if (keyPressed(BTN_B) && mode == ONLINE) { mpEnd(); st = TITLE; audioEvent(SND_BACK); return; }
+  bool pad = keyPressed(BTN_UP) || keyPressed(BTN_DOWN) || keyPressed(BTN_LEFT) || keyPressed(BTN_RIGHT), a = keyPressed(BTN_A), f0 = mode == TWO ? pad : pad || a, f1 = mode == TWO && a;
+  if (st == READY) {
+    readyT += dt; dist += 60 * dt * (mode == ONLINE ? 0 : 1); if (mode != ONLINE && dist > 60) dist = 60;
+    for (int k = 0; k < 2; k++) if (k == 0 || mode == TWO) { bd[k].y = 28 + k * 8 + sinf(readyT * 5 + k) * 2.5f; bd[k].wing = fmodf(readyT * 2 + k * 0.4f, 1.0f); }
+    if (mode == ONLINE ? (haveSeed && readyT > 1.3f) : (f0 || f1)) { st = PLAY; if (mode == ONLINE || f0) flap(bd[0]); if (mode == TWO) { flap(bd[1]); flap(bd[0]); } }
+  } else {
+    if (f0) flap(bd[0]); if (f1) flap(bd[1]);
+    bool any = bd[0].alive || (mode != SOLO && bd[1].alive); if (any) dist += (60 + min(dist / STEP, 40.0f) * 0.5f) * dt;
+    move(0, dt, false); if (mode == TWO) move(1, dt, false);
+    if (st == PLAY && !any) { st = FALL; deadT = 0; saveBest(); } else if (st == FALL && (deadT += dt) > 0.9f) { draw(dt); st = OVER; if (record) sndSnakeWin(); }
+  }
+  draw(dt); gPresent(dt); ledFlashUpdate();
 }
-
 } // namespace Flappy
 
 // ── Точки входу для системи ─────────────────────────────────
-void gameFlappyReset() { Flappy::fbInited = false; }
+void gameFlappyReset() { if (Flappy::mode == Flappy::ONLINE && Flappy::st != Flappy::TITLE) mpEnd(); Flappy::st = Flappy::TITLE; }
 void gameFlappyRun() { Flappy::run(); }

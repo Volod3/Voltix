@@ -340,12 +340,13 @@ struct ListItem { const char* name; const uint8_t* icon; GameMode mode; const ch
 
 static const ListItem GAMES[] = {
   {"Arduboy", ICON_FOLDER, MODE_ARDUBOY, "folder"},          // тека з іграми Arduboy (.hex)
-  {"Snake", ICON_SNAKE, MODE_SNAKE, "classic"},
+  {"Snake", ICON_SNAKE, MODE_SNAKE, "5 modes"},
   {"Pong", ICON_PONG, MODE_PONG, "bot, online"},
   {"Invaders", ICON_INVADER, MODE_SPACE, "shooter"},
   {"Arkanoid", ICON_ARKANOID, MODE_ARKANOID, "20 levels"},
   {"Hopper", ICON_HOPPER, MODE_HOPPER, "3D hop"},
-  {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "tap tap"},
+  {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "race, online"},
+  {"Tanks", ICON_TANK, MODE_TANKS, "bot, online"},
 };
 static const ListItem APPS[] = {
   {"Tools", ICON_TOOLS, MODE_TOOLS, "IR, LED..."},
