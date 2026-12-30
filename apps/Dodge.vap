@@ -21,10 +21,10 @@ icon =
 
 -- ГРА: ухиляйся від метеорів. Приклад рекорду (save), спрайта, ефектів і складності, що росте.
 local ship = "...##...|..####..|.##..##.|########|#.#..#.#"
-local x, rocks, t, next_rock, score, over
+local x, rocks, t, next_rock, score, over, record
 local best = tonumber(load_data() or "0") or 0      -- рекорд із минулого разу
 
-local function reset() x, rocks, t, next_rock, score, over = 60, {}, 0, 0.5, 0, false end
+local function reset() x, rocks, t, next_rock, score, over, record = 60, {}, 0, 0.5, 0, false, false end
 
 function init() reset() end
 
@@ -51,7 +51,7 @@ function update(dt)
     elseif r.y + r.r > 55 and r.y - r.r < 60 and r.x + r.r > x + 1 and r.x - r.r < x + 7 then
       over = true
       burst(x + 4, 56, 40, 70); shake(6); tone(120, 400)
-      if score > best then best = score; save(tostring(best)); toast("New record!") end
+      if score > best then best = score; record = true; save(tostring(best)) end
       return
     end
   end
@@ -69,7 +69,7 @@ function draw()
   text(127 - width(s), 1, s)
   if over then
     color(0); box(22, 18, 84, 28, 4); color(1); frame(22, 18, 84, 28, 4)
-    font("normal"); center(22, "Boom! " .. score)
+    font("normal"); center(22, (record and "New record! " or "Boom! ") .. score)
     font("small");  center(36, "A: again   B: exit")
   end
 end
