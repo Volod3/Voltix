@@ -335,7 +335,10 @@ static KbResult input() {
 
 // ══ Кадр ══════════════════════════════════════════════════════════════════════
 static const uint8_t PH[7] = {0x1f, 0x11, 0x11, 0x11, 0x11, 0x1f, 0x1b};      // телефон 5×7
+static uint32_t kbT = 0;
+bool kbShown() { return kbT && millis() - kbT < 60; }
 KbResult kbRun() {
+  kbT = millis() | 1;
   if (!kb.active) return KB_CANCEL;
   if (enterPending) { enterPending = false; return finish(KB_DONE); }
   if (kb.phone) return phoneRun();

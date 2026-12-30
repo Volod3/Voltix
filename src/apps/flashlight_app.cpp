@@ -143,7 +143,7 @@ void appFlashlightRun() {
   drawBattery();
   // низ: стан і рівень
   u8g2.setFont(u8g2_font_7x13B_tf);
-  u8g2.drawStr(3, 63, on ? "ON" : "OFF");
+  u8g2.drawStr(3, vs.showFps ? 56 : 63, on ? "ON" : "OFF");
   for (int i = 0; i < 5; i++) {
     int h = 3 + i * 2, x = 34 + i * 6;
     if (i < level) u8g2.drawBox(x, 62 - h, 4, h); else u8g2.drawFrame(x, 62 - h, 4, h);

@@ -347,7 +347,7 @@ static void finish() {                                   // головний п�
 #endif
 #include <time.h>
 
-struct Job { AiProv prov; char* body; size_t len; String key; uint32_t wait; };
+struct Job { AiProv prov; char* body; size_t len; String key; };
 
 // Рядок у JSON; b росте в PSRAM
 struct Out {
@@ -535,7 +535,7 @@ struct Reader {
   int line(char* o, int cap) { int n = 0; for (;;) { int v = byte(); if (v < 0) { o[n] = 0; return n ? n : -1; } if (v == '\n') break; if (v != '\r' && n < cap - 1) o[n++] = v; } o[n] = 0; return n; }
 };
 
-static char why[96] = "";
+static char why[96] = ""; static int retryS = 0;         // Retry-After: скільки секунд сервіс просить зачекати
 // Повертає код HTTP; < 0 — мережа. Усі важкі об'єкти живуть лише тут і звільняються при виході.
 static int request(const Job& j) {
   const Prov& p = PROV[j.prov];
@@ -550,12 +550,13 @@ static int request(const Job& j) {
   std::unique_ptr<Reader> r(new (std::nothrow) Reader(tls)); if (!r) return -3;
   const int CAP = HAS_PSRAM ? 8192 : 2048; std::unique_ptr<char, void (*)(void*)> lb((char*)bigAlloc(CAP), free); char* l = lb.get(); if (!l) return -3;
   if (r->rawLine(l, CAP) < 12) return -4;
-  int code = atoi(l + 9); bool sse = false;
+  int code = atoi(l + 9); bool sse = false; retryS = 0;
   while (r->rawLine(l, CAP) > 0) {
     for (char* q = l; *q && *q != ':'; q++) *q = tolower(*q);
     if (!strncmp(l, "transfer-encoding:", 18) && strstr(l, "chunked")) r->chunked = true;
     else if (!strncmp(l, "content-length:", 15)) r->left = atoi(l + 15);
     else if (!strncmp(l, "content-type:", 13) && strstr(l, "event-stream")) sse = true;
+    else if (!strncmp(l, "retry-after:", 12)) retryS = atoi(l + 12);
   }
   if (code != 200) {                                        // сервіс сам пояснює, що не так: «credit balance is too low», «model not found»
     int n = 0; for (int v; n < CAP - 1 && (v = r->byte()) >= 0;) l[n++] = v; l[n] = 0; why[0] = 0;
@@ -586,18 +587,25 @@ static int request(const Job& j) {
   return 200;
 }
 
-static uint32_t freeT = 0, waitTill = 0;                   // коли безкоштовний сервіс відповідав востаннє
+static uint32_t freeAt = 0;                               // коли безкоштовний сервіс відповів востаннє
+static volatile uint32_t waitTill = 0; static int waitAll = 1;      // пауза, яку просить безкоштовний сервіс
+static char trace[160] = ""; const char* aiTrace() { return trace; }      // спроби останнього запиту: «402/5 0.4s, 200 3.1s» — команда dmesg
 static void work(Job* j) {
-  int code = 0;
-  if (j->wait) { waitTill = millis() + j->wait; while ((int32_t)(waitTill - millis()) > 0 && !stopReq) vTaskDelay(pdMS_TO_TICKS(100)); waitTill = 0; }
+  int code = 0, limited = 0; trace[0] = 0;
+  // Сервіс зазвичай не відмовляє, а мовчки тримає запит до кінця своєї паузи: показуємо, скільки її лишилось
+  if (j->prov == AP_FREE && freeAt && millis() - freeAt < 43000) { waitAll = (45000 - (millis() - freeAt)) / 1000; waitTill = (freeAt + 45000) | 1; }
   for (int tr = 0; tr < 3 && !stopReq; tr++) {
-    code = request(*j);
+    uint32_t t0 = millis(); why[0] = 0; code = request(*j); { size_t n = strlen(trace); snprintf(trace + n, sizeof trace - n, "%s%d/%d %.1fs", n ? ", " : "", code, retryS, (millis() - t0) / 1000.0f); }
+    if (j->prov == AP_FREE && code == 200) freeAt = millis() | 1;
+    waitTill = 0;
     if (liveLen || code == 200 || code == 400 || code == 401 || code == 403 || code == 404) break;
-    if (code == 402 && j->prov == AP_FREE && tr < 2) { waitTill = millis() + 46000; while ((int32_t)(waitTill - millis()) > 0 && !stopReq) vTaskDelay(pdMS_TO_TICKS(100)); waitTill = 0; continue; }      // одна відповідь на 45 с: чекаємо самі
+    if (code == 402 && j->prov == AP_FREE && limited < 4) {      // одна відповідь на 45 с на всю мережу Wi-Fi: чекаємо самі й рівно стільки, скільки каже сервіс
+      limited++; tr--; waitAll = constrain(retryS > 0 ? retryS : 45, 1, 60) + 1; waitTill = (millis() + waitAll * 1000) | 1;
+      while ((int32_t)(waitTill - millis()) > 0 && !stopReq) vTaskDelay(pdMS_TO_TICKS(100)); waitTill = 0; continue;
+    }
     if (code == 402 || code == 451 || (code == 429 && j->prov != AP_FREE)) break;
     for (int k = 0; k < (code == 429 ? 25 : 8) && !stopReq; k++) vTaskDelay(pdMS_TO_TICKS(100));   // безкоштовний сервіс відповідає по одному запиту — трохи чекаємо
   }
-  if (j->prov == AP_FREE && liveLen) freeT = millis();
   if (!liveLen && !stopReq && code != 200) {
     char e[96];
     switch (code) {
@@ -677,12 +685,13 @@ static void askNow() {
   if (ESP.getMaxAllocHeap() < 40000) return no("Low memory: turn off Bluetooth");
 #endif
   Job* j = new (std::nothrow) Job(); if (!j) return no("Not enough memory");
-  j->prov = p; j->key = aiGetKey(p); j->body = nullptr; j->wait = p == AP_FREE && freeT && millis() - freeT < 46000 ? 46000 - (millis() - freeT) : 0;
+  j->prov = p; j->key = aiGetKey(p); j->body = nullptr;
   if (!buildBody(*j)) { free(j->body); delete j; return no("Not enough memory"); }
   st = AI_BUSY;
   if (xTaskCreatePinnedToCore(worker, "ai", 9216, j, 1, nullptr, 0) != pdPASS) { free(j->body); delete j; no("Not enough memory"); }
 }
-int aiWaitLeft() { uint32_t w = waitTill; int l = w ? (int)((int32_t)(w - millis()) / 1000) + 1 : 0; return st == AI_BUSY && l > 0 ? l : 0; }
+int aiWaitAll() { return waitAll; }
+int aiWaitLeft() { uint32_t w = waitTill; int l = w ? (int)((int32_t)(w - millis()) / 1000) + 1 : 0; return st == AI_BUSY && !liveLen && l > 0 ? l : 0; }
 AiState aiState() {
   chatsLoad();
   if (st == AI_BUSY && workDone) finish();
@@ -696,16 +705,19 @@ bool aiHear(uint8_t* wav, size_t, bool) { free(wav); hearT = millis(); return tr
 AiState aiHearState() { return !hearT ? AI_IDLE : millis() - hearT < 1500 ? AI_BUSY : AI_DONE; }
 void aiHearCancel() { hearT = 0; }
 const char* aiHeard() { return "hello from the microphone"; }
-int aiWaitLeft() { return 0; }
 static uint32_t askT = 0; static char fake[AI_TEXT];
+static bool fakeWait() { return nMsg && strstr(at(curChat, nMsg - 1).text, "wait demo"); }      // показати паузу безкоштовного сервісу
+int aiWaitLeft() { int l = 20 - (int)((millis() - askT) / 1000); return st == AI_BUSY && fakeWait() && l > 0 ? l : 0; }
+int aiWaitAll() { return 20; }
+const char* aiTrace() { return ""; }
 static bool ext = false; static volatile int extSt = 0;       // міст до справжнього ШІ (tools/emulator/ai_bridge.py): 1 — запит чекає, 2 — забрали
 extern "C" void emu_ai_ext(int on) { ext = on; }
 extern "C" int emu_ai_poll(char* out, int n) {              // рядки: сервер, шлях, номер сервісу, ключ; далі тіло запиту
-  if (!ext || extSt != 1) return 0; Job j{curProv(), nullptr, 0, aiGetKey(curProv()), 0}; if (!buildBody(j)) return 0; extSt = 2; const Prov& p = PROV[j.prov];
+  if (!ext || extSt != 1) return 0; Job j{curProv(), nullptr, 0, aiGetKey(curProv())}; if (!buildBody(j)) return 0; extSt = 2; const Prov& p = PROV[j.prov];
   int k = snprintf(out, n, "%s\n%s\n%d\n%s\n", p.host, p.path, (int)j.prov, j.key.c_str()); k += snprintf(out + k, n - k, "%s", j.body); free(j.body); return k;
 }
 extern "C" void emu_ai_answer(const char* text, const char* error) { if (extSt != 2) return; strlcpy(fake, text, sizeof fake); if (*error) { strlcpy(err, error, sizeof err); workFail = true; } askT = millis(); extSt = 0; }
-extern "C" int emu_ai_body(char* out, int n) { Job j{curProv(), nullptr, 0, "", 0}; if (!buildBody(j)) return 0; int k = min(n, (int)j.len); memcpy(out, j.body, k); free(j.body); return j.len; }      // тіло справжнього запиту — для перевірки
+extern "C" int emu_ai_body(char* out, int n) { Job j{curProv(), nullptr, 0, ""}; if (!buildBody(j)) return 0; int k = min(n, (int)j.len); memcpy(out, j.body, k); free(j.body); return j.len; }      // тіло справжнього запиту — для перевірки
 static void askNow() {
   err[0] = 0; workFail = workDone = stopReq = false; liveInit(); st = AI_BUSY; askT = millis();
   if (aiNeedsKey(curProv()) && !aiHasKey(curProv())) { strlcpy(err, curProv() == AP_CLAUDE ? "Paid key needed: open Keys" : "Free key needed: open Keys", sizeof err); st = AI_ERROR; return; }
@@ -733,7 +745,7 @@ AiState aiState() {
   chatsLoad();
   if (st == AI_BUSY && ext && extSt) { if (!stopReq) return st; extSt = 0; }
   if (st == AI_BUSY) {
-    uint32_t e = millis() - askT; size_t n = strlen(fake), k = ext ? e * 2 : e < 900 ? 0 : (e - 900) / 14; if (k > n) k = n; if (workFail) { workFail = false; st = AI_ERROR; return st; }
+    uint32_t e = aiWaitLeft() ? 0 : millis() - askT; size_t n = strlen(fake), k = ext ? e * 2 : e < 900 ? 0 : (e - 900) / 14; if (k > n) k = n; if (workFail) { workFail = false; st = AI_ERROR; return st; }
     while (k && (fake[k] & 0xC0) == 0x80) k--;
     memcpy(live, fake, k); live[k] = 0; liveLen = k;
     if (k >= n || stopReq) finish();

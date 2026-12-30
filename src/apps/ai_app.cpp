@@ -378,9 +378,12 @@ static void drawChat() {
       y += h + 4;
     } else {                                              // думає: логотип «дихає», крапки біжать хвилею
       if (y < 64) {
-        u8g2.drawRFrame(1, y, 50, 20, 6);
+        const int w = aiWaitLeft(); u8g2.drawRFrame(1, y, w ? 118 : 50, 20, 6);
         u8g2.drawXBM(6, y + 2 + (int)roundf(sinf(now / 260.0f)), 16, 16, bot.logo);
-        if (int w = aiWaitLeft()) { char b[12]; snprintf(b, sizeof b, "%d s", w); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(28, y + 13, b); }      // безкоштовний сервіс просить паузу між запитами
+        if (w) {                                            // безкоштовний сервіс просить паузу: кажемо, чого чекаємо і скільки
+          char b[28]; snprintf(b, sizeof b, "Free AI: wait %d s", w); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(25, y + 9, b);
+          u8g2.drawFrame(25, y + 12, 88, 4); u8g2.drawBox(25, y + 12, max(1, 88 * (aiWaitAll() - w) / max(1, aiWaitAll())), 4);
+        }
         else for (int k = 0; k < 3; k++) u8g2.drawDisc(30 + k * 7, y + 10 - (int)roundf(max(0.0f, sinf(now / 170.0f - k * 0.9f)) * 3), 1);
       }
       y += 24;

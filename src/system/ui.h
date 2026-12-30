@@ -135,6 +135,7 @@ bool uiScreenshot(const char* name, const uint8_t* frame = nullptr);
 enum KbResult : uint8_t { KB_RUNNING, KB_DONE, KB_CANCEL };
 enum KbFlags : uint8_t { KB_PLAIN = 0, KB_PASS = 1, KB_SMART = 2 };   // SMART — підказки слів і велика літера на початку речення
 void kbOpen(const char* title, char* buf, size_t cap, uint8_t flags = KB_PLAIN);
+bool kbShown();                     // клавіатура зараз на екрані
 KbResult kbRun();                   // малює і обробляє кнопки, сам шле кадр
 bool kbIsActive();                  // для фізичної клавіатури (Bluetooth) і набору з телефона
 void kbInputChar(char c);
@@ -150,12 +151,14 @@ void kbRemoteSeen();                // сторінка набору на тел
 // ── Сповіщення поверх будь-якого екрана ──────────────────────────────────────
 void uiToast(const char* text, const uint8_t* icon = nullptr, uint16_t ms = 1600);
 void uiOverlay();
+void uiOverlayUndo();                      // прибрати лічильник кадрів із буфера, коли кадр уже пішов на екран
 inline uint32_t uiStamp() { uint32_t t = millis(); return t ? t : 1; }   // мітка часу, де 0 — «немає»; ніколи не з майбутнього
 void uiHogSay(const char* text);     // той самий персонаж з будь-якими словами (після збою)
 void uiHogShow(float mA);           // перевернутий персонаж згори: «забагато їси»
 bool uiHogActive();
 void uiHogDraw();
 void uiPauseSkip();
+bool uiSlowAt(int i, uint32_t& ms, uint32_t& at, int& mode);   // останні п'ять пауз понад 0,7 с
 uint32_t uiSlowest(int* mode = nullptr);   // найдовша пауза між кадрами від запуску, мс
 // Плавна інверсія екрана: коло розходиться від (cx, cy)
 void uiInvertAnimate(bool on, int cx = 64, int cy = 32);

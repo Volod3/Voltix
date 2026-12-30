@@ -145,6 +145,7 @@ void VoltixDisplay::sendBuffer() {
   }
   if (composed) memcpy(buf, fresh, 1024);  // екран далі малює поверх свого кадру, а не суміші
 #endif
+  uiOverlayUndo();
   if (changed) { seq++; frames++; }
   // лічильник кадрів (рахуємо всі виклики — це і є частота інтерфейсу)
   fpsCount++;

@@ -7,6 +7,7 @@
 #include "clip.h"
 #include "expmod.h"
 #include "pcterm.h"
+#include "ai.h"
 #include <time.h>
 extern "C" {
 #include <lua.h>
@@ -169,7 +170,8 @@ static void cReboot() { if (!root()) return; settingsFlush(); delay(60); ESP.res
 static void cOff() { if (root()) powerOff(); }
 static void cMkfs() { if (!root()) return; if (uiConfirm("mkfs", "Erase ALL files?")) put(boardDiskFormat() ? "disk formatted\n" : "failed\n"); }
 static void cDmesg() {
-  int m; uint32_t s = uiSlowest(&m); putf("longest pause: %u ms", (unsigned)s); if (s) putf(" in %s", modeName(m)); putf("\nscreen bus errors: %u\n", (unsigned)u8g2.busErrors());
+  if (aiTrace()[0]) putf("ai: %s\n", aiTrace());
+  int m; uint32_t s = uiSlowest(&m); putf("longest pause: %u ms", (unsigned)s); if (s) putf(" in %s", modeName(m)); put("\n"); { uint32_t at; for (int i = 0; i < 5 && uiSlowAt(i, s, at, m); i++) putf(" %us: %u ms, %s\n", (unsigned)at, (unsigned)s, modeName(m)); } putf("screen bus errors: %u\n", (unsigned)u8g2.busErrors());
   File f = LittleFS.open("/logs/crash.log"); if (!f) { put("no crashes recorded\n"); return; } char b[120]; while (f.available() && out.length() < OUT_MAX) { int n = f.readBytesUntil('\n', b, sizeof b - 1); b[n] = 0; put(b); put("\n"); }
 }
 static void cLsmod() { putf("mic    %s\n", 
@@ -189,12 +191,26 @@ static int onOff(const char* a) { return !a ? -1 : !strcmp(a, "on") || !strcmp(a
 static void cWifi() { int v = onOff(arg(0)); if (v >= 0) netSetRadio(v); putf("wifi %s\n", v == 1 ? "on" : v == 0 ? "off" : netState() == NET_CONNECTED ? "connected" : netRadioOn() ? "on" : "off"); }
 static void cBt() { extern void btUserSet(bool); int v = onOff(arg(0)); if (v >= 0) btUserSet(v); putf("bluetooth %s\n", btEnabled() ? "on" : "off"); }
 static void cIp() { if (netState() == NET_CONNECTED) putf("wlan0  %s\n", netIp().c_str()); if (netApOn()) putf("ap0    %s\n", netApIp().c_str()); if (netState() != NET_CONNECTED && !netApOn()) put("no network\n"); }
+#if !defined(GAMEOS_EMU)
+struct PingJob { String host; IPAddress ip; uint32_t us[3]; volatile int n; volatile bool found, stop; volatile bool done = true; };
+static void pingTask(void* a) {
+  PingJob& g = *(PingJob*)a; g.found = WiFi.hostByName(g.host.c_str(), g.ip);
+  for (int i = 0; g.found && i < 3 && !g.stop; i++) { WiFiClient c; uint32_t t = micros(); bool ok = c.connect(g.ip, 443, 900); if (!ok && !g.stop) { t = micros(); ok = c.connect(g.ip, 80, 900); } g.us[i] = ok ? max<uint32_t>(1, micros() - t) : 0; g.n = i + 1; c.stop(); }
+  g.done = true; vTaskDelete(nullptr);
+}
+#endif
 static void cPing() {
   if (!needArg(1)) return; if (netState() != NET_CONNECTED) { put("ping: network is unreachable\n"); return; }
 #if !defined(GAMEOS_EMU)
-  IPAddress ip; if (!WiFi.hostByName(arg(0), ip)) { putf("ping: %s: unknown host\n", arg(0)); return; }
-  putf("PING %s\n", ip.toString().c_str());
-  for (int i = 0; i < 3; i++) { WiFiClient c; uint32_t t = micros(); bool ok = c.connect(ip, 443, 700) || c.connect(ip, 80, 700); if (ok) putf("reply: time=%.1f ms\n", (micros() - t) / 1000.0f); else put("timeout\n"); c.stop(); esp_task_wdt_reset(); }
+  // мережа чекає в окремій задачі, а екран живе: раніше ping без відповіді завмирав разом із приставкою на кілька секунд
+  static PingJob g; if (!g.done) { put("ping: the last one is still finishing\n"); return; } g.host = arg(0); g.ip = IPAddress(); g.n = 0; g.found = g.stop = g.done = false;
+  if (xTaskCreatePinnedToCore(pingTask, "ping", 4096, &g, 1, nullptr, 0) != pdPASS) { g.done = true; put("ping: not enough memory\n"); return; }
+  while (!g.done) {
+    esp_task_wdt_reset(); if (digitalRead(BTN_B) == LOW) { g.stop = true; break; }
+    u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); uiSpinner(64, 24, 8); u8g2.setFont(UI_FONT); uiCenterFit(64, 48, arg(0), 120); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(61, "B: stop"); u8g2.sendBuffer(); delay(8);
+  }
+  keyConsumeAll(); uiPauseSkip(); if (g.stop) { put("^C\n"); return; } if (!g.found) { putf("ping: %s: unknown host\n", arg(0)); return; }
+  putf("PING %s\n", g.ip.toString().c_str()); for (int i = 0; i < g.n; i++) if (g.us[i]) putf("reply: time=%.1f ms\n", g.us[i] / 1000.0f); else put("timeout\n");
 #else
   putf("PING 1.1.1.1\nreply: time=12.0 ms\n");
 #endif

@@ -110,7 +110,7 @@ void appTerminalRun() {
     int i = (int)floorf(scroll) + k, y = y0 + (k + 1) * LH - 1; if (i < first || y < 5 || y > 69) continue;
     if (i < vis) uiDrawUTF8(0, y, ln[i % MAXL].s);
     else if (i == vis && done && mode == T_AI) {            // «думає»: зірочка крутиться, поруч — скільки знаків уже є
-      static const char S[] = "|/-\\"; char b[40]; int w = aiWaitLeft(), n = strlen(aiLive()); if (w) snprintf(b, sizeof b, "%c wait %d s", S[(millis() / 110) & 3], w); else if (n) snprintf(b, sizeof b, "%c writing, %d", S[(millis() / 110) & 3], n); else snprintf(b, sizeof b, "%c thinking", S[(millis() / 110) & 3]);
+      static const char S[] = "|/-\\"; char b[40]; int w = aiWaitLeft(), n = strlen(aiLive()); if (w) snprintf(b, sizeof b, "%c free AI: wait %d s", S[(millis() / 110) & 3], w); else if (n) snprintf(b, sizeof b, "%c writing, %d", S[(millis() / 110) & 3], n); else snprintf(b, sizeof b, "%c thinking", S[(millis() / 110) & 3]);
       u8g2.drawStr(0, y, b);
     } else if (i == vis && done) { const char* p = shellPrompt(); uiDrawUTF8(0, y, p); if ((millis() / 450) & 1) u8g2.drawBox(uiUTF8Width(p) + 1, y - 5, 3, 6); }
   }

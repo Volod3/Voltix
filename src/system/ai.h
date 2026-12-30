@@ -42,6 +42,8 @@ bool aiAttach(const char* path);       // false — такого файлу не
 const char* aiAttached();              // шлях або ""
 // Продовжити розмову самому: результат команди чи перевірки програми йде до ШІ як повідомлення приставки
 bool aiContinue(const char* result, const uint8_t* shots = nullptr);   // shots — два кадри 128×64 (2 КБ) або nullptr
+const char* aiTrace();                 // коди й тривалість спроб останнього запиту
+int  aiWaitAll();                      // скільки було від початку
 int  aiWaitLeft();                     // скільки секунд безкоштовний сервіс просить зачекати
 bool aiSees();                         // поточний асистент розуміє картинки
 void aiRetry();                        // ще раз спитати про останнє повідомлення

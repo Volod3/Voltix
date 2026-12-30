@@ -218,11 +218,11 @@ static void drawMainBody(int oy) {
   oy += (int)roundf((1 - easeOutCubic(enterT ? phase(enterT, 200, 380) : 1)) * 12 + zoom * 14);        // нижня смуга виїжджає знизу і ховається, коли пункт відкривається
   if (oy > 0 && (zoom > 0 || enterT) && oy >= 11) return;
   u8g2.drawLine(0, 53 + oy, 127, 53 + oy);
-  { int b = (millis() / 500) & 1; for (int k = 0; k < 3; k++) { u8g2.drawPixel(5 - k, 58 + k - b + oy); u8g2.drawPixel(5 + k, 58 + k - b + oy); u8g2.drawPixel(122 - k, 60 - k + b + oy); u8g2.drawPixel(122 + k, 60 - k + b + oy); } }      // ↑ і ↓: там ще є меню
+  { int b = (millis() / 500) & 1, ux = vs.showFps ? 19 : 5; for (int k = 0; k < 3; k++) { u8g2.drawPixel(ux - k, 58 + k - b + oy); u8g2.drawPixel(ux + k, 58 + k - b + oy); u8g2.drawPixel(122 - k, 60 - k + b + oy); u8g2.drawPixel(122 + k, 60 - k + b + oy); } }      // ↑ і ↓: там ще є меню
   // підпис виїжджає в напрямку гортання
   u8g2.setFont(u8g2_font_6x10_tf);
   float lt = min(1.0f, (millis() - labelT) / 220.0f), e = easeOutCubic(lt);
-  u8g2.setClipWindow(10, max(0, 54 + oy), 118, 64);
+  u8g2.setClipWindow(vs.showFps ? 24 : 10, max(0, 54 + oy), 118, 64);
   if (lt < 0.7f) u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[labelPrev].name) / 2 - (int)(e * 60 * labelDir), 62 + oy, MAIN[labelPrev].name);
   u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[mIdx].name) / 2 + (int)((1 - e) * 60 * labelDir), 62 + oy, MAIN[mIdx].name);
   u8g2.setMaxClipWindow();

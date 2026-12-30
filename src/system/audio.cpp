@@ -78,13 +78,13 @@ static void buzWrite(uint16_t f) {
   }
   if (!buzAttached || buzAttachedPin != buzPinV) {
     if (buzAttached) ledcDetachPin(buzAttachedPin);
-    ledcSetup(BUZ_CH, 2000, 8);
+    ledcSetup(BUZ_CH, 2000, 11);
     ledcAttachPin(buzPinV, BUZ_CH);
     buzAttached = true; buzAttachedPin = buzPinV;
   }
   static const uint8_t duty[6] = {0, 4, 14, 36, 80, 128};
-  ledcChangeFrequency(BUZ_CH, f, 8);
-  ledcWrite(BUZ_CH, duty[vol > 5 ? 5 : vol]);
+  ledcChangeFrequency(BUZ_CH, max<uint16_t>(f, 40), 11);     // 11 біт: із 8 бітами таймер не вміє нижче 305 Гц, і низькі ноти звучали попередньою
+  ledcWrite(BUZ_CH, duty[vol > 5 ? 5 : vol] << 3);
 }
 
 // ── WAV ───────────────────────────────────────────────────────────────────────

@@ -26,7 +26,7 @@ def ask(host, path, prov, key, body, log=lambda s: None):
             return out, "" if out else "Empty answer"
         except urllib.error.HTTPError as e:
             log(f"HTTP {e.code}")
-            if e.code in (402, 429) and prov == FREE and tr < 2: time.sleep(47); continue      # безкоштовний сервіс: одна відповідь на 45 с
+            if e.code in (402, 429) and prov == FREE and tr < 2: time.sleep(int(e.headers.get("Retry-After") or 45) + 1); continue      # безкоштовний сервіс сам каже, скільки чекати
             return "", f"Server error {e.code}"
         except OSError as e: return "", str(e)[:90]
     return "", "Too many requests, wait a bit"

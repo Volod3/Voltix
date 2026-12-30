@@ -84,7 +84,9 @@ void uiFrameBegin() {
 float uiDt() { return dtS; }
 static uint32_t slowMs = 0; static int slowMode = 0;
 uint32_t uiSlowest(int* mode) { if (mode) *mode = slowMode; return slowMs; }
-static void uiSlowNote(uint32_t ms) { if (ms > slowMs) { slowMs = ms; slowMode = currentMode; } }
+static struct { uint32_t ms, at; uint8_t mode; } slowLog[5]; static uint8_t slowN = 0;
+static void uiSlowNote(uint32_t ms) { if (ms > slowMs) { slowMs = ms; slowMode = currentMode; } slowLog[slowN++ % 5] = {ms, (uint32_t)(millis() / 1000), (uint8_t)currentMode}; }
+bool uiSlowAt(int i, uint32_t& ms, uint32_t& at, int& mode) { if (i < 0 || i >= min<int>(slowN, 5)) return false; auto& s = slowLog[(slowN - 1 - i) % 5]; ms = s.ms; at = s.at; mode = s.mode; return true; }      // 0 — остання
 
 float animK(float k) {
   // k налаштований під 30 к/с (≈33 мс); переводимо на реальний dt
@@ -568,6 +570,14 @@ bool uiListInput(UiList& l) {
   return false;
 }
 
+// Рядок списку, що дістає до лівого нижнього кутка, посувається вправо на dx: до першого широкого проміжку (перед числом чи перемикачем)
+static void rowAside(int y0, int y1, int dx) {
+  y0 = max(y0, clipT); if (dx <= 0 || y1 < y0) return; uint8_t* b = u8g2.getBufferPtr(); uint8_t m[8]; for (int p = 0; p < 8; p++) { m[p] = 0; for (int r = 0; r < 8; r++) if (p * 8 + r >= y0 && p * 8 + r <= y1) m[p] |= 1 << r; }
+  int end = 0, gap = 0; for (int x = 0; x < 122 && gap < dx + 3; x++) { uint8_t v = 0; for (int p = y0 >> 3; p <= y1 >> 3; p++) v |= b[p * 128 + x] & m[p]; if (v) { gap = 0; end = x + 1; } else gap++; }
+  if (gap < dx + 3) return;
+  for (int p = y0 >> 3; p <= y1 >> 3; p++) { uint8_t* r = b + p * 128; for (int x = end + dx - 1; x >= 0; x--) r[x] = (r[x] & ~m[p]) | (x >= dx ? r[x - dx] & m[p] : 0); }
+}
+
 void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   if (l.count <= 0) return;
   if (l.idx >= l.count) l.idx = l.count - 1;
@@ -602,6 +612,7 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
     u8g2.setDrawColor(1);
     drawItem(i, y, sel, ctx);
     u8g2.setDrawColor(1);
+    if (vs.showFps && y + l.rowH > 58) rowAside(y, min(63, y + l.rowH - 1), (int)roundf(14 * min(1.0f, (y + l.rowH - 58) / 5.0f)));      // унизу ліворуч — лічильник кадрів
   }
   // 2) курсор — XOR поверх рядків: інвертує рівно те, що під ним (значок, текст, перемикач),
   //    тому між рядками, під час руху і біля значків нічого не «з'їжджає» і не зникає
@@ -796,16 +807,41 @@ void uiHogDraw() {
   u8g2.setDrawColor(1);
 }
 
-// Частота кадрів — вузьким стовпчиком цифр на лівому краю: не закриває ні шапку, ні підказки, ні рахунок у грі
+// Частота кадрів — у лівому нижньому кутку. Підказка, що там стоїть («A: play»), на час показу відсувається вправо, а не ховається під цифрами;
+// у грі, де все на своїх місцях, цифри просто лягають зверху. Рядок потім повертається, як був: екран далі малює поверх свого кадру.
+bool modeIsGame();
+static uint8_t fpsRow[128]; static bool fpsDrawn = false;
 static void drawFps() {
   static const uint8_t D[10][5] = {{7,5,5,5,7},{2,3,2,2,7},{7,4,7,1,7},{7,4,6,4,7},{5,5,7,4,4},{7,1,7,4,7},{7,1,7,5,7},{7,4,4,2,2},{7,5,7,5,7},{7,5,7,4,7}};
-  char b[6]; int n = snprintf(b, sizeof b, "%u", u8g2.fps()), y = 32 - n * 3;
-  u8g2.setDrawColor(0); u8g2.drawBox(0, y - 1, 3, n * 6 + 1); u8g2.setDrawColor(1);
-  for (int i = 0; i < n; i++) for (int r = 0; r < 5; r++) for (int c = 0; c < 3; c++) if (D[b[i] - '0'][r] >> c & 1) u8g2.drawPixel(c, y + i * 6 + r);
+  if (kbShown()) return;                                      // на клавіатурі в цьому кутку клавіша
+  uint8_t* row = u8g2.getBufferPtr() + 7 * 128; memcpy(fpsRow, row, 128); fpsDrawn = true;      // нижні 8 рядків: біт 0 — рядок 56, біт 7 — рядок 63
+  char b[6]; int n = snprintf(b, sizeof b, "%u", min(999u, (unsigned)u8g2.fps())); const int W = 14;
+  bool mayMove = !modeIsGame() && currentMode != MODE_APPS && currentMode != MODE_ARDUBOY;
+#if HAS_PSRAM
+  if (currentMode == MODE_TOYS) mayMove = false;
+#endif
+  // слова підказки зсуваються вправо одне за одним, проміжки між ними стискаються; не вміщаються — лишаються на місці
+  uint8_t top = 0, all = 0xFF; for (int x = 0; x < 128; x++) { top |= row[x]; all &= row[x]; }
+  if (mayMove) {
+    int8_t from[24]; int16_t to[24], len[24]; int k = 0; bool ok = true;
+    const uint8_t T = (top & 1) || (all & 2) ? 0xFC : 0xFE, lead = row[0] & (uint8_t)~T;      // підказка — рядки 57…63; над нею буває суцільна лінія
+    for (int x = 0; x < 128 && ok;) {
+      if (!(row[x] & T)) { x++; continue; }
+      int e = x, z = 0; for (int q = x; q < 128 && z < 5; q++) { if (row[q] & T) { e = q; z = 0; } else z++; }
+      if (k == 24) { ok = false; break; } from[k] = x; len[k] = e - x + 1; to[k] = max(x, k ? to[k - 1] + len[k - 1] + 4 : W); k++; x = e + 1;
+    }
+    ok = ok && k && from[0] < W && to[k - 1] + len[k - 1] <= 128;
+    for (int x = 0; x < (k ? from[k - 1] + len[k - 1] : 0) && ok; x++) if ((row[x] & (uint8_t)~T) != lead) ok = false;      // це не підказка, а низ чогось вищого: не розривати
+    if (ok) { for (int x = 0; x < 128; x++) row[x] &= (uint8_t)~T; for (int q = 0; q < k; q++) for (int x = 0; x < len[q]; x++) row[to[q] + x] |= fpsRow[from[q] + x] & T; }
+  }
+  for (int x = 0; x <= n * 4; x++) row[x] &= all & 2 ? 0x03 : 0x01;
+  for (int i = 0; i < n; i++) for (int r = 0; r < 5; r++) for (int c = 0; c < 3; c++) if (D[b[i] - '0'][r] >> c & 1) row[i * 4 + c] |= 4 << r;
 }
+void uiOverlayUndo() { if (fpsDrawn) { memcpy(u8g2.getBufferPtr() + 7 * 128, fpsRow, 128); fpsDrawn = false; } }
 
 void uiOverlay() {
   uint32_t now = millis();
+  if (vs.showFps) drawFps();                                 // під усім іншим: вікна й шторки лягають поверх
   if (toastDur) {
     uint32_t e = now - toastStart;
     if (e >= toastDur + 220) toastDur = 0;
@@ -826,13 +862,11 @@ void uiOverlay() {
       u8g2.setDrawColor(1);
     }
   }
-  if (vs.showFps && uiHogActive()) drawFps();               // бульбашка — поверх цифр
   uiHogDraw();
   drawHoldSheet();
   drawInvertRipple();
   drawReveal();
   bhDrawCursor();      // курсор Bluetooth-миші
-  if (vs.showFps && !uiHogActive()) drawFps();
 }
 
 // ══ Модальні вікна ════════════════════════════════════════════════════════════
