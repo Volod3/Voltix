@@ -993,6 +993,9 @@ static bool ssAnyButton() {   // фізичні кнопки, веб-пульт,
 
 // Повертає таймаут: в іграх ЗАВЖДИ вимкнено, в меню/apps — SS_TIMEOUT_MENU_CFG
 static unsigned long ssGetTimeout() {
+#if HAS_PSRAM
+  extern bool toysPlaying(); if (toysPlaying()) return 0xFFFFFFFFUL;
+#endif
   if (modeIsGame()) return 0xFFFFFFFFUL; // в іграх скрінсейвер ніколи не активується
 
   uint8_t sec = ssTimeoutSec;
@@ -2085,6 +2088,9 @@ void loop() {
  case MODE_RECORDER: { extern void appRecorderRun(); appRecorderRun(); break; }
  case MODE_NOTES: { extern void appNotesRun(); applyMenuLed(); appNotesRun(); break; }
  case MODE_QR: { extern void appQrRun(); applyMenuLed(); appQrRun(); break; }
+#if HAS_PSRAM
+ case MODE_TOYS: { extern void appToysRun(); appToysRun(); break; }
+#endif
  case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }
  case MODE_USBPC: { extern void appUsbPcRun(); applyMenuLed(); appUsbPcRun(); break; }
  case MODE_MUSIC: { extern void appMusicRun(); applyMenuLed(); appMusicRun(); break; }

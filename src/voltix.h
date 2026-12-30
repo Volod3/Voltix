@@ -48,6 +48,7 @@ enum GameMode {
  , MODE_TANKS
  , MODE_MUSIC
  , MODE_TERMINAL
+ , MODE_TOYS
  , MODE_COUNT
 };
 
@@ -152,6 +153,7 @@ void gameFlappyReset();   void gameFlappyRun();
 // ── Навігація (system/nav.cpp) ───────────────────────────────────────────────
 void navGo(GameMode m);          // перейти глибше (запам'ятовує, звідки)
 void navBack();                  // повернутися туди, звідки прийшли
+bool navSettled();               // false — режим змінили посеред кадру, вхід ще попереду
 bool navJustEntered();           // перший кадр після входу в режим
 void navUpdate();                // викликає loop() — переходи між екранами
 GameMode navParent(GameMode m);

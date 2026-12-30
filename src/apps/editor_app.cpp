@@ -51,6 +51,7 @@ static bool save() {
   f.close();
   LittleFS.remove(path);
   if (!LittleFS.rename(tmp, path)) { uiToast("Save failed", ICON_TEXT); audioEvent(SND_ERROR); return false; }
+  fsInvalidate();
   dirty = false;
   uiToast("Saved", ICON_CHECK); audioEvent(SND_SUCCESS);
   return true;

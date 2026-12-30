@@ -3,10 +3,13 @@
 #include "sleep.h"
 #include "ui.h"
 #include "icons.h"
+#include "icon_anims.h"
 #include "settings.h"
 #include "net.h"
 #include "blehost.h"
 #include "board.h"
+#include <dirent.h>
+#include <sys/stat.h>
 
 #if HAS_PSRAM && !defined(GAMEOS_EMU)
 static SemaphoreHandle_t uiMx() { static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex(); return m; }
@@ -138,7 +141,19 @@ size_t fsUsedCached() {
 }
 size_t fsTotalCached() { if (!fsTotalC) fsTotalC = LittleFS.totalBytes(); return fsTotalC; }      // totalBytes() теж обходить увесь диск: 30 мс на кожен виклик
 size_t fsFreeCached() { size_t t = fsTotalCached(), u = fsUsedCached(); return t > u ? t - u : 0; }
-void fsInvalidate() { fsUsedOk = false; }
+uint32_t fsGen = 1;
+void fsInvalidate() { fsUsedOk = false; fsGen++; }
+#if defined(GAMEOS_EMU)
+#define FS_ROOT simFsRoot.c_str()
+#else
+#define FS_ROOT "/littlefs"
+#endif
+void fsList(const char* dir, FsListCb cb, void* ctx) {
+  char p[160]; snprintf(p, sizeof p, "%s%s", FS_ROOT, strcmp(dir, "/") ? dir : ""); DIR* d = opendir(p); if (!d) return;
+  while (dirent* e = readdir(d)) if (e->d_name[0] != '.' && !cb(e->d_name, e->d_type == DT_DIR, ctx)) break;
+  closedir(d);
+}
+uint32_t fsSize(const char* path) { char p[160]; snprintf(p, sizeof p, "%s%s", FS_ROOT, path); struct stat s; return stat(p, &s) ? 0 : (uint32_t)s.st_size; }
 
 uint32_t gameTickMs(uint32_t base) {
   static const float mul[3] = {1.25f, 1.0f, 0.8f};   // Relaxed / Normal / Fast
@@ -346,9 +361,15 @@ void uiXorFill(int x, int y, int s, int fill, uint32_t now) {
 void uiIconLive(int x, int y, const uint8_t* ic, bool sel) {
   static const uint8_t* cur = nullptr; static uint32_t t0 = 0;
   if (!sel || vs.animSpeed == 3) { u8g2.drawXBM(x, y, 16, 16, ic); return; }
+#if HAS_PSRAM
+  static const IconAnim* an = nullptr; if (cur != ic) { an = nullptr; for (const IconAnim& a : ICON_ANIMS) if (a.icon == ic) { an = &a; break; } }
+#endif
   if (cur != ic) { cur = ic; t0 = millis(); }
   uint32_t e = millis() - t0;
   int dy = e < 260 ? (int)roundf(sinf(e / 260.0f * 3.14159f) * 2) : 0;                 // стрибок у мить вибору
+#if HAS_PSRAM
+  if (an) { const uint32_t c = e % 2300; u8g2.drawXBM(x, y - dy, 16, 16, e > 120 && c < 1440 ? an->f[c / 180 % 4] : ic); return; }      // два цикли по чотири кадри, потім пауза
+#endif
   u8g2.drawXBM(x, y - dy, 16, 16, ic);
   uint32_t s = (e + 1500) % 2600; if (s < 420) {                                       // відблиск: коса темна смужка
     int g = (int)(s * 34 / 420) - 8; uint8_t col = u8g2.getDrawColor(); u8g2.setDrawColor(!col);

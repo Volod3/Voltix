@@ -87,7 +87,7 @@ bool powerSaving() { return saving; }
 uint8_t powerContrast(uint8_t v) { return saving ? (uint8_t)max(4, v * 45 / 100) : v; }
 
 void powerSaveLoop(uint32_t idleMs) {
-  static uint32_t t = 0; uint32_t now = millis();
+  static uint32_t t = 0; uint32_t now = millis(); extern void launcherPowerSample(); launcherPowerSample();
   const PowerInfo& pi = powerInfo(); bool bat = pi.state == PWR_BATTERY;
   if (now - t > 1000) {
     t = now;

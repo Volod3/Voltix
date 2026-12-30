@@ -57,8 +57,14 @@ void aiClear();
 // Помічник: ШІ може прислати програму або команди. Нічого не відбувається саме — екран чату питає дозволу
 const char* aiPendingApp();            // текст програми .vap або nullptr
 const char* aiPendingAppName();
+const char* aiPendingAppPath();        // куди писати: файл програми, яку правили, або новий
+void aiAppInstalled();                 // записано: далі розмова йде про цей файл
+const char* aiEditError();             // правка не лягла на код (або "")
+char aiPendingArt(const char** name, const char** body);   // 'D' — малюнок (код Lua), 'M' — мелодія (RTTTL), 0 — немає
+void aiPendingArtDone();
 bool aiPendingAppNew();                // програма щойно надійшла (питання скидає прапорець)
 void aiPendingAppDone();
+void aiReoffer();                      // знову запропонувати чернетку
 bool aiPendingCmd(char* out, size_t n);    // наступна команда з останньої відповіді; false — більше немає
 void aiNote(const char* text);         // дописати результат у розмову від імені приставки
 bool aiAskFix(const char* path, const char* error);    // «програма впала — виправ»: разом із її кодом

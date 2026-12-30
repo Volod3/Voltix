@@ -132,6 +132,7 @@ static void fill(InetJob j) {
     PingData p; int ms[5] = {38, 41, 120, 35, 44}; for (int i = 0; i < 5; i++) p.ms[p.n++] = ms[i]; p.avg = 55; p.valid = true; inetPing = p;
   }
 }
+void inetBegin() {} uint32_t inetAgeMin(InetJob) { return 0; }
 void inetRequest(InetJob j) { ist[j] = IS_BUSY; reqT[j] = millis(); }
 InetStatus inetStatus(InetJob j) {
   if (ist[j] == IS_BUSY && millis() - reqT[j] > 900) {

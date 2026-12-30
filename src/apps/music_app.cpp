@@ -10,12 +10,8 @@ static Song* songs = nullptr; static int nS = 0; static UiList sl; static bool i
 static void scan() {
   if (!songs) songs = (Song*)bigAlloc(MAXS * sizeof(Song)); nS = 0; if (!songs) return;
   for (int k = 0; k < 2; k++) {
-    File d = LittleFS.open(k ? "/rec" : "/music"); if (!d || !d.isDirectory()) continue; int from = nS;
-    while (nS < MAXS) {
-      File f = d.openNextFile(); if (!f) break; const char* b = strrchr(f.name(), '/'); b = b ? b + 1 : f.name(); const char* e = strrchr(b, '.');
-      if (f.isDirectory() || *b == '.' || !e || (strcasecmp(e, ".wav") && strcasecmp(e, ".rtttl") && strcasecmp(e, ".rtx")) || strlen(b) >= FS_NAME) continue;
-      strlcpy(songs[nS].name, b, FS_NAME); songs[nS++].rec = k;
-    }
+    int from = nS; static bool rec; rec = k;
+    if (nS < MAXS) fsList(k ? "/rec" : "/music", [](const char* b, bool dir, void*) { extern bool viewerIsMusic(const char*); if (!dir && viewerIsMusic(b) && strlen(b) < FS_NAME) { strlcpy(songs[nS].name, b, FS_NAME); songs[nS++].rec = rec; } return nS < MAXS; });
     qsort(songs + from, nS - from, sizeof(Song), [](const void* a, const void* b) { return strcasecmp(((const Song*)a)->name, ((const Song*)b)->name); });
   }
 }

@@ -33,6 +33,8 @@ extern RatesData inetRates;
 extern IpData inetIp;
 extern PingData inetPing;
 
+void inetBegin();                  // показати дані, збережені минулого разу (Ultra)
+uint32_t inetAgeMin(InetJob j);    // скільки хвилин збереженим даним (0 — свіжі або невідомо)
 void inetRequest(InetJob j);       // поставити в чергу (повторний виклик під час роботи ігнорується)
 InetStatus inetStatus(InetJob j);
 const char* inetError(InetJob j);

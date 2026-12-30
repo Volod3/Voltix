@@ -204,6 +204,8 @@ static void cOpen() {
   extern void luaAppOpen(const char*); { String p = path(w.c_str()); if (w.endsWith(".vap") && p.startsWith("/apps/") && LittleFS.exists(p.c_str())) { luaAppOpen(p.c_str()); return; } }
   String q = String("/apps/") + w; if (!w.endsWith(".vap")) q += ".vap"; if (LittleFS.exists(q.c_str())) { luaAppOpen(q.c_str()); return; }      // власна програма за назвою файлу
   for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_JAMMER && !strcasecmp(modeName(i), w.c_str())) { navGo((GameMode)i); return; }
+  extern void filesOpen(const char*); String p = path(w.c_str());                      // картинка, мелодія, текст, тека
+  if (LittleFS.exists(p.c_str())) { if (denied(p, false)) return; if (p.endsWith(".ir")) { put("open: use Files to send IR\n"); return; } filesOpen(p.c_str()); return; }
   putf("open: %s: not found (see: apps)\n", w.c_str());
 }
 static void cApps() { int col = 0; for (int i = 4; i < MODE_COUNT; i++) { const char* n = modeName(i); if (i == MODE_FILES_VIEW || i == MODE_CONNECT || i == MODE_JAMMER) continue; int w = strlen(n) + 2; if (col + w > 32) { put("\n"); col = 0; } putf("%s, ", n); col += w; } put("\n"); }
@@ -262,7 +264,7 @@ static const Cmd CMDS[] = {
   {"echo", cEcho, "print; echo hi > file", true}, {"touch", cTouch, "create a file", false}, {"mkdir", cMkdir, "create a folder", false}, {"rm", cRm, "delete: rm -r folder", false}, {"cp", cCp, "copy", false}, {"mv", cMv, "move, rename", false},
   {"df", cDf, "disk space", true}, {"du", cDu, "folder size", true}, {"free", cFree, "memory", true}, {"ps", cPs, "tasks", true}, {"uptime", cUptime, "time, battery, mA", true}, {"uname", cUname, "system: uname -a", true}, {"whoami", cWho, "who am I", true}, {"id", cId, "user and groups", true}, {"date", cDate, "date and time", true},
   {"fastfetch", cFetch, "system card", true}, {"dmesg", cDmesg, "pauses and crashes", true}, {"lsmod", cLsmod, "attached modules", true}, {"history", cHistory, "last commands", true},
-  {"wifi", cWifi, "wifi on|off", false}, {"bt", cBt, "bt on|off", false}, {"ip", cIp, "addresses", true}, {"ping", cPing, "ping host", true}, {"open", cOpen, "open Snake | x.vap", false}, {"apps", cApps, "what can be opened", true},
+  {"wifi", cWifi, "wifi on|off", false}, {"bt", cBt, "bt on|off", false}, {"ip", cIp, "addresses", true}, {"ping", cPing, "ping host", true}, {"open", cOpen, "open Snake | a.png", false}, {"apps", cApps, "what can be opened", true},
   {"beep", cBeep, "beep 880 200", false}, {"play", cPlay, "play RTTTL", false}, {"vol", cVol, "volume 0..5", false}, {"bright", cBright, "brightness 5..100", false}, {"led", cLed, "led 255 0 80", false}, {"invert", cInvert, "invert the screen", false}, {"shot", cShot, "screenshot", false}, {"sleep", cSleep, "wait seconds", true},
   {"ai", cAi, "ask AI: ai why is it hot?", false}, {"lua", cLua, "run Lua code", true}, {"bc", cBc, "calculator", true}, {"seq", cSeq, "numbers 1..n", true}, {"cowsay", cCow, "cow says", true}, {"fortune", cFortune, "wisdom", true}, {"cmatrix", cMatrix, "the Matrix", true}, {"sl", cSl, "steam train", true}, {"rickroll", cRick, "you know", true},
   {"sudo", cSudo, "run as root", false}, {"su", cSu, "become root", false}, {"passwd", cPasswd, "set sudo password", false}, {"reboot", cReboot, "root: restart", false}, {"poweroff", cOff, "root: turn off", false}, {"mkfs", cMkfs, "root: erase disk", false}, {"clear", cClear, "clear screen", true}, {"exit", cExit, "leave root / terminal", true},

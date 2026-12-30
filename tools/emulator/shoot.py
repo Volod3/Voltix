@@ -61,8 +61,8 @@ def run(L, name, steps, outdir):
         elif k == "type":                                     # ("type", "текст") — ввести у відкриту клавіатуру й підтвердити
             L.emu_type(st[1].encode()); L.emu_run(120)
             if len(st) < 3: L.emu_set(b"enter", 1); L.emu_run(500)
-        elif k == "file":                                     # ("file", "/тека/назва", "вміст") — покласти файл на диск приставки
-            p = os.path.join(DATA, "fs", st[1].lstrip("/")); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(st[2])
+        elif k == "file":                                     # ("file", "/тека/назва", "вміст" або байти) — покласти файл на диск приставки
+            p = os.path.join(DATA, "fs", st[1].lstrip("/")); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "wb").write(st[2] if isinstance(st[2], bytes) else st[2].encode())
         elif k == "shot":
             L.emu_frame(buf); im = frame_png(buf.raw)
             p = os.path.join(outdir, f"{len(shots):02d}_{st[1]}.png"); im.save(p); shots.append((st[1], im))

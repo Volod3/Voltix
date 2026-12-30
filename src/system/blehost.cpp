@@ -129,6 +129,7 @@ uint8_t bhConnectedKind() { return connKind; }
 #include <NimBLEDevice.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <esp_coexist.h>
 
 static const NimBLEUUID HID_SVC((uint16_t)0x1812), REPORT_CHR((uint16_t)0x2A4D), MAP_CHR((uint16_t)0x2A4B), REF_DSC((uint16_t)0x2908);
 static BhDevice devs[10]; static NimBLEAddress addrs[10]; static volatile int nDevs = 0;
@@ -141,8 +142,8 @@ bool bleStackUp() { return stackWanted || NimBLEDevice::getInitialized(); }
 // змінюємо ДО запуску стека, а не після.
 void bleCoexSync() { WiFi.setSleep(bleStackUp() ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE); }
 void bleInit() {
-  if (NimBLEDevice::getInitialized()) { stackWanted = true; return; }
-  stackWanted = true; bleCoexSync();
+  if (NimBLEDevice::getInitialized()) { stackWanted = true; esp_coex_preference_set(ESP_COEX_PREFER_BALANCE); return; }
+  stackWanted = true; bleCoexSync(); esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);
   NimBLEDevice::init(VOLTIX_NAME);
   NimBLEDevice::setSecurityAuth(true, false, true);              // бонд, без PIN, Secure Connections
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
@@ -155,7 +156,7 @@ void bleShutdown() {
   for (int i = 0; connBusy && i < 100; i++) vTaskDelay(pdMS_TO_TICKS(20));     // фонове з'єднання має завершитись першим
 #if HAS_PSRAM
   // Пам'яті досить, а повний перезапуск NimBLE ненадійний: зупиняємо все, стек лишається напоготові
-  NimBLEDevice::getAdvertising()->stop();
+  NimBLEDevice::getAdvertising()->stop(); esp_coex_preference_set(ESP_COEX_PREFER_WIFI);      // Bluetooth мовчить — увесь ефір для Wi-Fi
 #else
   client = nullptr; NimBLEDevice::deinit(true); stackWanted = false; bleCoexSync();
 #endif

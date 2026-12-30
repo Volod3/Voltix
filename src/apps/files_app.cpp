@@ -6,6 +6,8 @@
 #include "../system/clip.h"
 
 bool viewerCanOpen(const char* p);
+bool viewerIsImage(const char* p);
+bool viewerIsMusic(const char* p);
 bool viewerOpen(const char* p);
 bool viewerRun();
 bool irPlayFile(const char* path);
@@ -13,6 +15,7 @@ bool editorOpen(const char* p, bool create);
 bool editorRun();
 
 struct Entry { char name[FS_NAME]; uint32_t size; bool dir; };
+static const uint32_t NO_SIZE = 0xFFFFFFFF;                // розмір ще не питали: дізнаємось потроху, коли тека вже на екрані
 static Entry* ents = nullptr;
 static int nEnts = 0;
 static char cwd[FS_PATH - FS_NAME] = "/";
@@ -26,9 +29,12 @@ static bool ext(const char* n, const char* e) { size_t a = strlen(n), b = strlen
 static const uint8_t* iconFor(const Entry& e) {
   if (e.dir) return ICON_FOLDER;
   const char* n = e.name;
-  if (ext(n, ".vxi") || ext(n, ".bmp") || ext(n, ".pbm")) return ICON_IMAGE;
+  if (viewerIsImage(n)) return ICON_IMAGE;
   if (ext(n, ".vxv")) return ICON_VIDEO;
-  if (ext(n, ".wav") || ext(n, ".rtttl") || ext(n, ".rtx")) return ICON_MUSIC;
+  if (viewerIsMusic(n)) return ICON_MUSIC;
+#if HAS_PSRAM
+  if (ext(n, ".vap")) return ICON_APPS;
+#endif
   if (ext(n, ".ir")) return ICON_REMOTE;
   if (ext(n, ".thm")) return ICON_PALETTE;
   if (ext(n, ".hex") || ext(n, ".arduboy")) return ICON_EMU;
@@ -47,24 +53,12 @@ static void fullPath(const char* name, char* out, size_t n) {
 
 static void scan() {
   free(ents); ents = nullptr; nEnts = 0;
-  File root = LittleFS.open(cwd);
-  if (!root) { strcpy(cwd, "/"); root = LittleFS.open("/"); }
-  int cap = HAS_PSRAM ? 400 : 64;
+  if (strcmp(cwd, "/") && !LittleFS.exists(cwd)) strcpy(cwd, "/");
+  static int cap; cap = HAS_PSRAM ? 400 : 64;
   ents = (Entry*)bigAlloc(sizeof(Entry) * cap); if (!ents) { cap = 0; uiToast("Not enough memory", ICON_FOLDER); }
-  for (File f = root.openNextFile(); f && nEnts < cap; f = root.openNextFile()) {
-    const char* n = f.name(); const char* s = strrchr(n, '/'); if (s) n = s + 1;
-    if (n[0] == '.') continue;                  // приховані
-    Entry& e = ents[nEnts++];
-    strlcpy(e.name, n, sizeof e.name); e.dir = f.isDirectory(); e.size = e.dir ? 0 : f.size();
-  }
+  if (cap) fsList(cwd, [](const char* n, bool dir, void*) { Entry& e = ents[nEnts++]; strlcpy(e.name, n, sizeof e.name); e.dir = dir; e.size = dir ? 0 : NO_SIZE; return nEnts < cap; });
   // теки зверху, далі за алфавітом
-  for (int i = 1; i < nEnts; i++)
-    for (int j = i; j > 0; j--) {
-      Entry& a = ents[j - 1]; Entry& b = ents[j];
-      bool swap = (a.dir != b.dir) ? b.dir : strcasecmp(a.name, b.name) > 0;
-      if (!swap) break;
-      Entry t = a; a = b; b = t;
-    }
+  if (nEnts > 1) qsort(ents, nEnts, sizeof(Entry), [](const void* x, const void* y) { const Entry *a = (const Entry*)x, *b = (const Entry*)y; return a->dir != b->dir ? (b->dir ? 1 : -1) : strcasecmp(a->name, b->name); });
   fl.count = nEnts; if (fl.idx >= nEnts) fl.idx = max(0, nEnts - 1);
 }
 
@@ -114,17 +108,17 @@ static void openEntry(const Entry& e) {
 
 static void item(int i, int y, bool sel, void*) {
   const Entry& e = ents[i];
-  u8g2.drawXBM(2, y + 1, 16, 16, iconFor(e));
+  uiIconLive(2, y + 1, iconFor(e), sel);
   u8g2.setFont(UI_FONT);
   uiTextRow(22, y + 12, e.name, e.dir ? 90 : 74, sel);
   u8g2.setFont(u8g2_font_4x6_tf);
   if (e.dir) u8g2.drawStr(116, y + 11, ">");
-  else { char b[12]; fmtSize(e.size, b, sizeof b); u8g2.drawStr(120 - u8g2.getStrWidth(b), y + 11, b); }
+  else if (e.size != NO_SIZE) { char b[12]; fmtSize(e.size, b, sizeof b); u8g2.drawStr(120 - u8g2.getStrWidth(b), y + 11, b); }
 }
 
 static bool runMenu() {                                   // true — відкрився інший екран
   enum { F_OPEN, F_EDIT, F_COPY, F_MOVE, F_RENAME, F_DELETE, F_FILE, F_DIR, F_PASTE, F_N };
-  char sz[12] = ""; const Entry& e = ents[fl.idx]; if (!e.dir) fmtSize(e.size, sz, sizeof sz);
+  char sz[12] = ""; const Entry& e = ents[fl.idx]; if (!e.dir && e.size != NO_SIZE) fmtSize(e.size, sz, sizeof sz);
   UiMenuItem it[F_N] = {{"Open", sz}, {"Edit", ""}, {"Copy", ""}, {"Move", ""}, {"Rename", ""}, {"Delete", ""}, {"New file", ""}, {"New folder", ""}, {"Paste here", ""}};
   int r = uiMenuRun(it, clipFile()[0] ? F_N : F_PASTE);      // «Paste» — лише коли є що вставляти
   if (r < 0) return false;
@@ -149,8 +143,20 @@ static bool runMenu() {                                   // true — відкр
   }
 }
 
+// Відкрити файл або теку за шляхом (термінал: open /images/cat.png). Далі B повертає у теку файлу
+static char openReq[FS_PATH] = "";
+void filesOpen(const char* path) { strlcpy(openReq, path, sizeof openReq); navGo(MODE_FILES); }
+static void openRequested() {
+  char p[FS_PATH]; strlcpy(p, openReq, sizeof p); openReq[0] = 0; File f = LittleFS.open(p); const bool dir = f && f.isDirectory(); if (f) f.close();
+  inViewer = inEditor = renaming = false; newKind = 0; fl.idx = 0; fl.cur = 0;
+  if (dir) { strlcpy(cwd, p, sizeof cwd); scan(); return; }
+  char* s = strrchr(p, '/'); if (!s) return; if (s == p) strlcpy(cwd, "/", sizeof cwd); else { *s = 0; strlcpy(cwd, p, sizeof cwd); } scan();
+  for (int i = 0; i < nEnts; i++) if (!ents[i].dir && !strcmp(ents[i].name, s + 1)) { fl.idx = i; fl.cur = i; openEntry(ents[i]); return; }
+}
+
 void appFilesRun() {
   if (navJustEntered()) { inViewer = false; inEditor = false; newKind = 0; uiMenuClose(); renaming = false; scan(); fl.cur = fl.idx; }
+  if (openReq[0] && navSettled()) { openRequested(); if (currentMode != MODE_FILES) return; }
   if (inEditor) { if (!editorRun()) { inEditor = false; scan(); u8g2.startTransition(-1); } return; }
   if (inViewer) { if (!viewerRun()) { inViewer = false; scan(); u8g2.startTransition(-1); } return; }
   if (renaming && newKind) {
@@ -171,7 +177,7 @@ void appFilesRun() {
     KbResult r = kbRun();
     if (r == KB_DONE && renameBuf[0] && nEnts) {
       char a[FS_PATH], b[FS_PATH]; fullPath(ents[fl.idx].name, a, sizeof a); fullPath(renameBuf, b, sizeof b);
-      bool ok = LittleFS.rename(a, b);
+      bool ok = LittleFS.rename(a, b); fsInvalidate();
       uiToast(ok ? "Renamed" : "Rename failed", ICON_FOLDER);
       scan();
     }
@@ -194,6 +200,7 @@ void appFilesRun() {
     }
   }
   if (inViewer || renaming || inEditor) return;
+  for (int i = max(0, (int)fl.scroll); i < nEnts && i < (int)fl.scroll + 5; i++) if (ents[i].size == NO_SIZE) { char p[FS_PATH]; fullPath(ents[i].name, p, sizeof p); ents[i].size = fsSize(p); break; }      // один файл за кадр
 
   u8g2.clearBuffer();
   uiHeader(strcmp(cwd, "/") ? cwd : "Files", ICON_FOLDER);

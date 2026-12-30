@@ -172,7 +172,7 @@ static void run(char* s) {
   else if (!strcmp(s, "pwr")) { const PowerInfo& p = powerInfo(); Serial.printf("meter %d, %.3f V, %.1f mA (avg %.1f), state %d, %d%%, %d min, cap %u mAh\n", p.meter, p.volts, p.mA, p.mAavg, p.state, p.percent, p.minutes, vs.batCap); }
   else if (!strcmp(s, "ls")) lsDir(*arg ? arg : "/");
   else if (!strcmp(s, "rm")) { Serial.println(fileDelete(arg) ? "removed" : "cannot remove"); fsInvalidate(); }
-  else if (!strcmp(s, "mkdir")) Serial.println(LittleFS.mkdir(arg) ? "ok" : "failed");
+  else if (!strcmp(s, "mkdir")) { Serial.println(LittleFS.mkdir(arg) ? "ok" : "failed"); fsInvalidate(); }
   else if (!strcmp(s, "get")) getFile(arg);
   else if (!strcmp(s, "put")) { char* z = strrchr(arg, ' '); if (z) { *z++ = 0; putFile(arg, strtoul(z, nullptr, 10)); uiPauseSkip(); } }
   else if (!strcmp(s, "wifi")) { char* p = strchr(arg, '|'); if (p) *p++ = 0; netConnect(arg, p ? p : nullptr); }

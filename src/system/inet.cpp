@@ -2,11 +2,13 @@
 #include "../voltix.h"
 #include "inet.h"
 #include "net.h"
+#include "board.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include <time.h>
+#include <new>
 
 WeatherData inetWeather;
 RatesData inetRates;
@@ -22,6 +24,45 @@ static void setErr(InetJob j, const char* e) { strlcpy(errText[j], e, sizeof err
 
 // GET з таймаутом і однією повторною спробою; для https сертифікат не перевіряється
 // (на мікроконтролері нема сховища CA)
+#if HAS_PSRAM
+// З'єднання, що не закриваються одразу: рукостискання TLS триває близько секунди, а наступний запит до того самого сервера обходиться без нього.
+struct Conn { WiFiClient plain; WiFiClientSecure tls; HTTPClient http; String key; uint32_t used = 0; bool busy = false; };      // http останнім: його деструктор звертається до клієнта
+static const int CONNS = 3; static const uint32_t CONN_IDLE = 25000;
+static Conn* conns[CONNS]; static SemaphoreHandle_t connMx = nullptr;
+static String hostKey(const char* url) { const char* p = strstr(url, "://"); if (!p) return ""; const char* e = p + 3; e += strcspn(e, "/?#"); String k; k.concat(url, e - url); return k; }
+static void connClose(Conn& c) { c.http.end(); c.plain.stop(); c.tls.stop(); c.key = ""; }
+static Conn* connGet(const char* url, bool& warm) {
+  String k = hostKey(url); Conn* best = nullptr; warm = false; if (!connMx || !k.length()) return nullptr; xSemaphoreTake(connMx, portMAX_DELAY);
+  for (Conn* c : conns) if (c && !c->busy && c->key == k) { best = c; warm = true; break; }
+  if (!best) for (Conn*& c : conns) if (!c) { c = new (std::nothrow) Conn(); best = c; break; }
+  if (!best) for (Conn* c : conns) if (c && !c->busy && (!best || c->used < best->used)) best = c;
+  if (best) best->busy = true; xSemaphoreGive(connMx); if (best && !warm) { connClose(*best); best->key = k; } return best;
+}
+static void connPut(Conn* c) { c->used = millis(); c->busy = false; }
+static bool connSweep() {                                    // закрити ті, що давно мовчать; true — ще є відкриті
+  bool open = false; if (!connMx) return false; xSemaphoreTake(connMx, portMAX_DELAY);
+  for (Conn* c : conns) if (c && !c->busy && c->key.length()) { if (netState() != NET_CONNECTED || millis() - c->used > CONN_IDLE) connClose(*c); else open = true; }
+  xSemaphoreGive(connMx); return open;
+}
+// Один запит. limit — найбільша відповідь у байтах; -100 — відповідь завелика, -101 — погана адреса
+static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String* post, const char* type, size_t limit, const char* agent) {
+  const bool https = !strncmp(url, "https", 5); int code = -1;
+  for (int go = 0; go < 2; go++) {
+    bool warm; Conn* c = connGet(url, warm); if (!c) { vTaskDelay(pdMS_TO_TICKS(100)); continue; } out = String();
+    if (https) { c->tls.setInsecure(); c->tls.setHandshakeTimeout(timeoutMs / 1000 + 2); }
+    HTTPClient& h = c->http; h.setReuse(true); if (!(https ? h.begin(c->tls, url) : h.begin(c->plain, url))) { connClose(*c); connPut(c); return -101; }
+    h.setTimeout(timeoutMs); h.setConnectTimeout(timeoutMs); h.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); h.setUserAgent(agent); if (post && post->length()) h.addHeader("Content-Type", type);
+    uint32_t t0 = millis(); code = post && post->length() ? h.POST((uint8_t*)post->c_str(), post->length()) : h.GET(); const bool got = code > 0; if (got && h.getSize() > (int)limit) { code = -100; }
+    else if (code == 200 || (post && post->length() && code > 200 && code < 300)) { out = h.getString(); if (out.length() > limit) { out = String(); code = -100; } }
+    log_i("[inet] %s %d, %u B, %u ms%s", c->key.c_str(), code, out.length(), (unsigned)(millis() - t0), warm ? ", same connection" : "");
+    if (code == 200) h.end(); else connClose(*c); connPut(c); if (got || netState() != NET_CONNECTED) return code;
+    if (post && post->length() && !(warm && millis() - t0 < 1500)) return code;      // надсилання повторюємо лише тоді, коли сервер сам закрив старе з'єднання
+    if (!warm) vTaskDelay(pdMS_TO_TICKS(300));               // DNS/TLS іноді з другої спроби
+  }
+  return code;
+}
+static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) { return httpDo(url, out, timeoutMs, nullptr, nullptr, 300000, "Voltix/" VOLTIX_VERSION); }
+#else
 static int httpGetOnce(const char* url, String& out, uint32_t timeoutMs) {
   HTTPClient http;
   WiFiClient plain;
@@ -44,6 +85,25 @@ static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) {
   if (code < 0 && netState() == NET_CONNECTED) { vTaskDelay(pdMS_TO_TICKS(300)); code = httpGetOnce(url, out, timeoutMs); }   // DNS/TLS іноді з другої спроби
   return code;
 }
+#endif
+
+// ── Останні дані на диску ────────────────────────────────────────────────────
+// Погода й курс з'являються одразу, навіть після вимкнення, а свіжі підтягуються слідом. Координати міста теж не питаємо щоразу.
+#if HAS_PSRAM
+struct NetCache { uint32_t magic; char cityQ[32], cityN[32]; float lat, lon; uint32_t tW, tR; WeatherData w; RatesData r; };
+static const uint32_t CACHE_ID = 0x4E430000u + sizeof(NetCache); static NetCache* nc = nullptr; static const char CACHE_F[] = "/.netcache";
+static uint32_t epoch() { return netTimeValid() ? (uint32_t)time(nullptr) : 0; }
+void inetBegin() {
+  if (nc) return; nc = (NetCache*)bigCalloc(sizeof(NetCache)); if (!nc) return; File f = LittleFS.open(CACHE_F, "r"); if (!f || f.read((uint8_t*)nc, sizeof *nc) != sizeof *nc || nc->magic != CACHE_ID) memset((void*)nc, 0, sizeof *nc);
+  nc->magic = CACHE_ID; if (nc->w.valid && !inetWeather.valid) { inetWeather = nc->w; inetWeather.fetchedAt = 0; } if (nc->r.valid && !inetRates.valid) inetRates = nc->r;
+}
+static void cacheSave() { if (!nc) return; File f = LittleFS.open(CACHE_F, "w"); if (f) f.write((uint8_t*)nc, sizeof *nc); }
+static bool agedMin(uint32_t t, uint32_t& m) { uint32_t e = epoch(); if (!t || !e || e < t) return false; m = (e - t) / 60; return true; }
+uint32_t inetAgeMin(InetJob j) { uint32_t m; return nc && agedMin(j == IJ_WEATHER ? nc->tW : nc->tR, m) ? m : 0; }
+#else
+void inetBegin() {}
+uint32_t inetAgeMin(InetJob) { return 0; }
+#endif
 
 String urlEncode(const char* s) {
   String r; char b[4];
@@ -73,6 +133,9 @@ static bool fetchIp() {
 
 static void jobWeather() {
   float lat, lon; char city[32];
+#if HAS_PSRAM
+  if (nc && nc->cityN[0] && !strcmp(nc->cityQ, vs.city) && (vs.city[0] || inetWeather.valid)) { lat = nc->lat; lon = nc->lon; strlcpy(city, nc->cityN, sizeof city); if (!vs.city[0] && inetIp.valid) { lat = inetIp.lat; lon = inetIp.lon; strlcpy(city, inetIp.city, sizeof city); } } else
+#endif
   if (vs.city[0]) {
     String body;
     String url = String("https://geocoding-api.open-meteo.com/v1/search?count=1&language=uk&format=json&name=") + urlEncode(vs.city);
@@ -124,6 +187,9 @@ static void jobWeather() {
   w.fetchedAt = millis(); w.valid = true;
   inetWeather = w;
   status[IJ_WEATHER] = IS_OK;
+#if HAS_PSRAM
+  if (nc) { strlcpy(nc->cityQ, vs.city, sizeof nc->cityQ); strlcpy(nc->cityN, city, sizeof nc->cityN); nc->lat = lat; nc->lon = lon; nc->w = w; nc->tW = epoch(); cacheSave(); }
+#endif
 }
 
 static void jobRates() {
@@ -151,6 +217,9 @@ static void jobRates() {
   if (!r.valid) { setErr(IJ_RATES, "No data"); return; }
   inetRates = r;
   status[IJ_RATES] = IS_OK;
+#if HAS_PSRAM
+  if (nc) { nc->r = r; nc->tR = epoch(); cacheSave(); }
+#endif
 }
 
 static void jobPing() {
@@ -179,6 +248,11 @@ static void jobPing() {
 static String fUrl[2], fBody[2], fPost[2], fType[2];
 static void jobFetch(InetJob j) {
   String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP];
+#if HAS_PSRAM
+  String& post = fPost[j - IJ_APP]; const bool sends = post.length(); int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), 48 * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); char e[24];      // Вікіпедія відмовляє безіменним клієнтам
+  if (code == 200 || (sends && code > 200 && code < 300)) { status[j] = IS_OK; return; }
+  snprintf(e, sizeof e, code == -100 ? "Answer is too big" : code == -101 ? "Bad address" : code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e);
+#else
   HTTPClient http; WiFiClient plain; WiFiClientSecure tls; bool https = url.startsWith("https"); body = String();
   if (https) { tls.setInsecure(); tls.setTimeout(9); }
   if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { setErr(j, "Bad address"); return; }
@@ -190,15 +264,20 @@ static void jobFetch(InetJob j) {
   else if (http.getSize() > 48 * 1024) setErr(j, "Answer is too big");
   else { body = http.getString(); if (body.length() > 48 * 1024) { body = String(); setErr(j, "Answer is too big"); } else status[j] = IS_OK; }
   http.end();
+#endif
 }
 bool inetFetch(const char* url, InetJob j, const char* post, size_t n, const char* type) { if (j < IJ_APP || status[j] == IS_BUSY || strlen(url) > 1000) return false; fUrl[j - IJ_APP] = url; String& p = fPost[j - IJ_APP]; p = String(); if (post) { p.concat(post, n); fType[j - IJ_APP] = type ? type : "text/plain"; } inetRequest(j); return true; }
 const char* inetBody(InetJob j) { return fBody[j - IJ_APP].c_str(); }
 size_t inetBodyLen(InetJob j) { return fBody[j - IJ_APP].length(); }
 
-static void worker(void*) {
+static void worker(void* q) {
   for (;;) {
     uint8_t j;
+#if HAS_PSRAM
+    if (xQueueReceive((QueueHandle_t)q, &j, q == jobs && connSweep() ? pdMS_TO_TICKS(5000) : portMAX_DELAY) != pdTRUE) continue;
+#else
     if (xQueueReceive(jobs, &j, portMAX_DELAY) != pdTRUE) continue;
+#endif
     if (netState() != NET_CONNECTED) { setErr((InetJob)j, "Wi-Fi not connected"); continue; }
     switch (j) {
       case IJ_WEATHER: jobWeather(); break;
@@ -213,9 +292,12 @@ static void worker(void*) {
 void inetRequest(InetJob j) {
   if (j >= IJ_COUNT || status[j] == IS_BUSY) return;
   if (!jobs) {
+#if HAS_PSRAM
+    if (!connMx) connMx = xSemaphoreCreateMutex(); inetBegin();
+#endif
     jobs = xQueueCreate(8, 1);
     // якщо задача не створилась (мало пам'яті) — раніше запит «висів» вічно: тепер одразу помилка
-    if (!jobs || xTaskCreatePinnedToCore(worker, "inet", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
+    if (!jobs || xTaskCreatePinnedToCore(worker, "inet", 12288, jobs, 1, nullptr, 0) != pdPASS) {
       if (jobs) { vQueueDelete(jobs); jobs = nullptr; }
       setErr(j, "Out of memory");
       return;
@@ -224,6 +306,11 @@ void inetRequest(InetJob j) {
   startT[j] = millis();
   status[j] = IS_BUSY; errText[j][0] = 0;
   uint8_t b = j;
+#if HAS_PSRAM
+  // Другий робітник — для власних програм і пінгу: екран не чекає, доки вони договорять зі своїм сервером
+  static QueueHandle_t side = nullptr; if ((j == IJ_APP || j == IJ_PING) && !side) { side = xQueueCreate(4, 1); if (side && xTaskCreatePinnedToCore(worker, "inet2", 12288, side, 1, nullptr, 0) != pdPASS) { vQueueDelete(side); side = nullptr; } }
+  if ((j == IJ_APP || j == IJ_PING) && side) { xQueueSend(side, &b, 0); return; }
+#endif
   xQueueSend(jobs, &b, 0);
 }
 

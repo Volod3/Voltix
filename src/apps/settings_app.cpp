@@ -343,6 +343,7 @@ static const Item QUICK_ITEMS[] = {
   {"Wi-Fi", T_TOGGLE, gWifi, sWifi, 0, 1, 1, nullptr, nullptr},
   {"Bluetooth", T_TOGGLE, gBt, sBt, 0, 1, 1, nullptr, nullptr},
   {"RGB LED", T_TOGGLE, gLed, sLed, 0, 1, 1, nullptr, nullptr},
+  {"LED light", T_SLIDER, gLedBr, sLedBr, 1, 20, 1, lPct20, nullptr},
   {"Invert colors", T_TOGGLE, gInvert, sInvert, 0, 1, 1, nullptr, nullptr},
   {"Frame rate", T_CHOICE, gFps, sFps, 0, 2, 1, lFps, nullptr},
 };
@@ -351,7 +352,7 @@ static const Item QUICK_ITEMS[] = {
 struct Category { const char* name; const uint8_t* icon; const Item* items; int n; const char* hint; };
 #define N(a) (int)(sizeof(a) / sizeof(a[0]))
 static const Category CATS[] = {
-  {"Quick", ICON_STAR, QUICK_ITEMS, N(QUICK_ITEMS), "brightness, volume"},
+  {"Quick", ICON_STAR, QUICK_ITEMS, N(QUICK_ITEMS), "light, volume, LED"},
   {"Display", ICON_DISPLAY, DISPLAY_ITEMS, N(DISPLAY_ITEMS), "frame rate, animations"},
   {"Sound", ICON_SPEAKER, SOUND_ITEMS, N(SOUND_ITEMS), "volume, AUX, themes"},
   {"Games", ICON_GAMES, GAME_ITEMS, N(GAME_ITEMS), "speed, sounds, records"},

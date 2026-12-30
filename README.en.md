@@ -19,8 +19,10 @@ Games, multiplayer, a real Arduboy chip, your own apps, AI chat, Wi-Fi, Bluetoot
 - **AI chat:** on Ultra it can also write an app for the console and run commands, after you confirm.
 - **Internet:** weather, Wikipedia, translator, crypto, live ISS map.
 - **Modules, if attached:** microphone (dictation, recorder), gyroscope (tilt mouse, level), nRF24 and CC1101 (receive-only spectrum), PN532 (put a link on your own NFC tag).
+- **Files (Ultra):** GIF, PNG, JPG, MIDI, WAV, HTML, text and video open right on the console.
+- **Toys (Ultra):** Matrix rain, fireworks, a 3D donut, an aquarium, fire, fortune cookies and more.
 - **From a PC:** web menu, USB terminal, media converter, and a full emulator of the firmware.
-- **AI (Ultra):** it writes an app, the console runs it, sends errors and screenshots back until it works, and only then asks to install it. It reads your screenshots and photos, and answers in the terminal: `dmesg | ai explain`. Works without a key; Gemini (free key) or Claude (paid key) write much better code.
+- **AI (Ultra):** it writes an app, the console runs it, sends errors and screenshots back until it works, and only then asks to install it. It edits existing apps, draws pictures, writes buzzer tunes, reads your screenshots and photos, and answers in the terminal: `dmesg | ai explain`. Works without a key; Gemini (free key) or Claude (paid key) write much better code.
 
 ## Quick start
 

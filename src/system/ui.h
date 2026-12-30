@@ -170,3 +170,7 @@ size_t fsUsedCached();
 size_t fsTotalCached();
 size_t fsFreeCached();
 void fsInvalidate();
+extern uint32_t fsGen;                                       // зростає після кожного запису: списки перечитуються, лише коли щось змінилось
+typedef bool (*FsListCb)(const char* name, bool dir, void* ctx);   // false — досить
+void fsList(const char* dir, FsListCb cb, void* ctx = nullptr);     // імена без відкривання файлів: openNextFile() відкриває кожен, це до 25 мс на файл
+uint32_t fsSize(const char* path);

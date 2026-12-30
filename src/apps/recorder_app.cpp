@@ -238,7 +238,7 @@ bool recorderRun() {
   if (onRec && fired) {
     int k = listL.idx - 1;
     if (playIdx == k) stopPlay();
-    char p[FS_PATH]; snprintf(p, sizeof p, "/rec/%s", names[k]); LittleFS.remove(p);
+    char p[FS_PATH]; snprintf(p, sizeof p, "/rec/%s", names[k]); LittleFS.remove(p); fsInvalidate();
     audioEvent(SND_BACK); uiToast("Deleted", ICON_MIC); scan(); listL.idx = min(listL.idx, nRec);
     keyConsumeAll(); return true;
   }

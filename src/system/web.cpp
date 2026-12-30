@@ -186,18 +186,18 @@ static void hDelete() {
   if (!safePath(p) || p == "/") return fail("bad path");
   File f = LittleFS.open(p);
   bool dir = f && f.isDirectory(); f.close();
-  bool r = dir ? LittleFS.rmdir(p) : LittleFS.remove(p);
+  bool r = dir ? LittleFS.rmdir(p) : LittleFS.remove(p); fsInvalidate();
   r ? ok() : fail(dir ? "folder not empty" : "can't delete");
 }
 static void hRename() {
   String a = server.arg("from"), b = server.arg("to");
   if (!safePath(a) || !safePath(b)) return fail("bad path");
-  LittleFS.rename(a, b) ? ok() : fail("can't rename");
+  LittleFS.rename(a, b) ? ok() : fail("can't rename"); fsInvalidate();
 }
 static void hMkdir() {
   String p = server.arg("path");
   if (!safePath(p)) return fail("bad path");
-  LittleFS.mkdir(p) ? ok() : fail("can't create");
+  LittleFS.mkdir(p) ? ok() : fail("can't create"); fsInvalidate();
 }
 
 // ── Wi-Fi ────────────────────────────────────────────────────────────────────

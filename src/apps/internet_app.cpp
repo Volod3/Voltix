@@ -13,7 +13,7 @@ static UiList home, ratesL, daysL;
 static int wPage = 0; static float wPageX = 0, wPageV = 0;
 
 static const char* const HOME_NAMES[] = {"Weather", "Currency", "Wikipedia", "Translate", "Crypto", "Space station", "Clock", "My IP", "Ping"};
-static const uint8_t* const HOME_ICONS[] = {ICON_PARTLY, ICON_CHIP, ICON_INFO, ICON_CHAT, ICON_BOLT, ICON_STAR, ICON_STOPWATCH, ICON_GLOBE, ICON_RADIO};
+static const uint8_t* const HOME_ICONS[] = {ICON_PARTLY, ICON_COIN, ICON_INFO, ICON_CHAT, ICON_BITCOIN, ICON_STAR, ICON_STOPWATCH, ICON_GLOBE, ICON_RADIO};
 
 static void icon2x(int x, int y, const uint8_t* ic) {   // 16×16 → 32×32
   for (int yy = 0; yy < 16; yy++)
@@ -183,7 +183,7 @@ static void runRates() {
     uiListDraw(ratesL, rateItem);
     u8g2.setFont(u8g2_font_4x6_tf);
     u8g2.setDrawColor(0); u8g2.drawBox(0, 57, 128, 7); u8g2.setDrawColor(1);
-    u8g2.drawStr(2, 63, inetRates.date);
+    u8g2.drawStr(2, 63, inetRates.date); if (inetStatus(IJ_RATES) == IS_BUSY) u8g2.drawStr(80, 63, "updating...");
   }
   u8g2.sendBuffer();
 }
@@ -277,8 +277,8 @@ static void runClock() {
 }
 
 // ═══════════════════════════ Головна ═════════════════════════════════════════
-static void homeItem(int i, int y, bool, void*) {
-  u8g2.drawXBM(3, y + 1, 16, 16, HOME_ICONS[i]);
+static void homeItem(int i, int y, bool sel, void*) {
+  uiIconLive(3, y + 1, HOME_ICONS[i], sel);
   u8g2.setFont(UI_FONT);
   uiDrawUTF8(24, y + 12, HOME_NAMES[i]);
   u8g2.setFont(u8g2_font_4x6_tf);
@@ -303,7 +303,7 @@ static void drawOffline() {
 }
 
 void appInternetRun() {
-  if (navJustEntered()) { st = I_HOME; home.cur = home.idx; }
+  if (navJustEntered()) { inetBegin(); st = I_HOME; home.cur = home.idx; }
   if (netState() != NET_CONNECTED) {
     if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); navGo(MODE_WIFI); return; }
     if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); return; }
@@ -325,8 +325,8 @@ void appInternetRun() {
     audioEvent(SND_SELECT);
     switch (home.idx) {
       case 0: st = I_WEATHER; wPage = 0; wPageX = 0;
-        if (!inetWeather.valid || millis() - inetWeather.fetchedAt > 600000UL) inetRequest(IJ_WEATHER); break;
-      case 1: st = I_RATES; if (!inetRates.valid) inetRequest(IJ_RATES); break;
+        if (!inetWeather.valid || !inetWeather.fetchedAt || millis() - inetWeather.fetchedAt > 600000UL) inetRequest(IJ_WEATHER); break;
+      case 1: { static bool asked = false; st = I_RATES; if (!inetRates.valid || !asked) { asked = true; inetRequest(IJ_RATES); } break; }      // збережений курс видно одразу, свіжий — слідом
       case 2: case 3: case 4: case 5: st = I_WEB; webToolOpen(home.idx - 2); break;
       case 7: st = I_IP; if (!inetIp.valid) inetRequest(IJ_IPINFO); break;
       case 8: st = I_PING; inetRequest(IJ_PING); break;

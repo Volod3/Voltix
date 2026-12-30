@@ -1,5 +1,6 @@
 // Voltix — переглядачі файлів: зображення, відео, текст, музика
 // ──────────────────────────────────────────────────────────────────────────────
+// Ultra також відкриває .png, .jpg, анімовані .gif (A — пауза, ↑/↓ — інверсія), .mid, .html, а невідоме показує байтами.
 // Зображення: .vxi (свій формат, 1 біт), .bmp (1/4/8/24/32 біт, без стиснення —
 //             зменшується і дизериться прямо на пристрої), .pbm (P4).
 //             ←/→ — попереднє/наступне в теці, A — інверсія, ↑/↓ — прокрутка великих.
@@ -10,8 +11,10 @@
 // Формати описані в docs/FORMATS.md, конвертер — у веб-меню і tools/converter.html.
 #include "../voltix.h"
 #include "../system/board.h"
+#include "../system/media.h"
+#include <memory>
 
-enum VKind : uint8_t { V_NONE, V_IMAGE, V_VIDEO, V_TEXT, V_MUSIC };
+enum VKind : uint8_t { V_NONE, V_IMAGE, V_VIDEO, V_TEXT, V_MUSIC, V_HEX };
 static VKind kind = V_NONE;
 static char path[FS_PATH];
 static char title[FS_NAME];
@@ -27,9 +30,13 @@ static uint8_t* img = nullptr;          // 1 біт, рядки XBM (молод�
 static int imgW = 0, imgH = 0;
 static float panY = 0, panX = 0;
 static bool imgInv = false;
-static char imgErr[32];
+static char imgErr[32]; static bool imgGif = false, gifPaused = false; static uint32_t imgT = 0;
 
-static void freeImg() { free(img); img = nullptr; imgW = imgH = 0; }
+static void freeImg() {
+#if HAS_PSRAM
+  if (imgGif) gifClose(); imgGif = false;
+#endif
+  free(img); img = nullptr; imgW = imgH = 0; }
 
 static bool loadVxi(File& f) {
   uint8_t h[8];
@@ -129,6 +136,14 @@ static bool loadBmp(File& f) {
 
 static bool openImage(const char* p) {
   freeImg(); imgErr[0] = 0; panX = panY = 0;
+  imgT = uiStamp();
+#if HAS_PSRAM
+  if (hasExt(p, ".gif")) { gifPaused = false; return imgGif = gifOpen(p, imgErr, sizeof imgErr); }
+  if (hasExt(p, ".png") || hasExt(p, ".jpg") || hasExt(p, ".jpeg")) {
+    if (fsSize(p) > 8000) { u8g2.clearBuffer(); uiCenterFit(64, 28, "Opening...", 120); u8g2.drawFrame(34, 36, 60, 4); u8g2.drawBox(34, 36, 24, 4); u8g2.sendBuffer(); }
+    MediaPic m; if (!mediaLoadImage(p, m, imgErr, sizeof imgErr)) return false; img = m.bits; imgW = m.w; imgH = m.h; return true;
+  }
+#endif
   File f = LittleFS.open(p, "r");
   if (!f) { strlcpy(imgErr, "Can't open", sizeof imgErr); return false; }
   bool ok = hasExt(p, ".vxi") ? loadVxi(f) : hasExt(p, ".pbm") ? loadPbm(f) : loadBmp(f);
@@ -137,7 +152,13 @@ static bool openImage(const char* p) {
   return ok;
 }
 
-static bool isImage(const char* p) { return hasExt(p, ".vxi") || hasExt(p, ".bmp") || hasExt(p, ".pbm"); }
+static bool isImage(const char* p) {
+#if HAS_PSRAM
+  if (hasExt(p, ".gif") || hasExt(p, ".png") || hasExt(p, ".jpg") || hasExt(p, ".jpeg")) return true;
+#endif
+  return hasExt(p, ".vxi") || hasExt(p, ".bmp") || hasExt(p, ".pbm");
+}
+bool viewerIsImage(const char* p) { return isImage(p); }
 
 // сусіднє зображення в тій самій теці (dir: +1/-1)
 static bool neighbourImage(int dir) {
@@ -167,7 +188,8 @@ static bool neighbourImage(int dir) {
 }
 
 static void runImage() {
-  if (keyPressed(BTN_A)) { imgInv = !imgInv; audioEvent(SND_KEY); }
+  if (imgGif) { if (keyPressed(BTN_A)) { gifPaused = !gifPaused; imgT = uiStamp(); audioEvent(SND_KEY); } if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) { imgInv = !imgInv; audioEvent(SND_KEY); } }
+  else if (keyPressed(BTN_A)) { imgInv = !imgInv; audioEvent(SND_KEY); }
   if (keyPressed(BTN_RIGHT) && imgW <= 128) { if (neighbourImage(1)) { u8g2.startTransition(1); audioEvent(SND_NAV); } }
   if (keyPressed(BTN_LEFT) && imgW <= 128) { if (neighbourImage(-1)) { u8g2.startTransition(-1); audioEvent(SND_NAV); } }
   if (imgW > 128) { if (keyDown(BTN_RIGHT)) panX += 90 * uiDt(); if (keyDown(BTN_LEFT)) panX -= 90 * uiDt(); }
@@ -175,8 +197,13 @@ static void runImage() {
   if (keyDown(BTN_UP)) panY -= 60 * uiDt();
   panX = constrain(panX, 0.0f, (float)max(0, imgW - 128));
   panY = constrain(panY, 0.0f, (float)max(0, imgH - 64));
+  const uint8_t* bits = img; bool wait = false;
+#if HAS_PSRAM
+  if (imgGif) { bits = gifFrame(imgW, imgH, gifPaused); wait = !bits; }
+#endif
   u8g2.clearBuffer();
-  if (!img) {
+  if (wait) { uiCenterFit(64, 34, "Opening...", 120); }
+  else if (!bits) {
     u8g2.setFont(u8g2_font_6x10_tf); uiCenterStr(30, imgErr);
     u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(44, "B: back");
   } else {
@@ -187,16 +214,20 @@ static void runImage() {
     // рядки за межами екрана не малюємо (U8g2 не любить від'ємних координат)
     int rb = (imgW + 7) / 8;
     for (int y = max(0, -oy); y < imgH && y + oy < 64; y++) {
-      if (ox >= 0) u8g2.drawXBM(ox, y + oy, imgW, 1, img + y * rb);
+      if (ox >= 0) u8g2.drawXBM(ox, y + oy, imgW, 1, bits + y * rb);
       else {
         // прокрутка кроками по 8 px: починаємо рядок з цілого байта, x завжди ≥ 0
         int sb = (-ox) / 8;
-        u8g2.drawXBM(0, y + oy, min(imgW - sb * 8, 128), 1, img + y * rb + sb);
+        u8g2.drawXBM(0, y + oy, min(imgW - sb * 8, 128), 1, bits + y * rb + sb);
       }
     }
     u8g2.setDrawColor(1);
-    // назва на мить після відкриття
-    // (малюється поверх із підкладкою, щоб читалась на будь-якому фоні)
+    uint32_t el = millis() - imgT;                         // назва на мить після відкриття: виїжджає знизу і ховається; на паузі GIF лишається
+    if (imgT && (el < 1700 || (imgGif && gifPaused))) {
+      float k = min(1.0f, el / 180.0f); if (!(imgGif && gifPaused)) k = min(k, (1700 - el) / 220.0f); int y = 64 - (int)(10 * k + 0.5f);
+      u8g2.setDrawColor(0); u8g2.drawBox(0, y, 128, 10); u8g2.setDrawColor(1); u8g2.drawHLine(0, y, 128); u8g2.setFont(u8g2_font_4x6_t_cyrillic); uiTextFit(2, y + 8, title, 96);
+      if (imgGif) { if (gifPaused) { u8g2.drawBox(120, y + 3, 2, 5); u8g2.drawBox(124, y + 3, 2, 5); } else { u8g2.drawStr(114, y + 8, "GIF"); } }
+    }
   }
   u8g2.sendBuffer();
 }
@@ -336,7 +367,8 @@ static void runVideo() {
     decodeFrame(vCur);
     vNextT += 1000 / vFps;
     if ((int32_t)(now - vNextT) > 200) vNextT = now;   // відстали — не наздоганяємо
-    if (++vCur >= vFrames) { vCur = 0; vPaused = true; vOsdT = now; videoSoundSync(true); }
+    if (++vCur >= vFrames && vFrames <= 60u * vFps && !vTone && !vWavPath[0] && vFrames < 200) { vCur = 0; }      // коротка німа анімація (її малює ШІ) крутиться по колу
+    else if (vCur >= vFrames) { vCur = 0; vPaused = true; vOsdT = now; videoSoundSync(true); }
     else videoSoundSync(false);
   }
   u8g2.clearBuffer();
@@ -461,6 +493,13 @@ static bool openMusic(const char* p) {
     }
     return audioPlayWav(p);
   }
+#if HAS_PSRAM
+  if (hasExt(p, ".mid") || hasExt(p, ".midi")) {
+    MidiNote* mn; nTn = midiLoad(p, mn); if (!nTn) return false; static_assert(sizeof(MidiNote) == sizeof(TNote), "layout"); tn = (TNote*)mn; tnLen = 0; tnLo = 1e6f; tnHi = 0;
+    for (int i = 0; i < nTn; i++) { tnLen += tn[i].ms; if (tn[i].f) { float o = log2f(tn[i].f); tnLo = min(tnLo, o); tnHi = max(tnHi, o); } }
+    audioStop(); delay(25); tnPos = 0; tuneResume(); return true;
+  }
+#endif
   File f = LittleFS.open(p, "r"); if (!f) return false;
   size_t n = min<size_t>(f.size(), 8192); char* t = (char*)bigAlloc(n + 1); if (!t) { f.close(); return false; }
   n = f.read((uint8_t*)t, n); t[n] = 0; f.close();
@@ -470,7 +509,13 @@ static bool openMusic(const char* p) {
   free(t); if (!nTn) return false;
   audioStop(); delay(25); tnPos = 0; tuneResume(); return true;
 }
-static bool isMusic(const char* n) { return hasExt(n, ".wav") || hasExt(n, ".rtttl") || hasExt(n, ".rtx"); }
+static bool isMusic(const char* n) {
+#if HAS_PSRAM
+  if (hasExt(n, ".mid") || hasExt(n, ".midi")) return true;
+#endif
+  return hasExt(n, ".wav") || hasExt(n, ".rtttl") || hasExt(n, ".rtx");
+}
+bool viewerIsMusic(const char* n) { return isMusic(n); }
 // Наступний за абеткою файл музики в тій самій теці; список у пам'яті не тримаємо
 static bool musicStep(int d) {
   const char* sl = strrchr(path, '/'); if (!sl) return false; char dir[FS_PATH]; size_t dl = max<size_t>(1, sl - path); memcpy(dir, path, dl); dir[dl] = 0;
@@ -531,36 +576,88 @@ static void runMusic() {
   uiFooter(b, playing ? "A: pause  </>: next" : "A: play  </>: next"); u8g2.sendBuffer();
 }
 
+#if HAS_PSRAM
+// ═══════════════════════════ Байти ═══════════════════════════════════════════
+// Файл невідомого типу: 8 байтів у рядку і вони ж текстом. З пам'яті читаємо лише видиме.
+static File hx; static uint32_t hxN = 0; static int hxTop = 0; static float hxS = 0;
+static bool openHex(const char* p) { hx = LittleFS.open(p, "r"); if (!hx) return false; hxN = hx.size(); hxTop = 0; hxS = 0; return true; }
+static void runHex() {
+  const int vis = 7, rows = (hxN + 7) / 8, page = max(vis - 1, rows / 100);
+  hxTop += keyRepeat(BTN_DOWN) - keyRepeat(BTN_UP) + (keyRepeat(BTN_RIGHT) - keyRepeat(BTN_LEFT)) * page; hxTop = constrain(hxTop, 0, max(0, rows - vis)); if (fabsf(hxS - hxTop) > 20) hxS = hxTop; animTo(hxS, (float)hxTop, 0.45f);
+  u8g2.clearBuffer(); u8g2.setFont(u8g2_font_4x6_t_cyrillic); uiTextFit(1, 6, title, 84); char b[24]; snprintf(b, sizeof b, "%u B", (unsigned)hxN); u8g2.drawStr(127 - u8g2.getStrWidth(b), 6, b); u8g2.drawHLine(0, 8, 128); u8g2.setClipWindow(0, 9, 124, 64);
+  static uint8_t d[72]; static uint32_t at = 0xFFFFFFFF, of = 0; static int got = 0; const int f = (int)hxS; if (at != (uint32_t)f * 8 || of != imgT) { at = f * 8; of = imgT; hx.seek(at); got = max(0, (int)hx.read(d, sizeof d)); }
+  for (int r = 0; r < 9 && r * 8 < got; r++) {
+    const int y = 16 + (int)roundf((r - (hxS - f)) * 8); if (y > 71) break; snprintf(b, sizeof b, "%04X", (unsigned)((at + r * 8) & 0xFFFF)); u8g2.drawStr(0, y, b); u8g2.drawPixel(17, y - 3);
+    for (int k = 0; k < 8 && r * 8 + k < got; k++) { uint8_t c = d[r * 8 + k]; snprintf(b, sizeof b, "%02X", c); u8g2.drawStr(20 + k * 9 - (k > 3 ? 0 : 0), y, b); char s[2] = {(char)(c > 32 && c < 127 ? c : 0), 0}; if (s[0]) u8g2.drawStr(92 + k * 4, y, s); else u8g2.drawPixel(93 + k * 4, y - 1); }
+  }
+  u8g2.setMaxClipWindow(); uiScrollbar(125, 10, 53, hxTop, vis, max(1, rows)); u8g2.sendBuffer();
+}
+static bool looksText(const char* p) {
+  static const char* const E[] = {".txt", ".md", ".log", ".csv", ".json", ".thm", ".ir", ".ini", ".cfg", ".conf", ".xml", ".html", ".htm", ".css", ".js", ".c", ".h", ".cpp", ".py", ".lua", ".vap", ".sh", ".yml", ".yaml", ".srt", ".svg", ".rtttl"}; for (const char* e : E) if (hasExt(p, e)) return true;
+  File f = LittleFS.open(p, "r"); uint8_t b[256]; int n = f ? f.read(b, sizeof b) : 0, bad = 0; for (int i = 0; i < n; i++) bad += b[i] < 32 && b[i] != 9 && b[i] != 10 && b[i] != 13; return n <= 0 || bad * 40 < n;
+}
+// Веб-сторінка як текст: без тегів, стилів і скриптів
+static void htmlToText(char* t, size_t& n) {
+  size_t o = 0, i = 0; bool sp = true; auto put = [&](char c) { if (c == ' ' && sp) return; if (c == '\n') { while (o && t[o - 1] == ' ') o--; if (o > 1 && t[o - 1] == '\n' && t[o - 2] == '\n') return; if (!o) return; } t[o++] = c; sp = c == ' ' || c == '\n'; };
+  auto is = [&](size_t at, const char* s) { return !strncasecmp(t + at, s, strlen(s)); };
+  while (i < n) {
+    if (t[i] == '<') {
+      const char* skip = is(i, "<script") ? "</script" : is(i, "<style") ? "</style" : is(i, "<svg") ? "</svg" : is(i, "<!--") ? "-->" : nullptr; if (skip) { size_t k = i + 4; while (k < n && !is(k, skip)) k++; i = k; if (i < n && t[i] == '-') { i += 3; continue; } }
+      bool br = is(i, "<br") || is(i, "<p") || is(i, "</p") || is(i, "<div") || is(i, "</div") || is(i, "<li") || is(i, "<h") || is(i, "</h") || is(i, "<tr") || is(i, "</title"), li = is(i, "<li"); while (i < n && t[i] != '>') i++; i++; if (br) put('\n'); if (li) { put('-'); put(' '); } continue;
+    }
+    if (t[i] == '&') { static const char* const N[] = {"&nbsp;", "&amp;", "&lt;", "&gt;", "&quot;", "&#39;", "&mdash;", "&laquo;", "&raquo;"}; static const char C[] = " &<>\"'-\"\""; int k = 0; for (; k < 9 && !is(i, N[k]); k++) {} if (k < 9) { put(C[k]); i += strlen(N[k]); continue; } }
+    put(t[i] == '\n' || t[i] == '\r' || t[i] == '\t' ? ' ' : t[i]); i++;
+  }
+  t[o] = 0; n = o;
+}
+#endif
+
 // ═══════════════════════════ Загальне ════════════════════════════════════════
 bool viewerCanOpen(const char* p) {
+#if HAS_PSRAM
+  if (hasExt(p, ".mid") || hasExt(p, ".midi")) return true;
+#endif
   return isImage(p) || hasExt(p, ".vxv") || hasExt(p, ".wav") || hasExt(p, ".rtttl") || hasExt(p, ".rtx") ||
          hasExt(p, ".txt") || hasExt(p, ".md") || hasExt(p, ".log") || hasExt(p, ".csv") || hasExt(p, ".json") ||
          hasExt(p, ".thm") || hasExt(p, ".ir");
 }
 
+void viewerStop();
 bool viewerOpen(const char* p) {
+  viewerStop();
   strlcpy(path, p, sizeof path);
   strlcpy(title, baseName(p), sizeof title);
   bool ok = false;
   if (isImage(p)) { kind = V_IMAGE; ok = openImage(p) || true; }        // помилку покажемо на екрані
   else if (hasExt(p, ".vxv")) { kind = V_VIDEO; ok = openVideo(p); }
-  else if (hasExt(p, ".wav") || hasExt(p, ".rtttl") || hasExt(p, ".rtx")) { kind = V_MUSIC; if (char* e = strrchr(title, '.')) *e = 0; nameIn = 0; wasEnd = false; musicOn = ok = openMusic(p); }
+  else if (isMusic(p)) { kind = V_MUSIC; if (char* e = strrchr(title, '.')) *e = 0; nameIn = 0; wasEnd = false; musicOn = ok = openMusic(p); }
+#if HAS_PSRAM
+  else if (!looksText(p)) { kind = V_HEX; imgT = uiStamp(); ok = openHex(p); }
+  else { kind = V_TEXT; ok = openText(p); if (ok && (hasExt(p, ".html") || hasExt(p, ".htm"))) { htmlToText(txt, txtLen); wrapText(); } }
+#else
   else { kind = V_TEXT; ok = openText(p); }
+#endif
   if (!ok) { kind = V_NONE; uiToast("Can't open file"); }
   keyConsumeAll();
   return ok;
 }
 
-void viewerStop() { if (kind == V_MUSIC) { musicClose(); kind = V_NONE; } }   // екран закрили ззовні
+// Закрити все відкрите: файл не має лишатись зайнятим, а пам'ять — виділеною, хоч би як з екрана вийшли
+void viewerStop() {
+  if (kind == V_VIDEO) closeVideo();
+  if (kind == V_MUSIC) musicClose();
+  if (kind == V_IMAGE) freeImg();
+#if HAS_PSRAM
+  if (kind == V_HEX) hx.close();
+#endif
+  if (kind == V_TEXT) { free(txt); txt = nullptr; free(lines); lines = nullptr; }
+  kind = V_NONE;
+}
 // false — переглядач закрився
 bool viewerRun() {
   if (kind == V_NONE) return false;
   if (keyPressed(BTN_B)) {
-    if (kind == V_VIDEO) closeVideo();
-    if (kind == V_MUSIC) musicClose();
-    if (kind == V_IMAGE) freeImg();
-    if (kind == V_TEXT) { free(txt); txt = nullptr; free(lines); lines = nullptr; }
-    kind = V_NONE; audioEvent(SND_BACK); keyConsumeAll();
+    viewerStop(); audioEvent(SND_BACK); keyConsumeAll();
     return false;
   }
   switch (kind) {
@@ -568,6 +665,9 @@ bool viewerRun() {
     case V_VIDEO: runVideo(); break;
     case V_TEXT: runText(); break;
     case V_MUSIC: runMusic(); break;
+#if HAS_PSRAM
+    case V_HEX: runHex(); break;
+#endif
     default: break;
   }
   return true;

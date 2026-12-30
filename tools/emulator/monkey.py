@@ -14,6 +14,10 @@ def one(seed, secs):
     L = load(); R = random.Random(seed)
     data = os.path.join(HERE, "build", "shoot_data_" + os.environ.get("BOARD", "ultra"), f"monkey{seed}")
     shutil.rmtree(data, ignore_errors=True); os.makedirs(os.path.dirname(data), exist_ok=True)
+    for d, src in (("media", "media"), ("apps", "../../apps")):      # картинки, GIF, мелодія і програми — щоб було що відкривати
+        src = os.path.join(HERE, src); to = os.path.join(data, "fs", d); os.makedirs(to, exist_ok=True)
+        for x in os.listdir(src):
+            if os.path.isfile(os.path.join(src, x)): shutil.copy(os.path.join(src, x), to)
     L.emu_start(data.encode(), 0); L.emu_run(5600)
     tools = [n for n in sc._names("tools_app.cpp", "TOOLS")]; apps = [n for n in sc._names("launcher.cpp", "APPS") if n != "Tools"]
     t = time.time(); n = 0

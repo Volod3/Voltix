@@ -36,6 +36,7 @@ AtEvent aiTermStep(String& out) {
       else if (results.length()) aiNote(results.c_str());
       results = ""; st = S_OFF;
       if (aiPendingApp()) { extern void aiChatActions(); out = String("app \"") + aiPendingAppName() + "\" is ready: testing it on the screen\n"; aiChatActions(); return AT_TEXT; }
+      { const char *an, *ab; if (char k = aiPendingArt(&an, &ab)) { extern void aiChatActions(); out = String(k == 'M' ? "melody \"" : "drawing \"") + an + "\" is ready: opening it on the screen\n"; aiChatActions(); return AT_TEXT; } }
       return AT_IDLE;
     case S_ASK: out = cmd; return AT_ASK;
   }

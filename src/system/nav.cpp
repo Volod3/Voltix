@@ -35,6 +35,7 @@ void navBack() {
 }
 
 bool navJustEntered() { return entered; }
+bool navSettled() { return currentMode == prevMode; }
 
 // Викликається на початку кожного loop(): помічає вхід у новий режим і запускає перехід
 void navUpdate() {
@@ -49,6 +50,7 @@ void navUpdate() {
   // стек «назад» синхронізуємо зі старим кодом, який змінює currentMode напряму
   if (dir < 0) { while (backTop > 0 && navDepth(backStack[backTop - 1]) >= dOld) backTop--; }
   if (currentMode == MODE_MENU) backTop = 0;
+  { extern void viewerStop(); viewerStop(); }      // відкрита картинка, відео чи мелодія лишилась позаду
   prevMode = currentMode;
   entered = true;
   keyConsumeAll();   // кнопка, якою зайшли, не повинна спрацювати вдруге на новому екрані

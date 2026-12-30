@@ -37,6 +37,11 @@ def game(i):
 
 ACCEPT = [("set", "enter", 1)]                 # «Enter» фізичної клавіатури: підтвердити набраний текст
 
+def _ask(text): return [("key", "a"), ("wait", 400), ("type", text)]
+
+
+_MEDIA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media")          # по одному файлу кожного виду
+
 SCENARIOS = [
   ("menu", H + [("shot", "main"), ("key", "right", 90), ("shot", "moving"), ("wait", 60), ("shot", "moving2"), ("wait", 700), ("key", "left"), ("wait", 700), ("key", "right"), ("wait", 300), ("shot", "settings"), ("key", "right"), ("wait", 300), ("shot", "other"),
                 ("key", "up"), ("wait", 700), ("shot", "top"), ("key", "left"), ("wait", 400), ("shot", "top_bt")]),
@@ -145,10 +150,10 @@ SCENARIOS = [
              + sum([[("key", "a"), ("wait", 300), ("type", c), ("wait", 300), ("shot", n)] for c, n in (("ls -l /", "ls"), ("df", "df"), ("echo privit > /notes/a.txt", "echo"), ("cat /notes/a.txt | wc", "pipe"), ("ps", "ps"), ("cat /ai/groq.key", "denied"), ("nosuch", "unknown"))], [])
              + [("key", "a"), ("wait", 300), ("shot", "kb"), ("type", "sudo ls /logs"), ("wait", 300), ("shot", "sudo_ask"), ("key", "right"), ("key", "a"), ("wait", 500), ("shot", "sudo_done"), ("key", "right"), ("wait", 500), ("shot", "cmds"), ("key", "b"), ("wait", 300), ("key", "up"), ("key", "up"), ("wait", 300), ("shot", "scroll"),
                 ("key", "a"), ("wait", 300), ("type", "cmatrix"), ("wait", 1500), ("shot", "matrix"), ("key", "b"), ("wait", 300), ("key", "a"), ("wait", 300), ("type", "sl"), ("wait", 1500), ("shot", "train")]),
-  ("panel", H + [("shot", "menu"), ("key", "up"), ("wait", 500), ("key", "up"), ("wait", 400), ("shot", "bat_sel"), ("key", "a"), ("wait", 300), ("shot", "saving_toast"), ("wait", 2500), ("key", "a"), ("wait", 2800), ("hold", "a", 900), ("wait", 600), ("shot", "bat_screen"), ("key", "b"), ("wait", 600), ("shot", "back")]
+  ("panel", H + [("shot", "menu"), ("key", "up"), ("wait", 500), ("key", "up"), ("wait", 400), ("shot", "bat_sel"), ("key", "a"), ("wait", 300), ("shot", "saving_toast"), ("wait", 2500), ("key", "a"), ("wait", 2800), ("hold", "a", 900), ("wait", 600), ("shot", "bat_screen"), ("key", "b"), ("wait", 600), ("shot", "back"), ("key", "down"), ("wait", 300)]
           + sum([[("key", "right"), ("wait", 400), ("shot", "p%d" % k)] for k in range(1, 6)], [])),
   ("hog", [("set", "load", 312)] + H + [("wait", 2900), ("shot", "in"), ("wait", 500), ("shot", "hog"), ("wait", 1500), ("shot", "hog2"), ("wait", 3500), ("shot", "after")] + other("Battery") + [("wait", 900), ("shot", "battery"), ("set", "load", 0), ("wait", 2500), ("shot", "battery_ok"), ("set", "charge", 1), ("wait", 2500), ("shot", "battery_chg"), ("set", "charge", 0)]),
-  ("agent", [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + [("shot", "empty"), ("key", "a"), ("wait", 400), ("type", "make a game"), ("wait", 5000), ("shot", "ask_install"), ("key", "right"), ("key", "a"), ("wait", 1500), ("shot", "game"), ("key", "b"), ("wait", 800), ("shot", "left")]
+  ("agent", [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + [("shot", "empty"), ("key", "a"), ("wait", 400), ("type", "make a game"), ("wait", 5000), ("shot", "testing"), ("wait", 5000), ("shot", "ask_install"), ("key", "right"), ("key", "a"), ("wait", 1500), ("shot", "game"), ("key", "b"), ("wait", 800), ("shot", "left")]
           + other("AI chat") + [("key", "a"), ("wait", 400), ("type", "disk please"), ("wait", 5000), ("shot", "cmd"), ("key", "right"), ("wait", 500), ("shot", "menu"), ("key", "b")]
           + [("file", "/apps/Bad.vap", "--[[ GameOS app\nname = Bad\n]]\nfunction draw() text(1, 20, nope.x) end\n")] + other("My apps") + [("wait", 600), ("shot", "apps"), ("key", "a"), ("wait", 900), ("shot", "err"), ("key", "right"), ("wait", 900), ("shot", "fix")]),
   ("nfc", tool("NFC tags") + [("wait", 200), ("shot", "no_module" if "nfc" not in os.environ.get("EMU_MOD", "") else "scan"), ("wait", 5600), ("shot", "empty_tag"), ("key", "a"), ("wait", 400), ("shot", "menu"), ("key", "a"), ("wait", 700), ("shot", "hold"), ("wait", 900), ("shot", "written"), ("wait", 2600), ("shot", "rick"), ("key", "a"), ("wait", 300), ("key", "up"), ("key", "up"), ("key", "up"), ("key", "a"), ("wait", 900), ("shot", "qr"), ("key", "b"), ("wait", 300)]
@@ -164,4 +169,16 @@ SCENARIOS = [
   ("sudo", other("Terminal") + [("wait", 500)] + sum([[("key", "a"), ("wait", 300), ("type", c), ("wait", 400), ("shot", n)] for c, n in (("sudo passwd", "confirm"),)], [])
            + [("key", "right"), ("key", "a"), ("wait", 600), ("shot", "newpass"), ("type", "1234"), ("wait", 300), ("shot", "set"), ("key", "a"), ("wait", 300), ("type", "exit"), ("key", "a"), ("wait", 300), ("type", "sudo ls -a /ai"), ("wait", 300), ("shot", "ask"), ("type", "9999"), ("wait", 300), ("shot", "wrong"), ("key", "a"), ("wait", 300), ("type", "sudo ls -a /ai"), ("wait", 300), ("type", "1234"), ("wait", 300), ("shot", "ok")]),
   ("fps", H + [("key", "right"), ("key", "a"), ("wait", 500), ("key", "down"), ("key", "a"), ("wait", 400), ("key", "down"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 700), ("shot", "settings"), ("set", "home", 1), ("wait", 500), ("shot", "menu")] + other("Bluetooth") + [("shot", "bt")]),
+  ("sheet", H + [("key", "down", 60), ("shot", "opening"), ("wait", 700), ("shot", "open"), ("wait", 3000), ("shot", "left"), ("wait", 3000), ("shot", "inside")]
+            + sum([[("key", "right"), ("wait", 350), ("shot", "t%d" % k)] for k in range(1, 5)], []) + [("key", "right"), ("key", "right"), ("key", "a"), ("wait", 400), ("shot", "light"), ("set", "charge", 1), ("wait", 6000), ("shot", "charging"), ("key", "up", 120), ("shot", "closing")]),
+  ("toys", [] if os.environ.get("BOARD") == "wroom" else other("Toys") + [("shot", "list")] + sum([[("key", "a"), ("wait", 2500), ("shot", n), ("key", "a"), ("wait", 700), ("shot", n + "_a"), ("key", "b"), ("wait", 300), ("key", "down"), ("wait", 200)]
+            for n in ("matrix", "fireworks", "donut", "aquarium", "ball", "cookie", "fire", "plasma", "life", "sketch")], [])),
+  ("media", [] if os.environ.get("BOARD") == "wroom" else [("file", "/1 media/" + n, open(os.path.join(_MEDIA, n), "rb").read()) for n in sorted(os.listdir(_MEDIA))]
+            + other("Files") + [("shot", "files"), ("key", "a"), ("wait", 600), ("shot", "list")]
+            + sum([[("key", "a"), ("wait", 900), ("shot", n.split(".")[0]), ("wait", 700), ("shot", n.split(".")[0] + "2"), ("key", "b"), ("wait", 400), ("key", "down"), ("wait", 200)] for n in sorted(os.listdir(_MEDIA))], [])),
+  ("aiedit", [] if os.environ.get("BOARD") == "wroom" else [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + _ask("catch game") + [("wait", 15000), ("shot", "install"), ("key", "right"), ("key", "a"), ("wait", 1500), ("shot", "game"), ("key", "b"), ("wait", 900)]
+            + other("AI chat") + _ask("make it faster") + [("wait", 2000), ("shot", "editing"), ("wait", 8000), ("shot", "update"), ("key", "right"), ("key", "a"), ("wait", 1500), ("shot", "game2"), ("key", "b"), ("wait", 900)]
+            + other("My apps") + [("hold", "a", 900), ("wait", 500), ("shot", "menu")] + [("key", "down")] * 7 + [("wait", 300), ("shot", "menu_end")]),
+  ("aidraw", [] if os.environ.get("BOARD") == "wroom" else [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + _ask("draw a cat") + [("wait", 3500), ("shot", "d1"), ("wait", 6000), ("shot", "d2"), ("wait", 3500), ("shot", "cat"), ("key", "b"), ("wait", 800), ("shot", "chat")]
+            + _ask("melody please") + [("wait", 5500), ("shot", "m1"), ("wait", 3000), ("shot", "melody"), ("key", "b"), ("wait", 600)]),
 ]

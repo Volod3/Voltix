@@ -4,7 +4,7 @@
 //          ↑ — верхнє меню (виїжджає згори, як шторка в телефоні), ↓ — стан системи (виїжджає знизу).
 // Верхнє:  звук (або інша функція — утримати A), ліхтарик, світлодіод, Bluetooth, Wi-Fi. ←/→ — вибір, A — дія,
 //          ↑ — батарея: A — економія, утримати A — подробиці. ↓ або B — сховати.
-// Нижнє:   батарея, температура, пам'ять, диск і швидкі кнопки: економія, яскравість, звук, подробиці. ↑ або B — сховати.
+// Нижнє:   споживання з графіком за хвилину, заряд і швидкі кнопки: економія, яскравість, звук, світлодіод, подробиці. ↑ або B — сховати.
 #include "../voltix.h"
 #include "../system/net.h"
 #include "../system/board.h"
@@ -137,58 +137,47 @@ static const MainItem MAIN[] = {{"Games", MODE_GAMES}, {"Settings", MODE_SETTING
 static const int MAIN_N = 3;
 static int labelPrev = 0, labelDir = 1; static uint32_t labelT = 0, selT = 0;
 
-// Іконка довільного розміру: малюнок один раз згладжено збільшується вчетверо (Scale2x двічі — діагоналі
-// стають рівними, а не сходинками), далі з нього береться будь-який масштаб. Тому центральна іконка плавно росте.
-struct BigIcon { int w = 0, h = 0; uint8_t px[4 * 24 * 4 * 16 / 8]; bool at(int x, int y) const { return x >= 0 && y >= 0 && x < w && y < h && px[(y * w + x) >> 3] >> ((y * w + x) & 7) & 1; } };
-static void scale2x(const BigIcon& s, BigIcon& d) {
-  d.w = s.w * 2; d.h = s.h * 2; memset(d.px, 0, sizeof d.px);
-  auto put = [&](int x, int y, bool v) { if (v) d.px[(y * d.w + x) >> 3] |= 1 << ((y * d.w + x) & 7); };
-  for (int y = 0; y < s.h; y++) for (int x = 0; x < s.w; x++) {
-    bool p = s.at(x, y), u = s.at(x, y - 1), r = s.at(x + 1, y), l = s.at(x - 1, y), n = s.at(x, y + 1);
-    bool a = p, b = p, c = p, e = p;
-    if (u != n && l != r) { if (l == u) a = l; if (u == r) b = r; if (l == n) c = l; if (n == r) e = r; }
-    put(2 * x, 2 * y, a); put(2 * x + 1, 2 * y, b); put(2 * x, 2 * y + 1, c); put(2 * x + 1, 2 * y + 1, e);
+// Великі значки — не картинки, а формули: за будь-якого розміру й кута краї рівні, тому центральний значок плавно росте,
+// шестерня крутиться без «сходинок», а геймпад погойдується. Координати — в одиницях 24×16 для геймпада.
+static bool inCapsule(float x, float y, float ax, float ay, float bx, float by, float r) { float dx = bx - ax, dy = by - ay, k = constrain(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f); x -= ax + dx * k; y -= ay + dy * k; return x * x + y * y < r * r; }
+// Корпус геймпада рахується один раз у вчетверо більшій точності, далі лише читається під потрібним кутом; кнопки — формулою
+static const int PAD_W = 100, PAD_H = 68; static uint8_t padBody[PAD_W * PAD_H / 8 + 1]; static bool padReady = false;
+static void padMake() {
+  padReady = true; for (int y = 0; y < PAD_H; y++) for (int x = 0; x < PAD_W; x++) {
+    const float g = fabsf((x + 0.5f - PAD_W / 2) / 4), v = (y + 0.5f - PAD_H / 2) / 4; if (!inCapsule(g, v, 0, -2.0f, 5.9f, -2.0f, 5.7f) && !inCapsule(g, v, 7.4f, -1, 9.2f, 5.0f, 2.75f)) continue;
+    if (fabsf(g - 1.3f) < 0.75f && fabsf(v + 3.6f) < 0.4f) continue; const int i = y * PAD_W + x; padBody[i >> 3] |= 1 << (i & 7);
   }
 }
-static const BigIcon& bigIcon(int i) {
-  static BigIcon big[2];
-  if (!big[i].w) {
-    const uint8_t* b = i == 0 ? GOS_GAMEPAD : GOS_GEAR; int w = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, st = (w + 7) / 8;
-    static_assert(GOS_GAMEPAD_W <= 24 && GOS_GEAR_W <= 24, "BigIcon.px розрахований на ширину до 24");
-    static BigIcon one, two; one.w = w; one.h = 16; memset(one.px, 0, sizeof one.px);
-    for (int y = 0; y < 16; y++) for (int x = 0; x < w; x++) if (b[y * st + x / 8] >> (x & 7) & 1 && !(i == 0 && y > 2 && y < 9 && x > 3 && x < 20)) one.px[(y * w + x) >> 3] |= 1 << ((y * w + x) & 7);
-    scale2x(one, two); scale2x(two, big[i]);
-    if (i == 0) {                                          // хрестовина і чотири круглі кнопки — одразу у великому розмірі, строго симетрично
-      BigIcon& g = big[0]; auto on = [&](int x, int y) { g.px[(y * g.w + x) >> 3] |= 1 << ((y * g.w + x) & 7); };
-      for (int y = -13; y < 13; y++) for (int x = -13; x < 13; x++) {
-        if ((x >= -4 && x < 4) || (y >= -4 && y < 4)) on(28 + x, 24 + y);
-        for (int k = 0; k < 4; k++) { float dx = x + 0.5f - (k == 0 ? -9 : k == 1 ? 9 : 0), dy = y + 0.5f - (k == 2 ? -9 : k == 3 ? 9 : 0); if (dx * dx + dy * dy < 18) on(68 + x, 24 + y); }
-      }
-    }
-  }
-  return big[i];
+static inline bool padAt(float x, float y, int press, int arm) {      // press — яка з чотирьох кнопок натиснута, arm — який бік хрестовини
+  const int bx = (int)(x * 4 + PAD_W / 2), by = (int)(y * 4 + PAD_H / 2); if ((unsigned)bx >= (unsigned)PAD_W || (unsigned)by >= (unsigned)PAD_H) return false; const int i = by * PAD_W + bx; if (!(padBody[i >> 3] >> (i & 7) & 1)) return false;
+  const float dy = y + 2.0f; if (dy < -3.7f || dy > 3.7f) return true;
+  if (x < 0) { const float dx = x + 6.1f, w = 0.95f, l = 2.75f; if (dx < -3.7f || dx > 3.7f) return true; if (dx > -w && dx < w && dy > (arm == 0 ? -l - 0.6f : -l) && dy < (arm == 2 ? l + 0.6f : l)) return false; return !(dy > -w && dy < w && dx > (arm == 3 ? -l - 0.6f : -l) && dx < (arm == 1 ? l + 0.6f : l)); }
+  const float dx = x - 6.1f; if (dx < -3.7f || dx > 3.7f) return true; const float ax = fabsf(dx), ay = fabsf(dy); const bool side = ax > ay; const int k = side ? (dx > 0 ? 1 : 3) : (dy < 0 ? 0 : 2); const float ex = side ? ax - 2.15f : ax, ey = side ? ay : ay - 2.15f, r = k == press ? 1.45f : 1.0f; return ex * ex + ey * ey >= r * r;
 }
-static inline void menuPixel(int x, int y) { if (x >= 0 && x < 128 && y >= 0 && y < 64) u8g2.drawPixel(x, y); }
 static void drawItemIcon(int i, int cx, int cy, float scale, float t) {
-  if (i == 2) {                                         // Other: три крапки, по черзі підстрибують
-    float r = 2 * scale + 0.4f, sp = 6.5f * scale;
-    for (int k = 0; k < 3; k++) {
-      int dx = cx + (int)roundf((k - 1) * sp), dy = cy; if (t > 0) dy -= (int)roundf(max(0.0f, sinf(t * 5 - k * 0.9f) - 0.5f) * 5);
-      const int m = (int)r + 1; for (int y = -m; y <= m; y++) for (int x = -m; x <= m; x++) if (x * x + y * y <= r * r) menuPixel(dx + x, dy + y);
+  if (!i && !padReady) padMake();
+  const bool still = t <= 0 || vs.animSpeed == 3; const int hw = (int)ceilf((i ? 8.9f : 11.8f) * scale) + 1, hh = (int)ceilf((i ? 8.9f : 7.6f) * scale) + 1;
+  float a = 0; int press = -1, arm = -1; float hop[4] = {0, 0, 0, 0}, spin = 0.7854f;
+  if (!still && i == 0) { a = sinf(t * 2.2f) * 0.08f * min(1.0f, t); int s = (int)(t * 3.2f); press = s % 8 < 4 ? s % 4 : -1; arm = s % 8 >= 4 ? s % 4 : -1; cy -= (int)roundf(fabsf(sinf(t * 2.2f)) * 1.0f); }
+  if (!still && i == 1 && t > 0.2f) a = fmodf((t - 0.2f) * 0.55f, 0.7854f);
+  if (!still && i == 2) { float c = fmodf(t, 2.6f); for (int k = 0; k < 3; k++) { float h = (c - 0.2f - k * 0.16f) / 0.36f; if (h > 0 && h < 1) hop[k] = sinf(h * 3.14159f) * 1.7f; } float s = constrain((c - 0.9f) / 0.7f, 0.0f, 1.0f); spin += easeInOutQuad(s) * 1.5708f; }
+  const float c = cosf(a), s = sinf(a), inv = (i == 0 ? 1.1f : 1.05f) / scale, sc = cosf(spin), ss = sinf(spin); uint8_t* const buf = u8g2.getBufferPtr();
+  for (int y = max(-hh, -cy); y < hh && cy + y < 64; y++) {
+    const float py = (y + 0.5f) * inv; uint8_t* const row = buf + ((cy + y) >> 3) * 128; const uint8_t bit = 1 << ((cy + y) & 7);
+    for (int x = max(-hw, -cx); x < hw && cx + x < 128; x++) {
+      const float px = (x + 0.5f) * inv, u = px * c + py * s, v = py * c - px * s; bool on;
+      if (i == 0) on = padAt(u, v, press, arm);
+      else if (i == 1) { const float r2 = u * u + v * v; on = r2 > 8.6f && r2 < 38; if (r2 >= 38 && r2 < 70) {      // зубці: cos(8a) без тригонометрії — тричі подвоєний кут
+          float C = (u * u - v * v) / r2; C = 2 * C * C - 1; C = 2 * C * C - 1; on = r2 < (C > 0.05f ? 70 : 38 + (C + 0.45f) * 40); } }
+      else {                                                 // чотири плитки; права верхня — ромб, що перевертається
+        const bool r = u > 0, b = v > 0; const int k = b * 2 + r; float ex = u - (r ? 4.15f : -4.15f), ey = v - (b ? 4.15f : -4.15f) + (k == 1 ? 0 : hop[k == 0 ? 1 : k == 2 ? 0 : 2]);
+        if (k == 1) { const float m = ex * sc + ey * ss; ey = ey * sc - ex * ss; ex = m; } ex = fabsf(ex); ey = fabsf(ey); const float h = k == 1 ? 3.0f : 3.45f; on = ex < h && ey < h && ex + ey < 2 * h - 1.0f;
+      }
+      if (on) row[cx + x] |= bit;
     }
-    return;
   }
-  const BigIcon& b = bigIcon(i);
-  if (i == 0 && t > 0) cy -= (int)roundf(fabsf(sinf(t * 4)) * 1.2f);   // геймпад ледь підстрибує
-  int w = (int)roundf(b.w / 4 * scale), h = (int)roundf(b.h / 4 * scale); float k = 4 / scale;
-  if (i == 1 && t > 0.35f && vs.animSpeed != 3) {                      // шестерня повільно обертається (зуби повторюються кожні 45°)
-    float a = fmodf((t - 0.35f) * 0.5f, 0.7854f), c = cosf(a), s = sinf(a);
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float dx = x + 0.5f - w / 2.0f, dy = y + 0.5f - h / 2.0f; if (b.at((int)floorf((dx * c + dy * s) * k + b.w / 2.0f), (int)floorf((dy * c - dx * s) * k + b.h / 2.0f))) menuPixel(cx - w / 2 + x, cy - h / 2 + y); }
-    return;
-  }
-  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (b.at((int)((x + 0.5f) * k), (int)((y + 0.5f) * k))) menuPixel(cx - w / 2 + x, cy - h / 2 + y);
 }
-static float iconW(int i, float scale) { return i == 2 ? 17 * scale : (i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W) * scale; }
+static float iconW(int i, float scale) { return (i == 0 ? 24 : 17) * scale; }
 
 static float frameW = 58, frameWV = 0, frameH = 38, frameHV = 0;
 static void drawMainBody(int oy) {
@@ -233,9 +222,9 @@ static void drawMainBody(int oy) {
   // підпис виїжджає в напрямку гортання
   u8g2.setFont(u8g2_font_6x10_tf);
   float lt = min(1.0f, (millis() - labelT) / 220.0f), e = easeOutCubic(lt);
-  u8g2.setClipWindow(0, max(0, 54 + oy), 127, 63);
-  if (lt < 0.7f) u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[labelPrev].name) / 2 - (int)(e * 60 * labelDir), 63 + oy, MAIN[labelPrev].name);
-  u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[mIdx].name) / 2 + (int)((1 - e) * 60 * labelDir), 63 + oy, MAIN[mIdx].name);
+  u8g2.setClipWindow(10, max(0, 54 + oy), 118, 64);
+  if (lt < 0.7f) u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[labelPrev].name) / 2 - (int)(e * 60 * labelDir), 62 + oy, MAIN[labelPrev].name);
+  u8g2.drawStr(64 - u8g2.getStrWidth(MAIN[mIdx].name) / 2 + (int)((1 - e) * 60 * labelDir), 62 + oy, MAIN[mIdx].name);
   u8g2.setMaxClipWindow();
 }
 
@@ -280,7 +269,7 @@ static void drawTileIcon(int i, int oy, bool sel) {
   const int fill = g > 0.98f ? TILE_W : g < 0.02f ? 0 : (int)roundf(g * TILE_W);
   if (fill) uiXorFill(x, y, TILE_W, fill, now);
   u8g2.setDrawColor(2);                                      // значок інвертує те, що під ним
-  if (i == 0 && vs.panelTile) { if (y >= 0) u8g2.drawXBM(x + 3, y + 3, 16, 16, FIRST[vs.panelTile].icon); u8g2.setDrawColor(1); return; }
+  if (i == 0 && vs.panelTile) { if (y >= 0) uiIconLive(x + 3, y + 3, FIRST[vs.panelTile].icon, sel); u8g2.setDrawColor(1); return; }
   static const TileArt ART[5] = {{A_SPEAKER, 13}, {A_TORCH, 13}, {A_BULB, 13}, {A_BT, 13}, {A_WIFI, 11}};
   TileArt a = i == 0 && !tileOn(0) ? TileArt{A_MUTE, 13} : ART[i];
   const int w = strlen(a.rows[0]), x0 = x + (TILE_W - w + 1) / 2, y0 = y + (TILE_W - a.n + 1) / 2;
@@ -354,62 +343,95 @@ static void topActivate(bool longPress) {
 
 // ═══════════════════════ Нижнє меню: стан системи ═══════════════════════════
 static bool shOpen = false; static float shY = 0, shV = 0;   // 0 — сховане, 64 — повністю
-static int sIdx = 0; static float sPos = 0, sVel = 0, sFill[4], sBar[3]; static uint32_t shT = 0;
+static int sIdx = 0; static float sPos = 0, sVel = 0, sFill[5]; static uint32_t shT = 0, sTouch = 0;
 bool launcherSheetOpen() { return shOpen && currentMode == MODE_MENU; }
 static int brightPct() { return constrain(((displayBrightness - 50) * 100 + 102) / 205, 0, 100); }
+static int ledPct() { return ledEnabled ? max(1, (ledBrightness * 100 + 127) / 255) : 0; }
 
-static void drawSheet(int oy) {                              // oy — верх аркуша, 0..64
-  const PowerInfo& pi = powerInfo(); const bool chg = pi.state == PWR_CHARGING; char b[24];
-  u8g2.setDrawColor(0); u8g2.drawBox(0, oy, 128, 64 - oy); u8g2.setDrawColor(1);
-  u8g2.setClipWindow(0, oy, 128, 64);
-  u8g2.drawHLine(0, oy, 128); u8g2.setDrawColor(0); u8g2.drawHLine(54, oy, 20); u8g2.setDrawColor(1); u8g2.drawRBox(57, oy, 14, 3, 1);      // «ручка» шторки
-  // батарея
-  static float pct = 0; animTo(pct, (float)getBatteryPercent(), 0.15f);
-  uiBattery(3, 5 + oy, 38, 16);
-  snprintf(b, sizeof b, "%d", (int)roundf(pct)); u8g2.setFont(u8g2_font_logisoso16_tn); u8g2.drawStr(45, 21 + oy, b); int w = u8g2.getStrWidth(b);
-  u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(47 + w, 21 + oy, "%");
-  u8g2.setFont(u8g2_font_4x6_tf);
-  auto right = [&](int y, const char* s) { u8g2.drawStr(126 - u8g2.getStrWidth(s), y + oy, s); };
-  if (pi.meter && pi.state != PWR_PLUGGED) { snprintf(b, sizeof b, "%s%.0f mA", chg ? "+" : "", fabsf(pi.mA)); right(11, b); } else if (pi.state == PWR_PLUGGED) right(11, "on cable"); else { snprintf(b, sizeof b, "%.2f V", pi.volts); right(11, b); }
-  uint32_t up = millis() / 1000;
-  if (pi.meter && pi.minutes >= 0 && (up / 4) % 2 == 0 && pi.state != PWR_PLUGGED) snprintf(b, sizeof b, chg ? "full %dh%02d" : "%dh%02d left", pi.minutes / 60, pi.minutes % 60);
-  else snprintf(b, sizeof b, up < 360000 ? "up %uh%02u" : "up %uh", (unsigned)(up / 3600), (unsigned)(up / 60 % 60));
-  right(20, b);
-  // шкали
-  static const char* const G[3] = {"CPU", "RAM", "DISK"}; float v[3]; static float ram = 0, dsk = 0, tmp = 0; static uint32_t gt = 0;
-  if (!gt || millis() - gt > 700) { gt = uiStamp(); size_t tot = fsTotalCached(), heap = ESP.getHeapSize(); tmp = chipTemp(); ram = heap ? 1 - (float)memFreeInternal() / heap : 0; dsk = tot ? (float)fsUsedCached() / tot : 0; }
-  v[0] = tmp / 90; v[1] = ram; v[2] = dsk;
-  for (int k = 0; k < 3; k++) {
-    int x = 2 + k * 43; animTo(sBar[k], millis() - shT > 120u + k * 90 ? constrain(v[k], 0.0f, 1.0f) : 0, 0.16f);
-    if (k == 0) snprintf(b, sizeof b, "%.0fC", tmp); else snprintf(b, sizeof b, "%d%%", (int)roundf(v[k] * 100));
-    u8g2.drawStr(x, 31 + oy, G[k]); u8g2.drawStr(x + 38 - u8g2.getStrWidth(b), 31 + oy, b); uiBar(x, 33 + oy, 38, 5, sBar[k]);
+#if HAS_INA226
+// Споживання за останню хвилину: одна точка на секунду, пишеться завжди, тож графік уже повний, коли шторку відкрито
+static const int LOAD_N = 58; static int16_t loadH[LOAD_N]; static int loadN = 0, loadAt = 0; static uint32_t loadT = 0;
+void launcherPowerSample() {
+  const PowerInfo& pi = powerInfo(); if (!pi.meter || (loadT && millis() - loadT < 1000)) return; loadT = uiStamp();
+  loadH[loadAt] = (int16_t)constrain(fabsf(pi.mA), 0.0f, 3000.0f); loadAt = (loadAt + 1) % LOAD_N; loadN = min(loadN + 1, LOAD_N);
+}
+static void drawLoad(int x, int y, int w, int h, float in) {      // стовпчик на секунду, над ними лінія; праворуч — «зараз»
+  static float top = 200; int peak = 60; for (int k = 0; k < loadN; k++) peak = max(peak, (int)loadH[k]); animTo(top, peak * 1.15f, 0.12f);
+  const float frac = loadT ? min(1.0f, (millis() - loadT) / 1000.0f) : 0; u8g2.setClipWindow(max(0, x), max(0, y), min(128, x + w), min(64, y + h + 1));
+  for (int gx = x + w - 1 - (int)(frac * 1) % 8; gx > x; gx -= 8) u8g2.drawPixel(gx, y + h / 2);
+  int py = -1; for (int k = 0; k < loadN && k < w; k++) {
+    int v = loadH[(loadAt - 1 - k + LOAD_N * 2) % LOAD_N], hh = max(1, (int)(v / top * (h - 1) * constrain(in * 1.6f - k * 0.6f / w, 0.0f, 1.0f))), X = x + w - 1 - k, Y = y + h - hh;
+    u8g2.drawPixel(X, Y); if (py >= 0 && abs(py - Y) > 1) u8g2.drawVLine(X, min(py, Y), abs(py - Y)); py = Y;
+    for (int q = Y + 2; q < y + h; q++) if (((q + X) & 1) == 0 && (q > Y + h / 3 ? (q & 1) == 0 : true)) u8g2.drawPixel(X, q);
   }
-  // кнопки
-  springTo(sPos, sVel, (float)sIdx, 330, 24);
-  static const char* const N[4] = {"SAVE", "LIGHT", "SOUND", "MORE"};
-  const float to[4] = {vs.powerSave == 2 ? 1.0f : 0.0f, brightPct() / 100.0f, buzVol / 5.0f, 0};
-  for (int k = 0; k < 4; k++) {
-    float in = easeOutBack(constrain((millis() - shT - 90 - k * 55.0f) / 260.0f, 0.0f, 1.0f)); int x = 3 + k * 32, y = 45 + oy + (int)roundf((1 - in) * 22);
-    if (y > 63) continue;
-    animTo(sFill[k], to[k], 0.25f); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawRFrame(x, y, 26, 15, 3);
-    snprintf(b, sizeof b, k == 0 ? (vs.powerSave == 2 ? "on" : "auto") : k == 3 ? "info" : k == 2 && !buzVol ? "off" : "%d%%", k == 1 ? max(1, brightPct()) : buzVol * 20);
-    if (k == 1 || k == 2) {                                  // яскравість і гучність — повзунок; вибрана кнопка показує число
-      const char* s = k == sIdx ? b : N[k]; u8g2.drawStr(x + 13 - u8g2.getStrWidth(s) / 2, y + 7, s);
-      u8g2.drawHLine(x + 4, y + 11, 18); u8g2.drawBox(x + 4, y + 10, (int)roundf(18 * sFill[k]), 3); continue;
-    }
-    u8g2.drawStr(x + 13 - u8g2.getStrWidth(N[k]) / 2, y + 7, N[k]); u8g2.drawStr(x + 13 - u8g2.getStrWidth(b) / 2, y + 13, b);
-    int fw = (int)roundf(24 * sFill[k]); if (fw > 0) { u8g2.setDrawColor(2); u8g2.drawBox(x + 1, y + 1, fw, 13); u8g2.setDrawColor(1); }
-  }
-  if (oy < 8) { float st = min(6.0f, fabsf(sVel) * 4); u8g2.drawRFrame((int)roundf(1 + sPos * 32 - (sVel < 0 ? 0 : st)), 43 + oy, 30 + (int)st, 19, 5); }
+  if (loadN && (millis() / 250) & 1) { int Y = y + h - max(1, (int)(loadH[(loadAt - 1 + LOAD_N) % LOAD_N] / top * (h - 1))); u8g2.drawBox(x + w - 3, Y - 1, 3, 3); }
   u8g2.setMaxClipWindow();
 }
+#else
+void launcherPowerSample() {}
+static void drawLoad(int, int, int, int, float) {}
+#endif
 
-static void sheetActivate() {
+static const uint8_t* const SHEET_IC[5] = {ICON_BATTERY, ICON_SUN, ICON_SPEAKER, ICON_LED, ICON_INFO};
+static void sheetLabel(int k, char* b, size_t n) {
+  switch (k) {
+    case 0: snprintf(b, n, "Power saving: %s", vs.powerSave == 2 ? "on" : vs.powerSave == 1 ? "at 20%" : "off"); break;
+    case 1: snprintf(b, n, "Screen light: %d%%", max(1, brightPct())); break;
+    case 2: snprintf(b, n, buzVol ? "Sound: %d%%" : "Sound: off", buzVol * 20); break;
+    case 3: snprintf(b, n, ledEnabled ? "LED light: %d%%" : "LED light: off", ledPct()); break;
+    default: snprintf(b, n, "Battery details"); break;
+  }
+}
+static void drawSheet(int oy) {                              // oy — верх аркуша, 0..64
+  const PowerInfo& pi = powerInfo(); const bool chg = pi.state == PWR_CHARGING, plug = pi.state == PWR_PLUGGED; char b[40]; const uint32_t now = millis(), age = now - shT;
+  u8g2.setDrawColor(0); u8g2.drawBox(0, oy, 128, 64 - oy); u8g2.setDrawColor(1);
+  u8g2.drawHLine(0, oy, 128); u8g2.setDrawColor(0); u8g2.drawHLine(54, oy, 20); u8g2.setDrawColor(1); u8g2.drawRBox(57, oy, 14, 3, 1);      // «ручка» шторки
+  const float in = easeOutCubic(constrain((age - 60.0f) / 420.0f, 0.0f, 1.0f));
+  // споживання: велике число доганяє справжнє, поруч — остання хвилина
+  static float num = 0; const bool amps = pi.meter && !plug; const float want = amps ? fabsf(pi.mA) : (float)getBatteryPercent(); if (age < 60) num = 0; animTo(num, want, 0.16f);
+  snprintf(b, sizeof b, "%d", (int)roundf(num)); u8g2.setFont(u8g2_font_logisoso16_tn); u8g2.drawStr(3, 21 + oy, b); const int nw = u8g2.getStrWidth(b);
+  u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(6 + nw, 21 + oy, amps ? "mA" : "%");
+  if (chg && oy < 50) u8g2.drawXBM(20 + nw, 6 + oy - (int)((now / 300) & 1), 16, 16, ICON_BOLT);
+  if (pi.meter) { drawLoad(68, 6 + oy, 57, 16, in); u8g2.drawHLine(68, 23 + oy, (int)(57 * in)); } else uiBattery(78, 7 + oy, 44, 16);
+  // рядок подробиць: сторінки змінюються самі, кожна виїжджає знизу
+  if (oy < 34) {
+    static char pg[3][40]; static uint32_t pt = 0; static float tmp = 0, ram = 0, dsk = 0; if (!pt || now - pt > 700) { pt = uiStamp(); size_t tot = fsTotalCached(), heap = ESP.getHeapSize(); tmp = chipTemp(); ram = heap ? 100 - 100.0f * memFreeInternal() / heap : 0; dsk = tot ? 100.0f * fsUsedCached() / tot : 0; }
+    const uint32_t up = now / 1000; if (amps) snprintf(pg[0], 40, "%.2f W  %.2f V  %d%%", pi.volts * fabsf(pi.mA) / 1000, pi.volts, getBatteryPercent()); else snprintf(pg[0], 40, plug ? "on cable  %.2f V" : "%.2f V", pi.volts);
+    if (amps && pi.minutes >= 0) snprintf(pg[1], 40, chg ? "full in %dh%02d  used %.0f mAh" : "%dh%02d left  used %.0f mAh", pi.minutes / 60, pi.minutes % 60, pi.mAhUsed); else snprintf(pg[1], 40, "working for %uh%02u", (unsigned)(up / 3600), (unsigned)(up / 60 % 60));
+    snprintf(pg[2], 40, "%.0fC  RAM %.0f%%  disk %.0f%%", tmp, ram, dsk);
+    const uint32_t cyc = age % 9600; const int p = cyc / 3200; const float e = easeOutCubic(min(1.0f, (cyc % 3200) / 260.0f)); u8g2.setFont(u8g2_font_4x6_tf); u8g2.setClipWindow(0, max(0, 25 + oy), 128, min(64, 33 + oy));
+    if (e < 1 && age > 3200) u8g2.drawStr(3, 31 + oy - (int)(e * 8), pg[(p + 2) % 3]); u8g2.drawStr(3, 31 + oy + (int)((1 - e) * 8), pg[p]); for (int k = 0; k < 3; k++) if (k == p) u8g2.drawBox(116 + k * 4, 28 + oy, 2, 2); else u8g2.drawPixel(116 + k * 4, 29 + oy); u8g2.setMaxClipWindow();
+  }
+  // заряд смугою; щойно курсор рушив або кнопку натиснуто — на її місці назва і значення
+  if (oy < 26) {
+    static float tell = 0; animTo(tell, sTouch && now - sTouch < 1800 ? 1.0f : 0.0f, 0.22f); u8g2.setClipWindow(0, 34 + oy, 128, min(64, 42 + oy)); const int dy = (int)roundf(tell * 9);
+    if (tell < 0.98f) { static float bar = 0; animTo(bar, age > 150 ? getBatteryPercent() / 100.0f : 0, 0.12f); const int y = 36 + oy - dy, w = (int)roundf(118 * constrain(bar, 0.0f, 1.0f)); u8g2.drawRFrame(3, y - 1, 122, 6, 2); u8g2.drawBox(5, y + 1, w, 2); if (chg) { u8g2.setDrawColor(0); for (int x = 5 + (now / 60) % 8; x < 5 + w; x += 8) u8g2.drawVLine(x, y + 1, 2); u8g2.setDrawColor(1); } }
+    if (tell > 0.02f) { sheetLabel(sIdx, b, sizeof b); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(64 - u8g2.getStrWidth(b) / 2, 41 + oy + 9 - dy, b); } u8g2.setMaxClipWindow();
+  }
+  // п'ять плиток, як у верхній панелі
+  springTo(sPos, sVel, (float)sIdx, 330, 24);
+  const float to[5] = {vs.powerSave == 2 ? 1.0f : 0.0f, brightPct() / 100.0f, buzVol / 5.0f, ledPct() / 100.0f, 0}; const int H = 18;
+  for (int k = 0; k < 5; k++) {
+    float f = easeOutBack(constrain((age - 90 - k * 45.0f) / 260.0f, 0.0f, 1.0f)); if (age < 90 + k * 45u) f = 0; const int x = TILE_X[k], y = 44 + oy + (int)roundf((1 - f) * 22); if (y > 63) continue;
+    animTo(sFill[k], to[k], 0.25f); const bool level = k > 0 && k < 4; u8g2.drawRFrame(x, y, TILE_W, H, 4);
+    if (level) { const int h = (int)roundf(sFill[k] * (H - 6)); for (int q = 0; q < H - 6; q += 2) if (y + 3 + q < 64) u8g2.drawPixel(x + 19, y + 3 + q); if (h > 0) u8g2.drawBox(x + 18, y + H - 3 - h, 2, h); }      // рівень — стовпчик праворуч від значка
+    else if (sFill[k] > 0.05f) { const int h = (int)roundf(sFill[k] * (H - 2)); u8g2.drawBox(x + 1, y + H - 1 - h, TILE_W - 2, h); if (sFill[k] > 0.6f) u8g2.setDrawColor(0); }
+    if (y + 1 < 64) uiIconLive(x + (level ? 1 : 3), y + 1, SHEET_IC[k], k == sIdx); u8g2.setDrawColor(1);
+  }
+  if (oy < 6 && age > 260) { float st = min(8.0f, fabsf(sVel) * 5); const int w = TILE_W + 4 + (int)st; u8g2.drawRFrame(constrain((int)roundf(TILE_X[0] - 2 + sPos * 25 - (sVel < 0 ? 0 : st)), 0, 128 - w), 42 + oy, w, 22, 6); }
+}
+
+static void sheetActivate(bool longPress) {
+  sTouch = uiStamp();
   switch (sIdx) {
     case 0: vs.powerSave = vs.powerSave == 2 ? 1 : 2; settingsSave(); audioEvent(vs.powerSave == 2 ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
     case 1: { int p = brightPct(); p = p < 25 ? 25 : p < 50 ? 50 : p < 75 ? 75 : p < 100 ? 100 : 5; displayBrightness = 50 + (205 * p + 50) / 100; u8g2.setContrast(displayBrightness); saveSettings(); audioEvent(SND_NAV); break; }
-    case 2: buzVol = (buzVol + 1) % 6; audioSetVolume(buzVol); saveSettings(); audioEvent(SND_TOGGLE_ON); break;
-    case 3: audioEvent(SND_SELECT); navGo(MODE_BATTERY_INFO); break;
+    case 2: buzVol = longPress ? 0 : (buzVol + 1) % 6; audioSetVolume(buzVol); saveSettings(); audioEvent(SND_TOGGLE_ON); break;
+    case 3: {                                                // коротко — яскравіше по колу, утримати — вимкнути
+      if (longPress || ledPct() >= 100) { ledEnabled = false; setLed(0, 0, 0); audioEvent(SND_TOGGLE_OFF); if (ledBrightness > 250) ledBrightness = 38; }
+      else { static const uint8_t ST[5] = {13, 38, 89, 153, 255}; if (!ledEnabled) ledEnabled = true; else { int k = 0; while (k < 4 && ST[k] <= ledBrightness) k++; ledBrightness = ST[k]; } audioEvent(SND_TOGGLE_ON); }
+      saveSettings(); break; }
+    case 4: audioEvent(SND_SELECT); navGo(MODE_BATTERY_INFO); break;
   }
 }
 
@@ -435,9 +457,9 @@ void launcherMainRun() {
   } else if (shOpen) {
     int old = sIdx;
     if (keyRepeat(BTN_LEFT) && sIdx > 0) sIdx--;
-    if (keyRepeat(BTN_RIGHT) && sIdx < 3) sIdx++;
-    if (sIdx != old) audioEvent(SND_NAV);
-    if (keyPressed(BTN_A)) sheetActivate();
+    if (keyRepeat(BTN_RIGHT) && sIdx < 4) sIdx++;
+    if (sIdx != old) { audioEvent(SND_NAV); sTouch = uiStamp(); }
+    if (keyHeldMs(BTN_A) >= 600) { keyConsume(BTN_A); sheetActivate(true); } else if (keyTapped(BTN_A, 600)) sheetActivate(false);
     if (keyPressed(BTN_UP) || keyPressed(BTN_B)) { shOpen = false; audioEvent(SND_BACK); }
   } else if (topY < 2 && shY < 2 && !launchT) {
     int old = mIdx;
@@ -450,7 +472,7 @@ void launcherMainRun() {
       audioEvent(SND_NAV);
     }
     if (keyPressed(BTN_UP)) { topOpen = true; tBat = false; tLabelT = 0; audioEvent(SND_SELECT); }
-    else if (keyPressed(BTN_DOWN)) { shOpen = true; shT = millis(); sIdx = 0; sPos = 0; for (float& f : sBar) f = 0; audioEvent(SND_SELECT); }
+    else if (keyPressed(BTN_DOWN)) { shOpen = true; shT = millis(); sIdx = 0; sPos = 0; sVel = 0; sTouch = 0; for (float& f : sFill) f = 0; audioEvent(SND_SELECT); }
     else if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); if (vs.animSpeed == 3) { navGo(MAIN[mIdx].mode); return; } launchT = uiStamp(); enterT = 0; }
   }
   if (currentMode != MODE_MENU) return;
@@ -508,6 +530,9 @@ static const ListItem APPS[] = {
   {"Stopwatch", ICON_STOPWATCH, MODE_STOPWATCH, ""},
   {"Notes", ICON_TEXT, MODE_NOTES, ""},
   {"QR codes", ICON_QR, MODE_QR, "share"},
+#if HAS_PSRAM
+  {"Toys", ICON_STAR, MODE_TOYS, "just for fun"},
+#endif
   {"Dice", ICON_DICE, MODE_DICE, "coin, random"},
   {"Morse", ICON_MORSE, MODE_MORSE, "sound, LED"},
   {"Flashlight", ICON_FLASH, MODE_FLASHLIGHT, ""},

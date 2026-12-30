@@ -258,13 +258,8 @@ static void scanFiles() {
   nFiles = 0;
   if (!files) files = (GameFile*)bigCalloc(sizeof(GameFile) * AB_FILES);
   LittleFS.mkdir("/arduboy");
-  File dir = LittleFS.open("/arduboy");
-  if (!dir || !files) return;
-  for (File f = dir.openNextFile(); f && nFiles < AB_FILES; f = dir.openNextFile()) {
-    const char* n = f.name(); const char* base = strrchr(n, '/'); base = base ? base + 1 : n;
-    size_t l = strlen(base);
-    if (l > 4 && l < sizeof files[0].name && !strcasecmp(base + l - 4, ".hex")) { strcpy(files[nFiles].name, base); files[nFiles].save = false; nFiles++; }
-  }
+  if (!files) return;
+  fsList("/arduboy", [](const char* n, bool, void*) { size_t l = strlen(n); if (l > 4 && l < sizeof files[0].name && !strcasecmp(n + l - 4, ".hex")) { strcpy(files[nFiles].name, n); files[nFiles].save = false; nFiles++; } return nFiles < AB_FILES; });
   for (int i = 1; i < nFiles; i++) for (int j = i; j > 0 && strcasecmp(files[j].name, files[j - 1].name) < 0; j--) std::swap(files[j], files[j - 1]);
   for (int i = 0; i < nFiles; i++) { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[i].name); strcpy(p + strlen(p) - 4, ".eep"); files[i].save = LittleFS.exists(p); }
 }
@@ -781,7 +776,7 @@ void appArduboyRun() {
       if (LittleFS.rename(from, to)) {
         strcpy(from + strlen(from) - 4, ".eep"); strcpy(to + strlen(to) - 4, ".eep");
         if (LittleFS.exists(from)) LittleFS.rename(from, to);
-        uiToast("Renamed");
+        fsInvalidate(); uiToast("Renamed");
       } else uiToast("Rename failed");
       scanFiles();
     }

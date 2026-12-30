@@ -85,7 +85,7 @@ void appNotesRun() {
   uiListInput(notesL);
   bool fired = false; float h = nNotes ? uiHold(BTN_A, 800, fired) : 0;
   if (h > 0.25f) uiHoldShow(h, "Hold A: Delete");
-  if (fired) { LittleFS.remove(notePath(notesL.idx)); notesScan(); uiToast("Deleted", ICON_TEXT); return; }
+  if (fired) { LittleFS.remove(notePath(notesL.idx)); fsInvalidate(); notesScan(); uiToast("Deleted", ICON_TEXT); return; }
   if (keyTapped(BTN_A, 400) && nNotes) { noteOpen = notesL.idx; noteLoad(noteOpen); noteScroll = noteTarget = 0; u8g2.startTransition(1); audioEvent(SND_SELECT); return; }
   if (keyPressed(BTN_RIGHT) || (!nNotes && keyTapped(BTN_A, 400))) { noteBuf[0] = 0; noteNew = true; kbOpen("New note", noteBuf, sizeof noteBuf, KB_SMART); noteTyping = true; return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }

@@ -18,16 +18,17 @@ extern "C" {
 }
 #if HAS_PSRAM && !defined(GAMEOS_EMU)
 #include <esp_heap_caps.h>
+#include <soc/soc_memory_layout.h>
 #endif
 
-bool editorOpen(const char* p, bool create); bool editorRun();
+bool editorOpen(const char* p, bool create); bool editorRun(); bool luaLint(lua_State* L, char* out, size_t n);      // lua_check.cpp
 float chipTemp();
 
 // ═══════════ Файл програми ═══════════════════════════════════════════════════
 enum Perm : uint8_t { P_PINS = 1, P_SENSORS = 2, P_FILES = 4, P_NET = 8, P_BACK = 16, P_SYS = 32 }; static const int NPERM = 6;
 static const char* const PERM_KEY[NPERM] = {"pins", "sensors", "files", "net", "background", "system"};
 static const char* const PERM_NAME[NPERM] = {"EXP pins, LED", "Sensors", "Files", "Wi-Fi, internet", "Background", "Commands"};
-struct App { char file[FS_NAME]; char name[25]; uint8_t icon[32]; uint8_t want; uint8_t allow; bool asked, hasIcon; };
+struct App { char file[FS_NAME]; char name[25]; uint8_t icon[32]; uint8_t want; uint8_t allow; bool asked, hasIcon, ready; };      // ready — шапку вже прочитано
 static const int MAX_APPS = HAS_PSRAM ? 40 : 16;
 static App* app = nullptr; static int nApps = 0;
 static const uint8_t DEF_ICON[32] = {0xF8,0x1F,0x04,0x20,0x02,0x40,0x12,0x40,0x22,0x40,0x42,0x40,0x82,0x40,0x42,0x40,0x22,0x40,0x12,0x40,0x02,0x5E,0x02,0x40,0x02,0x40,0x04,0x20,0xF8,0x1F,0x00,0x00};
@@ -37,10 +38,12 @@ static char* trim(char* s) { while (*s == ' ' || *s == '\t') s++; char* e = s + 
 
 // Шапка: --[[ GameOS app … ]]  з рядками «ключ = значення» та іконкою 16 рядків «#..#»
 static void readHeader(File& f, App& a) {
-  char ln[96]; int row = -1; memcpy(a.icon, DEF_ICON, 32); a.want = 0; a.hasIcon = false;
+  char ln[96]; int row = -1; a.ready = true; memcpy(a.icon, DEF_ICON, 32); a.want = 0; a.hasIcon = false;
   strlcpy(a.name, a.file, sizeof a.name); if (char* d = strrchr(a.name, '.')) *d = 0;
-  for (int k = 0; k < 40 && f.available(); k++) {
-    size_t n = f.readBytesUntil('\n', ln, sizeof ln - 1); ln[n] = 0; char* s = trim(ln);
+  char* all = (char*)bigAlloc(1501); if (!all) return; struct Fr { char* p; ~Fr() { free(p); } } fr{all}; all[f.read((uint8_t*)all, 1500)] = 0;      // одним читанням: побайтово це десятки мс
+  const char* q = all;
+  for (int k = 0; k < 40 && *q; k++) {
+    size_t n = strcspn(q, "\n"); size_t m = min(n, sizeof ln - 1); memcpy(ln, q, m); ln[m] = 0; q += n + (q[n] ? 1 : 0); char* s = trim(ln);
     if (!k && strncmp(s, "--[[", 4)) return;                   // шапки немає — програма без дозволів, назва з файлу
     if (strstr(s, "]]")) break;
     if (row >= 0 && row < 16) {
@@ -61,29 +64,41 @@ static void permsSave() {
   File f = LittleFS.open("/apps/.perms", "w"); if (!f) return;
   for (int i = 0; i < nApps; i++) if (app[i].asked) f.printf("%u %s\n", app[i].allow, app[i].file);
 }
+static uint32_t appsGen = 0;
+static void needHeader(App& a) { if (a.ready) return; char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s", a.file); File f = LittleFS.open(p); if (f) readHeader(f, a); else a.ready = true; }
+static void headersStep() { for (int i = 0; i < nApps; i++) if (!app[i].ready) { needHeader(app[i]); return; } }      // по одній за кадр: список відкривається миттєво
 static void scanApps() {
-  if (!app) app = (App*)calloc(MAX_APPS, sizeof(App)); nApps = 0; if (!app) return;
-  LittleFS.mkdir("/apps"); File d = LittleFS.open("/apps");
-  for (File f = d.openNextFile(); f && nApps < MAX_APPS; f = d.openNextFile()) {
-    const char* b = strrchr(f.name(), '/'); b = b ? b + 1 : f.name(); if (f.isDirectory() || !isApp(b) || strlen(b) >= FS_NAME) continue;
-    App& a = app[nApps++]; memset(&a, 0, sizeof a); strlcpy(a.file, b, sizeof a.file); readHeader(f, a);
-  }
-  for (int i = 1; i < nApps; i++) { App t = app[i]; int j = i; while (j && strcasecmp(app[j - 1].name, t.name) > 0) { app[j] = app[j - 1]; j--; } app[j] = t; }
+  if (!app) app = (App*)bigCalloc(MAX_APPS * sizeof(App)); if (!app) return;
+  if (appsGen == fsGen) return; appsGen = fsGen;              // на диску нічого не змінилось
+  static App* old; static int nOld; old = (App*)bigAlloc(MAX_APPS * sizeof(App)); nOld = old ? nApps : 0; if (old) memcpy(old, app, nOld * sizeof(App)); nApps = 0;
+  if (!LittleFS.exists("/apps")) LittleFS.mkdir("/apps");
+  fsList("/apps", [](const char* b, bool dir, void*) {
+    if (dir || !isApp(b) || strlen(b) >= FS_NAME) return true; App& a = app[nApps++]; memset(&a, 0, sizeof a);
+    for (int i = 0; i < nOld; i++) if (!strcmp(old[i].file, b)) { a = old[i]; a.ready = false; a.asked = false; a.allow = 0; return nApps < MAX_APPS; }      // доки не перечитали — стара назва й іконка
+    strlcpy(a.file, b, sizeof a.file); memcpy(a.icon, DEF_ICON, 32); strlcpy(a.name, b, sizeof a.name); if (char* d = strrchr(a.name, '.')) *d = 0; return nApps < MAX_APPS; });
+  free(old); old = nullptr;
+  for (int i = 1; i < nApps; i++) { App t = app[i]; int j = i; while (j && strcasecmp(app[j - 1].file, t.file) > 0) { app[j] = app[j - 1]; j--; } app[j] = t; }
   permsLoad();
 }
 
 // ═══════════ Запущені програми ═══════════════════════════════════════════════
 static const size_t MEM_MAX = HAS_PSRAM ? 512 * 1024 : 40 * 1024;
-struct Run { lua_State* L; char file[FS_NAME]; char name[25]; uint8_t allow; size_t mem; uint32_t t0, bgT; bool back; char err[96]; };
+struct Run { lua_State* L; char file[FS_NAME]; char name[25]; uint8_t allow; size_t mem; int fast; uint32_t t0, bgT; bool back; char err[HAS_PSRAM ? 240 : 96]; };
 static Run runs[3]; static Run* cur = nullptr; static Run* front = nullptr;     // cur — чий код виконується зараз
 static bool drawing = false, wantExit = false; static uint32_t callT = 0;
 
 static void* luaMem(void* ud, void* p, size_t old, size_t n) {
   Run* r = (Run*)ud; if (!p) old = 0;
+#if HAS_PSRAM && !defined(GAMEOS_EMU)
+  const bool wasFast = p && esp_ptr_internal(p); if (!n) { if (wasFast) r->fast -= old; free(p); r->mem -= old; return nullptr; }
+#else
   if (!n) { free(p); r->mem -= old; return nullptr; }
+#endif
   if (n > old && r->mem + n - old > MEM_MAX) return nullptr;
 #if HAS_PSRAM && !defined(GAMEOS_EMU)
-  void* q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // Дрібне — у швидкій внутрішній пам'яті, доки її вдосталь: звертання до PSRAM у рази повільніше
+  void* q = n <= 512 && r->fast < 56 * 1024 && ESP.getFreeHeap() > 70000 ? heap_caps_realloc(p, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : nullptr;
+  if (q) r->fast += (int)n - (wasFast ? (int)old : 0); else { q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (q && wasFast) r->fast -= old; }
 #else
   void* q = realloc(p, n);
 #endif
@@ -116,30 +131,66 @@ static void need(lua_State* L, uint8_t p) { if (testing) return; if (!(cur->allo
 
 // ── Функції для програм ─────────────────────────────────────────────────────
 #define I(n) ((int)luaL_checknumber(L, n))
+#undef F      // Arduino так позначає рядки у флеші
 #define F(n) ((float)luaL_checknumber(L, n))
 #define FN(name) static int name(lua_State* L)
 static void needDraw(lua_State* L) { if (!drawing) luaL_error(L, "drawing works only inside draw()"); }
-FN(l_cls) { needDraw(L); u8g2.clearBuffer(); return 0; }
-FN(l_color) { needDraw(L); u8g2.setDrawColor(constrain(I(1), 0, 2)); return 0; }
+// Перевірка вигляду під час тесту: що за край, що налазить одне на одне. Це бачать і ті ШІ, що не розуміють картинок
+struct TBox { int16_t x, y, w, h; char s[16]; }; static TBox tb[24]; static int nTb = 0, looksN = 0; static char looks[120] = "";
+static void tHide(int x, int y, int w, int h) { for (int i = 0; i < nTb;) if (tb[i].x >= x - 2 && tb[i].y >= y - 2 && tb[i].x + tb[i].w <= x + w + 2 && tb[i].y + tb[i].h <= y + h + 2) tb[i] = tb[--nTb]; else i++; }
+static void tText(int x, int y, int w, int h, const char* s) {
+  if (!testing || !*s || nTb >= 24) return; char m[120] = "";
+  if (x + w > 129) snprintf(m, sizeof m, "text \"%.24s\" is cut off on the right: it is %d px wide", s, w); else if (y < -1 || y + h > 66) snprintf(m, sizeof m, "text \"%.24s\" at y %d is outside the screen", s, y);
+  for (int i = 0; i < nTb && !m[0]; i++) if (min(x + w, tb[i].x + tb[i].w) - max(x, (int)tb[i].x) > 3 && min(y + h, tb[i].y + tb[i].h) - max(y, (int)tb[i].y) > 3 && strncmp(tb[i].s, s, 15)) snprintf(m, sizeof m, "text \"%.20s\" (y %d) overlaps text \"%s\" (y %d)", s, y, tb[i].s, tb[i].y);
+  if (m[0]) { looksN++; if (!looks[0]) strcpy(looks, m); }
+  TBox& t = tb[nTb++]; t.x = x; t.y = y; t.w = w; t.h = h; strlcpy(t.s, s, sizeof t.s);
+}
+static uint8_t inkCol = 1;
+FN(l_cls) { needDraw(L); u8g2.clearBuffer(); nTb = 0; return 0; }
+FN(l_color) { needDraw(L); u8g2.setDrawColor(inkCol = lua_isboolean(L, 1) ? lua_toboolean(L, 1) : constrain(I(1), 0, 2)); return 0; }
 FN(l_pixel) { needDraw(L); u8g2.drawPixel(I(1), I(2)); return 0; }
 FN(l_line) { needDraw(L); u8g2.drawLine(I(1), I(2), I(3), I(4)); return 0; }
-FN(l_box) { needDraw(L); int w = I(3), h = I(4), r = luaL_optnumber(L, 5, 0); if (w <= 0 || h <= 0) return 0; if (r > 0 && w > 2 * r + 1 && h > 2 * r + 1) u8g2.drawRBox(I(1), I(2), w, h, r); else u8g2.drawBox(I(1), I(2), w, h); return 0; }
-FN(l_frame) { needDraw(L); int w = I(3), h = I(4), r = luaL_optnumber(L, 5, 0); if (w <= 0 || h <= 0) return 0; if (r > 0 && w > 2 * r + 1 && h > 2 * r + 1) u8g2.drawRFrame(I(1), I(2), w, h, r); else u8g2.drawFrame(I(1), I(2), w, h); return 0; }
+static int rad(lua_State* L) { return lua_isboolean(L, 5) ? 0 : (int)luaL_optnumber(L, 5, 0); }      // box(…, true) — звичка з circle()
+FN(l_box) { needDraw(L); int w = I(3), h = I(4), r = rad(L); if (w <= 0 || h <= 0) return 0; if (testing && !inkCol) tHide(I(1), I(2), w, h); if (r > 0 && w > 2 * r + 1 && h > 2 * r + 1) u8g2.drawRBox(I(1), I(2), w, h, r); else u8g2.drawBox(I(1), I(2), w, h); return 0; }
+FN(l_frame) { needDraw(L); int w = I(3), h = I(4), r = rad(L); if (w <= 0 || h <= 0) return 0; if (r > 0 && w > 2 * r + 1 && h > 2 * r + 1) u8g2.drawRFrame(I(1), I(2), w, h, r); else u8g2.drawFrame(I(1), I(2), w, h); return 0; }
 FN(l_circle) { needDraw(L); int r = constrain(I(3), 0, 64); if (lua_toboolean(L, 4)) u8g2.drawDisc(I(1), I(2), r); else u8g2.drawCircle(I(1), I(2), r); return 0; }
 static uint8_t fnt = 1;
 static int setFnt() { u8g2.setFont(fnt == 0 ? u8g2_font_4x6_tf : fnt == 2 ? u8g2_font_ncenB12_tf : UI_FONT); return fnt == 0 ? 6 : fnt == 2 ? 13 : 9; }   // висота рядка
 FN(l_font) { static const char* const N[] = {"small", "normal", "big", nullptr}; fnt = luaL_checkoption(L, 1, "normal", N); return 0; }
-FN(l_text) { needDraw(L); int h = setFnt(), x = I(1); uiTextFit(x, I(2) + h - 1, luaL_checkstring(L, 3), max(4, 128 - max(0, x))); return 0; }      // y — верх тексту; зайве скорочується
-FN(l_center) { needDraw(L); int h = setFnt(); uiCenterFit(64, I(1) + h - 1, luaL_checkstring(L, 2), 126); return 0; }
+FN(l_text) { needDraw(L); if (lua_type(L, 1) == LUA_TSTRING && !lua_isnumber(L, 1)) { lua_pushvalue(L, 1); lua_remove(L, 1); }      // text("Hi", x, y) теж зрозуміло
+  int h = setFnt(), x = I(1); if (testing) { const char* s = luaL_checkstring(L, 3); tText(x, I(2), uiUTF8Width(s), h, s); } uiTextFit(x, I(2) + h - 1, luaL_checkstring(L, 3), max(4, 128 - max(0, x))); return 0; }      // y — верх тексту; зайве скорочується
+FN(l_center) { needDraw(L); if (lua_type(L, 1) == LUA_TSTRING && !lua_isnumber(L, 1)) { lua_pushvalue(L, 1); lua_remove(L, 1); }
+  int h = setFnt(); if (testing) { const char* s = luaL_checkstring(L, 2); int w = uiUTF8Width(s); tText(64 - w / 2, I(1), w, h, s); } uiCenterFit(64, I(1) + h - 1, luaL_checkstring(L, 2), 126); return 0; }
 FN(l_width) { setFnt(); lua_pushinteger(L, uiUTF8Width(luaL_checkstring(L, 1))); return 1; }
-FN(l_header) { needDraw(L); uiHeader(luaL_checkstring(L, 1)); return 0; }
+FN(l_header) { needDraw(L); if (testing) { setFnt(); tText(1, 0, 60, 10, luaL_checkstring(L, 1)); } uiHeader(luaL_checkstring(L, 1)); return 0; }
 FN(l_bar) { needDraw(L); uiBar(I(1), I(2), I(3), I(4), constrain(F(5), 0.0f, 1.0f)); return 0; }
 FN(l_sprite) {                                                 // sprite(x, y, "##..|#..#", [масштаб])
   needDraw(L); int x0 = I(1), y = I(2), k = constrain((int)luaL_optnumber(L, 4, 1), 1, 8), x = x0;
   for (const char* s = luaL_checkstring(L, 3); *s; s++) { if (*s == '|' || *s == '\n') { y += k; x = x0; continue; } if (*s != '.' && *s != ' ') { if (k == 1) u8g2.drawPixel(x, y); else u8g2.drawBox(x, y, k, k); } x += k; }
   return 0;
 }
-static uint8_t keyOf(lua_State* L) { static const char* const N[] = {"up", "down", "left", "right", "a", "b", nullptr}; static const uint8_t P[] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}; return P[luaL_checkoption(L, 1, nullptr, N)]; }
+FN(l_tri) { needDraw(L); u8g2.drawTriangle(I(1), I(2), I(3), I(4), I(5), I(6)); return 0; }
+FN(l_disc) { needDraw(L); u8g2.drawDisc(I(1), I(2), constrain(I(3), 0, 64)); return 0; }
+// Дрібна математика ігор: моделі часто вигадують ці функції, а писати їх щоразу — зайвий код
+FN(l_clamp) { lua_Number v = luaL_checknumber(L, 1), a = luaL_checknumber(L, 2), b = luaL_checknumber(L, 3); lua_pushnumber(L, v < a ? a : v > b ? b : v); return 1; }
+FN(l_round) { lua_pushinteger(L, lroundf(F(1))); return 1; }
+FN(l_sign) { float v = F(1); lua_pushinteger(L, v > 0 ? 1 : v < 0 ? -1 : 0); return 1; }
+FN(l_lerp) { float a = F(1), b = F(2); lua_pushnumber(L, a + (b - a) * F(3)); return 1; }
+FN(l_dist) { float x = F(1) - F(3), y = F(2) - F(4); lua_pushnumber(L, sqrtf(x * x + y * y)); return 1; }
+FN(l_hit) { lua_pushboolean(L, F(1) < F(5) + F(7) && F(5) < F(1) + F(3) && F(2) < F(6) + F(8) && F(6) < F(2) + F(4)); return 1; }      // чи торкаються прямокутники x,y,w,h і x,y,w,h
+// image(x, y, "cat") — малюнок із /images (.vxi до 128×64): його може намалювати ШІ
+struct Img { char n[32]; uint8_t w, h; uint8_t* d; uint32_t t; }; static Img imgs[4];
+static void imgsFree() { for (Img& i : imgs) { free(i.d); i = Img(); } }
+FN(l_image) { needDraw(L); if (lua_type(L, 1) == LUA_TSTRING && !lua_isnumber(L, 1)) { lua_pushvalue(L, 1); lua_remove(L, 1); }
+  int x = I(1), y = I(2); const char* n = luaL_checkstring(L, 3); luaL_argcheck(L, strlen(n) < 32 && !strpbrk(n, "/\\"), 3, "a name from /images"); Img* s = &imgs[0];
+  for (Img& i : imgs) { if (i.n[0] && !strcmp(i.n, n)) { s = &i; break; } if (i.t < s->t) s = &i; }
+  if (strcmp(s->n, n)) { free(s->d); *s = Img(); strlcpy(s->n, n, sizeof s->n); char p[FS_PATH]; snprintf(p, sizeof p, "/images/%s%s", n, strchr(n, '.') ? "" : ".vxi"); File f = LittleFS.open(p); uint8_t h[8]; if (f && f.read(h, 8) == 8 && !memcmp(h, "VXI1", 4) && !h[5] && !h[7] && h[4] <= 128 && h[6] <= 64) { size_t z = (h[4] + 7) / 8 * h[6]; s->d = (uint8_t*)bigAlloc(z); if (s->d && f.read(s->d, z) == z) { s->w = h[4]; s->h = h[6]; } } }
+  s->t = millis(); lua_pushboolean(L, s->w); if (!s->w) return 1; const int st = (s->w + 7) / 8;
+  for (int r = 0; r < s->h; r++) if (y + r >= 0 && y + r < 64) for (int c = 0; c < s->w; c++) if (s->d[r * st + (c >> 3)] >> (c & 7) & 1 && x + c >= 0 && x + c < 128) u8g2.drawPixel(x + c, y + r);
+  return 1; }
+static uint8_t keyOf(lua_State* L) {
+  static const struct { const char* n; uint8_t p; } K[] = {{"up", BTN_UP}, {"down", BTN_DOWN}, {"left", BTN_LEFT}, {"right", BTN_RIGHT}, {"a", BTN_A}, {"b", BTN_B}, {"ok", BTN_A}, {"enter", BTN_A}, {"space", BTN_A}, {"back", BTN_B}, {"esc", BTN_B}};
+  const char* s = luaL_checkstring(L, 1); for (auto& k : K) if (!strcasecmp(k.n, s)) return k.p; return luaL_error(L, "unknown button '%s': use up, down, left, right, a, b", s); }
 static bool tBit(uint8_t set, uint8_t pin) { static const uint8_t P[] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}; for (int i = 0; i < 6; i++) if (P[i] == pin) return set >> i & 1; return false; }
 FN(l_key) { uint8_t k = keyOf(L); if (testing) { lua_pushboolean(L, tBit(tKeys, k)); return 1; } lua_pushboolean(L, cur == front && keyDown(k)); return 1; }
 FN(l_pressed) { uint8_t k = keyOf(L); if (testing) { lua_pushboolean(L, tBit(tKeys & ~tPrev, k)); return 1; } lua_pushboolean(L, cur == front && keyPressed(k)); return 1; }
@@ -206,14 +257,16 @@ FN(l_online) { lua_pushboolean(L, netState() == NET_CONNECTED); return 1; }
 #undef I
 #undef F
 
-static const luaL_Reg API[] = {{"cls", l_cls}, {"clear", l_cls}, {"color", l_color}, {"pixel", l_pixel}, {"line", l_line}, {"box", l_box}, {"frame", l_frame}, {"circle", l_circle}, {"font", l_font},
+static const luaL_Reg API[] = {{"triangle", l_tri}, {"clamp", l_clamp}, {"round", l_round}, {"sign", l_sign}, {"lerp", l_lerp}, {"dist", l_dist}, {"hit", l_hit}, {"image", l_image},
+  {"rect", l_frame}, {"rectfill", l_box}, {"fill", l_box}, {"disc", l_disc}, {"btn", l_key}, {"btnp", l_pressed}, {"beep", l_tone},      // назви з інших консолей
+  {"cls", l_cls}, {"clear", l_cls}, {"color", l_color}, {"pixel", l_pixel}, {"line", l_line}, {"box", l_box}, {"frame", l_frame}, {"circle", l_circle}, {"font", l_font},
   {"text", l_text}, {"center", l_center}, {"width", l_width}, {"header", l_header}, {"bar", l_bar}, {"sprite", l_sprite}, {"key", l_key}, {"pressed", l_pressed}, {"repeated", l_repeat},
   {"tone", l_tone}, {"play", l_play}, {"millis", l_millis}, {"clock", l_clock}, {"exit", l_exit}, {"toast", l_toast}, {"burst", l_burst}, {"pop", l_pop}, {"shake", l_shake},
   {"pin_write", l_pwrite}, {"pin_read", l_pread}, {"pin_analog", l_analog}, {"led", l_led}, {"battery", l_battery}, {"temperature", l_temp}, {"tilt", l_tilt}, {"save", l_save}, {"load_data", l_load},
   {"file_read", l_fread}, {"file_write", l_fwrite}, {"file_delete", l_fdel}, {"file_list", l_flist}, {"http_get", l_get}, {"http_answer", l_answer}, {"http_post", l_post}, {"wifi", l_wifi}, {"wifi_scan", l_wscan}, {"wifi_networks", l_wlist}, {"shell", l_shell}, {"online", l_online}, {nullptr, nullptr}};
 
 // ── Запуск і зупинка ────────────────────────────────────────────────────────
-static void appStop(Run* r) { if (!r->L) return; lua_State* L = r->L; lua_close(L); r->L = nullptr; bool any = false; for (Run& x : runs) any |= x.L && (x.allow & P_PINS); if (!any) pinsFree(); any = false; for (Run& x : runs) any |= x.L != nullptr; if (!any && imuSt) { if (imuSt == 1) imuEnd(); imuSt = 0; } if (front == r) front = nullptr; }
+static void appStop(Run* r) { if (!r->L) return; lua_State* L = r->L; lua_close(L); r->L = nullptr; bool any = false; for (Run& x : runs) any |= x.L && (x.allow & P_PINS); if (!any) pinsFree(); any = false; for (Run& x : runs) any |= x.L != nullptr; if (!any) imgsFree(); if (!any && imuSt) { if (imuSt == 1) imuEnd(); imuSt = 0; } if (front == r) front = nullptr; }
 static Run* findRun(const char* file) { for (Run& r : runs) if (r.L && !strcmp(r.file, file)) return &r; return nullptr; }
 struct Rd { File* f; char b[256]; const char* mem = nullptr; size_t left = 0; };       // код із файлу або просто з пам'яті
 static const char* reader(lua_State*, void* ud, size_t* n) { Rd* r = (Rd*)ud; if (r->mem) { *n = r->left; r->left = 0; return *n ? r->mem : nullptr; } *n = r->f->read((uint8_t*)r->b, sizeof r->b); return *n ? r->b : nullptr; }
@@ -223,8 +276,13 @@ static int setup(lua_State* L) {                              // бібліот�
   for (const luaL_Reg& l : LIBS) { luaL_requiref(L, l.name, l.func, 1); lua_pop(L, 1); }
   for (const char* g : {"dofile", "loadfile"}) { lua_pushnil(L); lua_setglobal(L, g); }                     // диск — лише через file_*
   for (const luaL_Reg* f = API; f->name; f++) lua_register(L, f->name, f->func);
+  lua_getglobal(L, "math"); for (const luaL_Reg& m : {luaL_Reg{"clamp", l_clamp}, luaL_Reg{"round", l_round}, luaL_Reg{"sign", l_sign}}) { lua_pushcfunction(L, m.func); lua_setfield(L, -2, m.name); } lua_pop(L, 1);
+  lua_gc(L, LUA_GCINC, 160, 200, 11);                       // прибирання пам'яті дрібними порціями: без ривків посеред гри
   lua_pushinteger(L, 128); lua_setglobal(L, "W"); lua_pushinteger(L, 64); lua_setglobal(L, "H");
   if (lua_load(L, reader, rd, "=line", "t") != LUA_OK) return lua_error(L);
+#if HAS_PSRAM
+  if (testing) { static char bad[240]; if (!luaLint(L, bad, sizeof bad)) return luaL_error(L, "%s", bad); }
+#endif
   lua_call(L, 0, 0); return 0;
 }
 static Run errRun;                                             // помилка запуску показується так само, як і помилка під час роботи
@@ -235,37 +293,40 @@ static bool appStart(const App& a) {
   if (!r) { uiToast("Stop another app first"); return false; }
   memset(r, 0, sizeof *r); strlcpy(r->file, a.file, sizeof r->file); strlcpy(r->name, a.name, sizeof r->name); r->allow = a.allow & a.want; r->t0 = millis();
   lua_State* L = lua_newstate(luaMem, r); if (!L) { uiToast("Out of memory"); return false; }
-  r->L = L; char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s", a.file); File f = LittleFS.open(p); Rd rd; rd.f = &f;
-  arm(r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &rd); bool ok = f && finish(r, lua_pcall(L, 1, 0, 0)); if (!f) { cur = nullptr; strcpy(r->err, "cannot open the file"); } else f.close(); lua_settop(L, 0);
+  r->L = L; char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s", a.file); File f = LittleFS.open(p); Rd rd; rd.f = &f; char* all = nullptr;
+  if (f) { size_t n = f.size(); if (n && n < 200000 && (all = (char*)bigAlloc(n + 1))) { rd.left = f.read((uint8_t*)all, n); rd.mem = all; } }      // одним читанням, а не по 256 байт
+  arm(r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &rd); bool ok = f && finish(r, lua_pcall(L, 1, 0, 0)); if (!f) { cur = nullptr; strcpy(r->err, "cannot open the file"); } else f.close(); free(all); lua_settop(L, 0);
   if (ok) ok = call(r, "init");
   if (!ok) { errRun = *r; errRun.L = nullptr; appStop(r); return false; }
   front = r; wantExit = false; gFxClear(); fnt = 1; return true;
 }
 
 // ── Перевірка програми, яку написав ШІ ──────────────────────────────────────
-// Працює прямо на екрані: 8 секунд часу програми, кнопки натискає сама приставка, а мережа, файли, піни й звук — несправжні.
+// Працює прямо на екрані: 16 секунд часу програми (випадкові кнопки, потім ніхто не грає, потім лише A), кнопки натискає сама приставка, а мережа, файли, піни й звук — несправжні.
 // Помилка — у err; у shots два кадри (по 1 КБ), щоб ШІ побачив, що вийшло. B — перервати (вважаємо, що все гаразд).
-bool luaAppTest(const char* code, char* err, size_t en, uint8_t* shots) {
+bool luaAppTest(const char* code, char* err, size_t en, uint8_t* shots, char* warn, size_t wn) {      // warn — зауваження до вигляду, програма при цьому робоча
   static Run r; memset(&r, 0, sizeof r); strcpy(r.file, "test"); r.allow = 0xFF; r.t0 = millis(); err[0] = 0;
   lua_State* L = lua_newstate(luaMem, &r); if (!L) return true; r.L = L;
-  Rd rd; rd.f = nullptr; rd.mem = code; rd.left = strlen(code);
+  Rd rd; rd.f = nullptr; rd.mem = code; rd.left = strlen(code); nTb = looksN = 0; looks[0] = 0; warn[0] = 0;
   Run* was = front; front = &r; testing = true; tKeys = tPrev = 0; tNow = 0; wantExit = false; fnt = 1; gFxClear(); memset(shots, 0, 2048);
   arm(&r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &rd); bool ok = finish(&r, lua_pcall(L, 1, 0, 0)), stop = false; lua_settop(L, 0); if (ok) ok = call(&r, "init");
   if (ok && !hasFn(&r, "draw")) { ok = false; strcpy(r.err, "there is no function draw()"); }
-  const int N = 240; const float dt = 1 / 30.0f; int lit = 0, early = -1; uint8_t held = 0;
+  const int N = 480; const float dt = 1 / 30.0f; int lit = 0, early = -1; uint8_t held = 0;
   for (int k = 0; ok && !stop && k < N + 18; k++) {
     esp_task_wdt_reset(); tPrev = tKeys; tNow = (uint32_t)(k * 1000L / 30);
     if (k >= N) tKeys = k % 6 < 3 ? 1 << 5 : 0;                                              // наприкінці — B: програма має завершитись
+    else if (k >= 360) tKeys = k % 12 < 4 ? 1 << 4 : 0;                                      // лише A: меню, «ще раз», постріли
+    else if (k >= 240) tKeys = 0;                                                            // ніхто не грає: чи не ламається програна гра
     else { if (k % 14 == 0) { static const uint8_t M[] = {1 << 4, 1 << 2, 1 << 3, 1, 2, 1 << 3 | 1 << 4, 1 << 2 | 1 << 4, 0}; held = M[random(8)]; } tKeys = k % 14 < 10 ? held : 0; }
     ok = call(&r, "update", dt); if (!ok) break;
-    u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); fnt = 1; drawing = true; ok = call(&r, "draw", dt); drawing = false; u8g2.setDrawColor(1); u8g2.setFontMode(1); u8g2.setMaxClipWindow(); if (!ok) break;
+    u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); fnt = 1; inkCol = 1; nTb = 0; drawing = true; ok = call(&r, "draw", dt); drawing = false; u8g2.setDrawColor(1); u8g2.setFontMode(1); u8g2.setMaxClipWindow(); if (!ok) break;
     gFxDraw(dt);
     if (k == 70 || k == 190) { uint8_t* o = shots + (k == 70 ? 0 : 1024); memcpy(o, u8g2.getBufferPtr(), 1024); for (int i = 0; i < 1024; i++) lit += o[i] != 0; }
     if (wantExit) { if (k < N) early = k; break; }
-    if (k & 1) continue;                                                                     // показуємо кожен другий кадр: перевірка йде швидше за гру
+    if (k & 3) continue;                                                                     // показуємо кожен четвертий кадр: перевірка йде швидше за гру
     int y = 53 + max(0, 6 - k); u8g2.setDrawColor(0); u8g2.drawBox(0, y - 1, 128, 65 - y); u8g2.setDrawColor(1); u8g2.drawRBox(0, y, 128, 11, 2); u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_4x6_tf);
     u8g2.drawStr(4, y + 8, (k / 24) & 1 ? "AI is testing the app.." : "AI is testing the app."); u8g2.drawFrame(98, y + 3, 26, 5); u8g2.drawBox(99, y + 4, min(24, 24 * k / N), 3); u8g2.setDrawColor(1); u8g2.sendBuffer();
-    static uint32_t shownT; uint32_t d = millis() - shownT; if (d < 20) delay(20 - d); shownT = millis();                 // 8 секунд гри за ~2,5 с: видно, що перевірка робить
+    static uint32_t shownT; uint32_t d = millis() - shownT; if (d < 20) delay(20 - d); shownT = millis();                 // 16 секунд гри за ~2,5 с: видно, що перевірка робить
     if (digitalRead(BTN_B) == LOW) stop = true;
   }
   if (ok && !stop) {
@@ -273,8 +334,22 @@ bool luaAppTest(const char* code, char* err, size_t en, uint8_t* shots) {
     else if (!wantExit) { ok = false; strcpy(r.err, "pressing B does not call exit()"); }
     else if (!lit) { ok = false; strcpy(r.err, "the screen stays empty"); }
   }
-  if (!ok) { strlcpy(err, r.err, en); Serial.printf("[ai] test: %s\n", err); }
+  if (!ok) { strlcpy(err, r.err, en); Serial.printf("[ai] test: %s\n", err); } else if (looksN > 12) strlcpy(warn, looks, wn);
   lua_close(L); r.L = nullptr; testing = false; tKeys = tPrev = 0; wantExit = false; front = was; gFxClear(); u8g2.setDrawColor(1); u8g2.clearBuffer(); return ok;
+}
+
+// Малюнок кодом: ті самі функції (box, circle, sprite, text…), але результат — картинка. Якщо в коді є T (0…1), виходить анімація з n кадрів
+int luaRender(const char* code, uint8_t* out, int maxFrames, char* err, size_t en) {      // кількість кадрів по 1 КБ (буфер екрана) або 0 і причина
+  static Run r; err[0] = 0; bool anim = false; for (const char* p = code; (p = strchr(p, 'T')); p++) if ((p == code || (!isalnum((uint8_t)p[-1]) && p[-1] != '_' && p[-1] != '.')) && !isalnum((uint8_t)p[1]) && p[1] != '_') { anim = true; break; }
+  const int n = anim ? maxFrames : 1; Run* was = front; testing = true; int lit = 0, k = 0; bool ok = true;
+  for (; ok && k < n; k++) {
+    esp_task_wdt_reset(); memset(&r, 0, sizeof r); strcpy(r.file, "draw"); r.allow = 0; front = &r; lua_State* L = lua_newstate(luaMem, &r); if (!L) { strlcpy(err, "out of memory", en); ok = false; break; } r.L = L;
+    Rd rd; rd.f = nullptr; rd.mem = code; rd.left = strlen(code); u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); fnt = 1; nTb = 0; drawing = true; tNow = k * 80;
+    lua_pushnumber(L, (float)k / n); lua_setglobal(L, "T"); arm(&r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &rd); ok = finish(&r, lua_pcall(L, 1, 0, 0)); lua_settop(L, 0);
+    if (ok && hasFn(&r, "draw")) ok = call(&r, "draw", (float)k / n);
+    drawing = false; u8g2.setDrawColor(1); if (!ok) strlcpy(err, r.err, en); lua_close(L); memcpy(out + k * 1024, u8g2.getBufferPtr(), 1024); for (int i = 0; i < 1024; i++) lit += out[k * 1024 + i] != 0;
+  }
+  testing = false; front = was; imgsFree(); u8g2.clearBuffer(); if (ok && !lit) { strlcpy(err, "the picture is empty", en); ok = false; } return ok ? n : 0;
 }
 
 // Програми у фоні: функція background(dt) до 10 разів на секунду
@@ -319,7 +394,7 @@ static bool makeApp(const char* name, int t, char* file, size_t cap) {
   f.print("--[[ GameOS app\n"); f.printf(T_CODE[t], base); f.close(); fsInvalidate(); return true;
 }
 static void launch(int i) {
-  App& a = app[i]; sel = i;
+  App& a = app[i]; sel = i; needHeader(a);
   if (a.want && !a.asked) { scr = S_ASK; firstAsk = true; a.allow = a.want; pl = UiList(); for (float& k : knob) k = -1; u8g2.startTransition(1); return; }
   if (appStart(a)) { scr = S_LIST; u8g2.startTransition(1); keyConsumeAll(); audioEvent(SND_SELECT); } else if (errRun.err[0]) { scr = S_ERR; audioEvent(SND_ERROR); }
 }
@@ -384,13 +459,13 @@ void appLuaRun() {
     default: break;
   }
   // список: програми, останній рядок — «New app»
-  l.count = nApps + 1; l.top = 12; l.rowH = 17; l.visible = 3; l.wrap = true; bool onApp = l.idx < nApps; static UiMenuItem mi[5]; static uint8_t act[5]; static int nm = 0;
+  headersStep(); l.count = nApps + 1; l.top = 12; l.rowH = 17; l.visible = 3; l.wrap = true; bool onApp = l.idx < nApps; static UiMenuItem mi[7]; static uint8_t act[7]; static int nm = 0;
   if (!uiMenuActive()) {
     uiListInput(l); onApp = l.idx < nApps; bool fired = false; if (onApp) uiHold(BTN_A, 500, fired);
     if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
     if (onApp && (fired || keyPressed(BTN_RIGHT))) {
       nm = 0; auto add = [&](const char* n, uint8_t a) { mi[nm] = {n, nullptr}; act[nm++] = a; };
-      add("Run", 0); if (findRun(app[l.idx].file)) add("Stop", 1); if (app[l.idx].want) add("Access", 2); add("Edit", 3); add("Delete", 4); uiMenuOpen();
+      add("Run", 0); if (findRun(app[l.idx].file)) add("Stop", 1); if (app[l.idx].want) add("Access", 2); add("Edit", 3); if (HAS_PSRAM && vs.aiAgent) add("Ask AI", 6); { char o[FS_PATH]; snprintf(o, sizeof o, "/apps/.old/%s", app[l.idx].file); if (HAS_PSRAM && LittleFS.exists(o)) add("Undo AI edit", 5); } add("Delete", 4); uiMenuOpen();
     } else if (keyTapped(BTN_A, 500)) { if (onApp) launch(l.idx); else { scr = S_NEW; nl = UiList(); audioEvent(SND_SELECT); u8g2.startTransition(1); } return; }
   }
   u8g2.clearBuffer(); uiHeader("My apps");
@@ -408,7 +483,10 @@ void appLuaRun() {
         case 1: appStop(findRun(a.file)); uiToast("Stopped"); break;
         case 2: scr = S_PERMS; firstAsk = false; pl = UiList(); for (float& k : knob) k = -1; u8g2.startTransition(1); return;
         case 3: if (Run* x = findRun(a.file)) appStop(x); if (editorOpen(p, false)) { scr = S_EDIT; u8g2.startTransition(1); } return;
-        case 4: if (uiConfirm("Delete app", a.name, "and its saved data?")) { if (Run* x = findRun(a.file)) appStop(x); LittleFS.remove(p); snprintf(p, sizeof p, "/apps/data/%s", a.file); LittleFS.remove(p); fsInvalidate(); scanApps(); if (l.idx > nApps) l.idx = nApps; } return;
+        case 5: {                                            // поміняти місцями з попередньою версією: повторний вибір поверне назад
+          if (Run* x = findRun(a.file)) appStop(x); char o[FS_PATH]; snprintf(o, sizeof o, "/apps/.old/%s", a.file); bool ok = LittleFS.rename(p, "/apps/.old/swap") && LittleFS.rename(o, p); LittleFS.rename("/apps/.old/swap", ok ? o : p); fsInvalidate(); scanApps(); uiToast(ok ? "Previous version is back" : "Failed"); return; }
+        case 6: { extern void aiAskAbout(const char* path); aiAskAbout(p); navGo(MODE_AI); return; }
+        case 4: if (uiConfirm("Delete app", a.name, "and its saved data?")) { if (Run* x = findRun(a.file)) appStop(x); LittleFS.remove(p); snprintf(p, sizeof p, "/apps/data/%s", a.file); LittleFS.remove(p); snprintf(p, sizeof p, "/apps/.old/%s", a.file); LittleFS.remove(p); fsInvalidate(); scanApps(); if (l.idx > nApps) l.idx = nApps; } return;
       }
     }
   }

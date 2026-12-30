@@ -1,6 +1,6 @@
 // GameOS — PONG
 // ──────────────────────────────────────────────────────────────────────────────
-// Режими: проти бота (Easy / Normal / Hard), двоє на одній приставці, онлайн (дві приставки, ESP-NOW).
+// Режими: проти бота (Easy / Normal / Hard / Insane), двоє на одній приставці, онлайн (дві приставки, ESP-NOW).
 // Фізика — фіксованим кроком 1/120 с: більше к/с лише плавніше, а не швидше.
 // Бот прогнозує, куди прилетить м'яч (з відбиттями від стін), але має затримку реакції,
 // похибку прицілу і обмежену швидкість — тому кутові та швидкі удари його обігрують.
@@ -14,11 +14,11 @@ enum Scr : uint8_t { MENU, LOBBY, PLAY, PAUSE, OVER };
 enum Mode : uint8_t { BOT, LOCAL2, ONLINE };
 static Scr scr = MENU;
 static Mode mode = BOT;
-static int diff = 1;                  // 0 Easy, 1 Normal, 2 Hard
+static int diff = 0;                  // 0 Easy, 1 Normal, 2 Hard, 3 Insane
 static int menuSel = 0, pauseSel = 0;
 static bool host = true;
 
-static const float W = 128, H = 64, PH = 14, PW = 3, LX = 3, RX = 122, BALLR = 2;
+static const float W = 128, H = 64, PH = 14, PH_EASY = 18, PW = 3, LX = 3, RX = 122, BALLR = 2;
 static const int WIN = 7;
 static float bx, by, bvx, bvy, spd, p1, p2, p2v;
 static int s1, s2;
@@ -32,6 +32,13 @@ static float shake = 0;
 struct NetState { int16_t bx, by, p1, p2; uint8_t s1, s2, ev; };
 struct NetInput { int16_t p2; };
 static uint8_t evOut = 0;             // біти подій для звуку в гостя: 1 стіна, 2 ракетка, 4 гол
+
+// Рівні бота. Підібрано моделюванням сотень партій: на Easy виграє майже кожен, Normal — боротьба, Hard — для вправних.
+// Раніше похибка Easy (9 px) дорівнювала тому, що прощає ракетка разом із м'ячем, тож бот майже не промахувався.
+struct Level { float maxv; int react; float err; float lapse; float ease; };      // px/с, мс, px, шанс «задивитися», поблажка за кожне очко переваги
+static const Level LV[4] = {{30, 420, 12, 0.22f, 0.12f}, {46, 280, 8, 0.10f, 0.06f}, {68, 170, 5, 0.04f, 0}, {92, 110, 2.5f, 0, 0}};
+static float leftH() { return mode == BOT && diff == 0 ? PH_EASY : PH; }          // на Easy ракетка гравця довша
+static float slack() { return 1 + LV[diff].ease * max(0, s2 - s1); }
 
 static void serve(int dir) {
   bx = W / 2; by = H / 2; spd = 70;
@@ -59,20 +66,19 @@ static float predictY(float x) {
 }
 
 static void bot(float dt) {
-  static const float MAXV[3] = {48, 66, 92};       // px/с
+  const float maxv = LV[diff].maxv / slack();
   float target;                                    // похибка і затримка задаються при ударі гравця (paddleHit)
   if (bvx > 0 && millis() > botWakeT) {
     target = predictY(RX) + botErr - PH / 2;
-    if (diff == 0 && bx < W * 0.45f) target = by - PH / 2;   // легкий — просто стежить за м'ячем
   } else target = (H - PH) / 2;                              // м'яч летить від бота — повертається до центру
   float d = target - p2;
-  float want = constrain(d * 8, -MAXV[diff], MAXV[diff]);
+  float want = constrain(d * 8, -maxv, maxv);
   p2v += (want - p2v) * min(1.0f, dt * 12);                   // інерція
   p2 = constrain(p2 + p2v * dt, 0.0f, H - PH);
 }
 
 static void paddleHit(float py, bool left) {
-  float rel = (by - (py + PH / 2)) / (PH / 2);              // -1..1
+  const float ph = left ? leftH() : PH; float rel = (by - (py + ph / 2)) / (ph / 2);              // -1..1
   rel = constrain(rel, -1.0f, 1.0f);
   spd = min(spd * 1.06f, 165.0f);
   float a = rel * 0.95f;                                      // до ~55°
@@ -82,10 +88,10 @@ static void paddleHit(float py, bool left) {
   sndPongPaddle(); vibroGame(20); evOut |= 2;
   if (left) {
     ledFlash(0, 220, 255, 100);
-    static const uint16_t REACT[3] = {300, 190, 110};
-    static const float ERR[3] = {9, 5.5f, 2.5f};
-    botWakeT = millis() + REACT[diff];
-    botErr = (random(-100, 101) / 100.0f) * ERR[diff] * (spd / 90.0f);   // швидший м'яч — більше помилок
+    const Level& l = LV[diff]; const float k = slack();
+    botWakeT = millis() + (uint32_t)(l.react * k);
+    botErr = (random(-100, 101) / 100.0f) * l.err * (spd / 90.0f) * k;   // швидший м'яч — більше помилок
+    if (random(1000) < l.lapse * k * 1000) botErr += random(2) ? 14 : -14; // інколи задивляється
   } else ledFlash(255, 120, 0, 100);
 }
 
@@ -94,7 +100,7 @@ static void physics(float dt) {
   bx += bvx * dt; by += bvy * dt;
   if (by < BALLR) { by = BALLR; bvy = fabsf(bvy); sndPongWall(); evOut |= 1; }
   if (by > H - 1 - BALLR) { by = H - 1 - BALLR; bvy = -fabsf(bvy); sndPongWall(); evOut |= 1; }
-  if (bvx < 0 && bx - BALLR <= LX + PW && bx > LX - 2 && by >= p1 - BALLR && by <= p1 + PH + BALLR) paddleHit(p1, true);
+  if (bvx < 0 && bx - BALLR <= LX + PW && bx > LX - 2 && by >= p1 - BALLR && by <= p1 + leftH() + BALLR) paddleHit(p1, true);
   if (bvx > 0 && bx + BALLR >= RX && bx < RX + PW + 2 && by >= p2 - BALLR && by <= p2 + PH + BALLR) paddleHit(p2, false);
   if (bx < -4 || bx > W + 4) {
     bool p2scored = bx < 0;
@@ -116,7 +122,7 @@ static void drawField() {
   snprintf(b, sizeof b, "%d", s2); u8g2.drawStr(70 + sx, 10, b);
   // ракетки із закругленими кінцями; щойно вдарила — товща
   bool fl = hitFlash > 0;
-  u8g2.drawRBox((int)LX + sx, (int)roundf(p1), (int)PW + (fl && bvx > 0), (int)PH, 1);
+  u8g2.drawRBox((int)LX + sx, (int)roundf(p1), (int)PW + (fl && bvx > 0), (int)leftH(), 1);
   u8g2.drawRBox((int)RX - (fl && bvx < 0) + sx, (int)roundf(p2), (int)PW + (fl && bvx < 0), (int)PH, 1);
   // м'яч (перед подачею — блимає)
   if (millis() >= serveT || (millis() / 120) & 1) u8g2.drawDisc((int)roundf(bx) + sx, (int)roundf(by), fl ? 3 : 2);
@@ -134,7 +140,7 @@ static void drawMenu() {
   u8g2.drawDisc((int)mx, (int)my, 1);
   u8g2.setFont(u8g2_font_helvB08_tr); uiCenterStr(12, "PONG");
   u8g2.drawHLine(0, 16, 128);
-  static const char* const DIFF[3] = {"Easy", "Normal", "Hard"};
+  static const char* const DIFF[4] = {"Easy", "Normal", "Hard", "Insane"};
   const char* items[3] = {"vs Bot", "2 players", "Online"};
   const char* hint[3] = {DIFF[diff], "1 console", "2 consoles"};
   u8g2.setFont(UI_FONT);
@@ -161,8 +167,8 @@ void run() {
     ledEffectCyan();
     if (keyPressed(BTN_UP)) { menuSel = (menuSel + 2) % 3; audioEvent(SND_NAV); }
     if (keyPressed(BTN_DOWN)) { menuSel = (menuSel + 1) % 3; audioEvent(SND_NAV); }
-    if (menuSel == 0 && keyPressed(BTN_RIGHT)) { diff = (diff + 1) % 3; audioEvent(SND_NAV); }
-    if (menuSel == 0 && keyPressed(BTN_LEFT)) { diff = (diff + 2) % 3; audioEvent(SND_NAV); }
+    if (menuSel == 0 && keyPressed(BTN_RIGHT)) { diff = (diff + 1) % 4; audioEvent(SND_NAV); }
+    if (menuSel == 0 && keyPressed(BTN_LEFT)) { diff = (diff + 3) % 4; audioEvent(SND_NAV); }
     if (keyPressed(BTN_B)) { audioEvent(SND_BACK); exitGame(); return; }
     if (keyPressed(BTN_A)) {
       mode = (Mode)menuSel;
@@ -231,7 +237,7 @@ void run() {
     }
     serveT = 0;
   } else {
-    p1 = constrain(p1 + myMove * dt, 0.0f, H - PH);
+    p1 = constrain(p1 + myMove * dt, 0.0f, H - leftH());
     if (mode == LOCAL2) p2 = constrain(p2 + ((keyDown(BTN_A) ? PV : 0) - (keyDown(BTN_B) ? PV : 0)) * dt, 0.0f, H - PH);
     if (mode == ONLINE) { NetInput in; if (mpRecv(&in, sizeof in) == sizeof in) p2 = in.p2 / 16.0f; }
     // фіксований крок фізики; «Game speed» з налаштувань трохи прискорює або сповільнює
