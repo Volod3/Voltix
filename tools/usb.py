@@ -65,8 +65,8 @@ class Dev:
         while (l := self.line(end)) != "send":
             if l is None or l == "cannot create": sys.exit("Приставка не прийняла файл")
         self.s.timeout = 4; n = (len(data) + 511) // 512; sent = acked = 0
-        while acked < n:                                            # до 6 шматків у дорозі: не чекаємо на кожне підтвердження
-            while sent < n and sent - acked < 6: self.s.write(data[sent * 512:sent * 512 + 512]); sent += 1
+        while acked < n:                                            # до 3 шматків у дорозі: буфер USB на приставці — 2 КБ, більше він губить
+            while sent < n and sent - acked < 3: self.s.write(data[sent * 512:sent * 512 + 512]); sent += 1
             if self.s.read(1) != b".": sys.exit(f"Обрив на {acked * 512} байті")
             acked += 1
         self.s.timeout = 0.2; crc = 0

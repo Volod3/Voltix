@@ -16,13 +16,17 @@ TOURS = {
               + [("cut",)] + sc.game(3) + [("key", "a"), ("wait", 1500)] + sum([[("key", "a"), ("rec", 160), ("key", "left" if i % 3 else "right"), ("rec", 160)] for i in range(9)], [])
               + [("cut",)] + sc.game(4) + [("key", "a"), ("wait", 900), ("key", "a"), ("rec", 3200)]
               + [("cut",)] + sc.game(7) + [("wait", 500), ("key", "a"), ("wait", 900), ("rec", 900), ("key", "right"), ("rec", 500), ("key", "a"), ("rec", 1800)]),
+    "boot": [("rec", 4600)],
+    "terminal": [("file", "/apps/%s.vap" % n, open(os.path.join(HERE, "../../apps/%s.vap" % n), encoding="utf-8").read()) for n in ("Hello", "Cube", "Dodge")] + sc.other("Terminal") + [("rec", 1300)]
+                + sum([[("key", "a"), ("wait", 250), ("say", c), ("rec", ms)] for c, ms in (("ls -l /apps", 1300), ("ls /apps | grep C", 1200), ("lua print(2^10)", 1100), ("cat /ai/groq.key", 1400), ("cowsay privit", 1800), ("cmatrix", 2200))], []),
+    "cube": [("file", "/apps/Cube.vap", open(os.path.join(HERE, "../../apps/Cube.vap"), encoding="utf-8").read())] + sc.other("My apps") + [("key", "a"), ("wait", 500), ("rec", 2500), ("key", "a"), ("rec", 2500)],
     "music": [("file", "/music/Ode to Joy.rtttl", ODE)] + sc.other("Music") + [("key", "down"), ("rec", 900), ("key", "a"), ("rec", 5000)],
 }
 
 
 def main(name):
     L = load(); data = os.path.join(HERE, "build", "gif_data", name); shutil.rmtree(data, ignore_errors=True); os.makedirs(data)
-    L.emu_start(data.encode(), 0); L.emu_run(2600); buf = ctypes.create_string_buffer(1024); fr = []; on = False
+    L.emu_start(data.encode(), 0); L.emu_run(100 if name == "boot" else 5600); buf = ctypes.create_string_buffer(1024); fr = []; on = False
     def grab(ms):
         for _ in range(max(1, ms // T)):
             L.emu_run(T); L.emu_frame(buf); fr.append(frame_png(buf.raw).resize((384, 192), 0))
@@ -34,6 +38,9 @@ def main(name):
             L.emu_key(KEYS[st[1]], 1, 1); L.emu_key(KEYS[st[1]], 0, 60)
             if on: grab(120)
             else: L.emu_run(st[2] if len(st) > 2 else 260)
+        elif k == "say":                              # літера за літерою, як набирає людина
+            for ch in st[1]: L.emu_type(ch.encode()); L.emu_run(20); L.emu_frame(buf); fr.append(frame_png(buf.raw).resize((384, 192), 0))
+            L.emu_set(b"enter", 1); grab(180)
         elif k == "wait": L.emu_run(st[1])
         elif k == "set": L.emu_set(st[1].encode(), st[2])
         elif k == "file":

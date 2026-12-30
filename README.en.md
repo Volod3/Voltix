@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/img/boot.png" width="512" alt="GameOS"></p>
+<p align="center"><img src="docs/img/boot.gif" width="512" alt="GameOS"></p>
 
 <h1 align="center">Voltix · GameOS</h1>
 
@@ -15,8 +15,10 @@ Games, multiplayer, a real Arduboy chip, your own apps, AI chat, Wi-Fi, Bluetoot
 - **Two consoles:** Pong, Flappy and Tanks over ESP-NOW, no router needed.
 - **Arduboy:** `.hex` games run on a real ATmega32U4 and can be paused, left and resumed (Ultra only).
 - **Your own apps:** one `.vap` file in Lua with a name, icon and permissions. Write it in the phone's browser and run it over Wi-Fi.
-- **AI chat, internet:** weather, Wikipedia, translator, crypto, live ISS map.
-- **Modules, if attached:** microphone (dictation, recorder), gyroscope (tilt mouse, level), nRF24 and CC1101 (receive-only spectrum).
+- **Terminal:** 50+ Linux-like commands with pipes and `sudo`, on the console itself and over USB.
+- **AI chat:** on Ultra it can also write an app for the console and run commands, after you confirm.
+- **Internet:** weather, Wikipedia, translator, crypto, live ISS map.
+- **Modules, if attached:** microphone (dictation, recorder), gyroscope (tilt mouse, level), nRF24 and CC1101 (receive-only spectrum), PN532 (put a link on your own NFC tag).
 - **From a PC:** web menu, USB terminal, media converter, and a full emulator of the firmware.
 
 ## Quick start

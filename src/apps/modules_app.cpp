@@ -2,10 +2,12 @@
 // Приймачі лише слухають: тут нічого не передається.
 #include "../voltix.h"
 #include "../system/expmod.h"
+#include "../system/nfc.h"
 #include "../system/voice.h"
 #if defined(BOARD_ULTRA)
 
-enum { M_LIST, M_LEVEL, M_RADIO };
+enum { M_LIST, M_LEVEL, M_RADIO, M_NFC };
+void nfcOpen(); void nfcClose(); bool nfcRun();                        // nfc_app.cpp
 static int mode = -1, view = 0; static uint32_t t0 = 0;                // view: 0 — екран, 1..4 — схема під'єднання
 static RadioKind radio = RADIO_NONE; static bool gyro = false;
 
@@ -16,6 +18,7 @@ static const Wire4 WIRE[] = {
   {"Gyroscope", "MPU6050", {nullptr, nullptr, nullptr, "SDA", "SCL"}},
   {"Radio", "nRF24L01 or CC1101", {"SCK", "CE*", "MISO", "MOSI", "CSN"}},
   {"IR receiver", "TSOP / VS1838, 38 kHz", {nullptr, nullptr, "OUT", nullptr, nullptr}},
+  {"NFC reader", "PN532, I2C: 1 ON, 2 OFF", {nullptr, nullptr, nullptr, "SDA", "SCL"}},
 };
 static void drawWiring(int w, const char* hint) {
   const Wire4& q = WIRE[w];
@@ -35,31 +38,34 @@ static void drawWiring(int w, const char* hint) {
   u8g2.drawHLine(0, 55, 128); uiFooter(hint, "B: back"); u8g2.sendBuffer();
 }
 
+void modWiring(int w, const char* hint) { drawWiring(w, hint); }
+
 // ── Огляд: що знайшлось ──────────────────────────────────────────────────────
-static UiList ml; static uint8_t found[4]; static int probing = 0;      // 0 — ще шукаємо, 1 — немає, 2 — є, 3 — не можна перевірити
+static UiList ml; static uint8_t found[5]; static int probing = 0;      // 0 — ще шукаємо, 1 — немає, 2 — є, 3 — не можна перевірити
 static const char* radioName = "";
 static void probeStep() {                                               // по одному за кадр — екран не завмирає
-  if (probing >= 4 || millis() - t0 < 250u + probing * 220u) return;
+  if (probing >= 5 || millis() - t0 < 250u + probing * 220u) return;
   if (probing == 0) found[0] = micPresent() ? 2 : 1;
   if (probing == 1) { found[1] = imuBegin() ? 2 : 1; imuEnd(); }
   if (probing == 2) { RadioKind r = radioBegin(); found[2] = r ? 2 : 1; radioName = r == RADIO_NRF24 ? "nRF24" : "CC1101"; radioEnd(); }
   if (probing == 3) found[3] = 3;
+  if (probing == 4) { found[4] = nfcBegin() ? 2 : 1; nfcEnd(); }
   audioReclaimPins(); if (found[probing] == 2) audioEvent(SND_NAV); probing++;
 }
 static void modItem(int i, int y, bool, void*) {
-  static const uint8_t* const IC[4] = {ICON_MIC, ICON_SERVO, ICON_RADIO, ICON_REMOTE};
+  static const uint8_t* const IC[5] = {ICON_MIC, ICON_SERVO, ICON_RADIO, ICON_REMOTE, ICON_NFC};
   u8g2.drawXBM(4, y, 16, 16, IC[i]);
   int right = 118;
   if (found[i] == 0) { uiSpinner(112, y + 8, 4); right = 104; }
   else if (found[i] == 2) { u8g2.drawXBM(102, y, 16, 16, ICON_CHECK); right = 99; }
   u8g2.setFont(UI_FONT); uiTextFit(26, y + 9, WIRE[i].title, right - 26);
   u8g2.setFont(u8g2_font_4x6_tf);
-  uiTextFit(26, y + 16, found[i] == 0 ? "looking..." : found[i] == 1 ? "not attached, A: wiring" : found[i] == 3 ? "on EXP3, A: wiring" : i == 2 ? radioName : i == 0 ? "voice, recorder" : "mouse, level", right - 26);
+  uiTextFit(26, y + 16, found[i] == 0 ? "looking..." : found[i] == 1 ? "not attached, A: wiring" : found[i] == 3 ? "on EXP3, A: wiring" : i == 2 ? radioName : i == 0 ? "voice, recorder" : i == 4 ? "PN532, tags" : "mouse, level", right - 26);
 }
 static bool listRun() {
-  if (view) { drawWiring(view - 1, "power is 3.3 V only"); if (keyPressed(BTN_B) || keyPressed(BTN_A) || keyPressed(BTN_LEFT)) { view = 0; t0 = millis(); probing = 0; memset(found, 0, 4); audioEvent(SND_BACK); u8g2.startTransition(-1); keyConsumeAll(); } return true; }
+  if (view) { drawWiring(view - 1, "power is 3.3 V only"); if (keyPressed(BTN_B) || keyPressed(BTN_A) || keyPressed(BTN_LEFT)) { view = 0; t0 = millis(); probing = 0; memset(found, 0, sizeof found); audioEvent(SND_BACK); u8g2.startTransition(-1); keyConsumeAll(); } return true; }
   probeStep();
-  ml.count = 4; ml.top = 12; ml.rowH = 17; ml.visible = 3; uiListInput(ml);
+  ml.count = 5; ml.top = 12; ml.rowH = 17; ml.visible = 3; uiListInput(ml);
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); return false; }
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { view = ml.idx + 1; t0 = millis(); audioEvent(SND_SELECT); u8g2.startTransition(1); keyConsumeAll(); return true; }
   u8g2.clearBuffer(); uiHeader("Modules"); uiListDraw(ml, modItem); u8g2.sendBuffer(); return true;
@@ -118,10 +124,11 @@ static bool radioRun() {
 // ── Вхід і вихід (кличе tools_app) ───────────────────────────────────────────
 void modOpen(int m) {
   mode = m; view = 0; t0 = millis();
-  if (m == M_LIST) { ml = UiList(); probing = 0; memset(found, 0, 4); }
+  if (m == M_LIST) { ml = UiList(); probing = 0; memset(found, 0, sizeof found); }
+  if (m == M_NFC) nfcOpen();
   if (m == M_LEVEL) { gyro = imuBegin(); px = py = zx = zy = 0; flat = false; }
   if (m == M_RADIO) { radio = radioBegin(); frozen = false; radioClear(); }
 }
-void modStop() { if (mode == M_LEVEL) { imuEnd(); gyro = false; } if (mode == M_RADIO && radio) { radioEnd(); radio = RADIO_NONE; } if (mode >= 0) audioReclaimPins(); mode = -1; }
-bool modRun() { bool on = mode == M_LIST ? listRun() : mode == M_LEVEL ? levelRun() : mode == M_RADIO ? radioRun() : false; if (!on) modStop(); return on; }
+void modStop() { if (mode == M_NFC) nfcClose(); if (mode == M_LEVEL) { imuEnd(); gyro = false; } if (mode == M_RADIO && radio) { radioEnd(); radio = RADIO_NONE; } if (mode >= 0) audioReclaimPins(); mode = -1; }
+bool modRun() { bool on = mode == M_LIST ? listRun() : mode == M_LEVEL ? levelRun() : mode == M_RADIO ? radioRun() : mode == M_NFC ? nfcRun() : false; if (!on) modStop(); return on; }
 #endif

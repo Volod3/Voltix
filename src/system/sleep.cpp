@@ -98,6 +98,11 @@ void powerSaveLoop(uint32_t idleMs) {
     uint32_t lim = MIN[vs.autoOff > 4 ? 0 : vs.autoOff] * 60000UL;
     if (lim && bat && idleMs > lim && !audioBusy() && !audioWavPlaying() && !timerRunning() && !arduboyRunning() && netApClients() == 0) powerOff();
   }
+  // понад 200 мА кілька секунд поспіль — персонаж обурюється; наступного разу не раніше, ніж за дві хвилини і після спаду
+  static uint32_t hogSince = 0, hogLast = 0; static bool hogArmed = true;
+  if (pi.meter && bat && pi.mA > 200) { if (!hogSince) hogSince = now; } else hogSince = 0;
+  if (bat && pi.mA < 170) hogArmed = true;
+  if (vs.hogWarn && hogArmed && hogSince && now - hogSince > 2500 && (!hogLast || now - hogLast > 120000)) { hogArmed = false; hogLast = now; uiHogShow(pi.mAavg > 200 ? pi.mAavg : pi.mA); }
   // меню і програми однаково плавні й на 80 МГц; повна швидкість — іграм, відео, мережі
   bool heavy = modeIsGame() || arduboyRunning() || audioWavPlaying() || netRadioOn();
   cpuSpeed(saving && !heavy ? 80 : 240);

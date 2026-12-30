@@ -45,6 +45,7 @@ enum GameMode {
  , MODE_USBPC
  , MODE_TANKS
  , MODE_MUSIC
+ , MODE_TERMINAL
  , MODE_COUNT
 };
 
@@ -157,7 +158,6 @@ GameMode navParent(GameMode m);
 void bootRecoveryCheck();        // утримати B при увімкненні — меню відновлення
 void bootIntro();                // заставка
 void bootBiosCheck();            // BIOS: ← і → під час увімкнення
-void bootLogoShow();             // анімована стара заставка GameOS (після bootIntro)
 void bootButtonTest();           // тест кнопок (відновлення, режим розробника)
 extern bool bootSafeMode;
 

@@ -34,7 +34,7 @@ struct Atom { uint8_t k; bool sp; char a[22], b[22]; int16_t w; };
 #define FONT_FR u8g2_font_5x7_tf
 #define FONT_SM u8g2_font_4x6_tf
 
-static bool isMath(const char* s) { return strchr(s, '\\') || strchr(s, '^') || strchr(s, '$') || strstr(s, "_{"); }
+static bool isMath(const char* s) { const char* d = strchr(s, '$'); while (d && d[1] == ' ' && (d == s || d[-1] == '\n')) d = strchr(d + 1, '$'); return strchr(s, '\\') || strchr(s, '^') || d || strstr(s, "_{"); }
 
 static const char* mathSym(const char* n, int len) {
   struct S { const char* n; const char* r; };
@@ -105,7 +105,7 @@ static int mParse(const char* s, Atom* at) {
     char c = *p;
     if (c == ' ') { cur = nullptr; sp = true; p++; continue; }
     if (c == '\n') { cur = nullptr; mk(A_NL); sp = false; p++; continue; }
-    if (c == '$' || c == '{' || c == '}') { p++; continue; }
+    if ((c == '$' && !(p[1] == ' ' && (p == s || p[-1] == '\n'))) || c == '{' || c == '}') { p++; continue; }
     if (c == '^' || c == '_') {
       p++; const char *a, *b;
       if (mGroup(p, a, b)) { bool keep = sp; sp = false; Atom* t = mk(c == '^' ? A_SUP : A_SUB); sp = keep; if (t) mFlat(a, b, t->a, 22); }
@@ -280,10 +280,10 @@ static const char* typed(const char* full) {
 
 // ── Порожня розмова: логотип і готові запитання ──────────────────────────────
 static const char* const IDEAS[] = {
-  "Написати...", "Розкажи жарт", "Цікавий факт", "Загадай загадку", "Що подивитись?", "Порада на сьогодні",
+  "Написати...", "Зроби гру", "Стан приставки", "Розкажи жарт", "Цікавий факт", "Загадай загадку", "Що подивитись?", "Порада на сьогодні",
   "Ідея для ESP32", "Вигадай історію", "Навчи мене чогось", "Say it in English"};
 static const char* const IDEA_ASK[] = {
-  "", "Розкажи один короткий смішний жарт", "Розкажи один дивовижний факт, про який мало хто знає", "Загадай мені загадку, а відповідь скажеш потім",
+  "", "Придумай і напиши маленьку цікаву гру для цієї приставки", "Перевір диск, пам'ять і батарею приставки", "Розкажи один короткий смішний жарт", "Розкажи один дивовижний факт, про який мало хто знає", "Загадай мені загадку, а відповідь скажеш потім",
   "Порадь один фільм і один серіал на вечір, коротко чому", "Дай одну корисну пораду на сьогодні", "Придумай цікавий проєкт на ESP32 для вихідних: що зробити і з чого",
   "Вигадай дуже коротку пригодницьку історію", "Навчи мене чогось корисного за одну хвилину", "Give me one useful English phrase with a translation to Ukrainian"};
 static const int IDEAS_N = sizeof IDEAS / sizeof IDEAS[0];
@@ -508,8 +508,8 @@ static void runChats() {
 // ═══════════════════════════ Меню розмови ═══════════════════════════════════
 static bool runMenu() {                                   // true — екран змінився, кадр уже не потрібен
   static const char* const LEN[3] = {"Short", "Medium", "Long"};
-  enum { M_WRITE, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_KEYS, M_CLEAR, M_N };
-  UiMenuItem it[M_N] = {{"Write", ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Free keys", ""}, {"Clear chat", ""}};
+  enum { M_WRITE, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_AGENT, M_KEYS, M_CLEAR, M_N };
+  UiMenuItem it[M_N] = {{"Write", ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Can act", HAS_PSRAM ? (vs.aiAgent ? "yes" : "no") : "Ultra"}, {"Free keys", ""}, {"Clear chat", ""}};
   switch (uiMenuRun(it, M_N)) {
     case M_WRITE: uiMenuClose(); input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return true;
     case M_NEW: {
@@ -521,8 +521,36 @@ static bool runMenu() {                                   // true — екран
     case M_BOT: uiMenuClose(); pickIdx = vs.aiBot; pickPos = pickIdx; pickT = millis(); go(PICK, 1); return true;
     case M_RETRY: uiMenuClose(); shownN = 0; reveal = false; stick = true; aiRetry(); break;
     case M_LEN: vs.aiStyle = (vs.aiStyle + 1) % 3; settingsSave(); break;
+    case M_AGENT: if (HAS_PSRAM) { vs.aiAgent = !vs.aiAgent; settingsSave(); } break;
     case M_KEYS: uiMenuClose(); keysL = UiList(); go(KEYS, 1); return true;
     case M_CLEAR: uiMenuClose(); if (aiCount() && uiConfirm("Clear chat?", "All messages here", "will be deleted")) { aiClear(); ideaL = UiList(); scrollY = scrollTarget = 0; uiToast("Chat cleared"); } break;
+  }
+  return false;
+}
+
+// ═══════════════════════════ Помічник: програма й команди ══════════════════
+// Програму ставимо лише після «Yes»; команди, що тільки показують, виконуються одразу, решта — теж після «Yes».
+#include "../system/shell.h"
+static bool actionsDue = false;
+static bool runActions() {                                // true — відкрився інший екран
+  if (!actionsDue || reveal) return false; actionsDue = false;
+  if (const char* code = aiPendingApp()) {
+    char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s.vap", aiPendingAppName()); bool was = LittleFS.exists(p);
+    if (uiConfirm(was ? "Replace app?" : "Install app?", aiPendingAppName(), "written by AI")) {
+      LittleFS.mkdir("/apps"); File f = LittleFS.open(p, "w"); size_t n = strlen(code); bool ok = f && f.write((const uint8_t*)code, n) == n; if (f) f.close(); fsInvalidate(); aiPendingAppDone();
+      if (!ok) { uiToast("No space for it", ICON_FOLDER); return false; }
+      extern void luaAppOpen(const char*); audioEvent(SND_SUCCESS); luaAppOpen(p); return true;
+    }
+    aiPendingAppDone();
+  }
+  char c[120];
+  while (aiPendingCmd(c, sizeof c)) {
+    bool sudo = !strncmp(c, "sudo ", 5) || !strncmp(c, "reboot", 6) || !strncmp(c, "poweroff", 8);
+    if (!shellSafe(c) && !uiConfirm("Run command?", c)) { aiNote("(cancelled)"); continue; }
+    if (sudo) { if (shellNeedPass()) { aiNote("sudo: run it in Terminal, the password is needed"); continue; } shellAuth(""); }
+    String r = shellRun(c, SW_AI); shellAct(); if (sudo) shellDeauth(); r.trim();
+    String m = String("$ ") + c + (r.length() ? "\n" : "") + r.substring(0, 700); aiNote(m.c_str());
+    if (currentMode != MODE_AI) return true;
   }
   return false;
 }
@@ -530,7 +558,7 @@ static bool runMenu() {                                   // true — екран
 // ═══════════════════════════ Вхід ═══════════════════════════════════════════
 static void send(const char* t) { shownN = 0; reveal = false; stick = true; aiAsk(t); }
 void appAiRun() {
-  if (navJustEntered()) { typing = editing = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose(); }
+  if (navJustEntered()) { typing = editing = false; actionsDue = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose(); }
   if (scr == PICK) { runPick(); return; }
   if (scr == KEYS) { runKeys(); return; }
   if (scr == CHATS) { runChats(); return; }
@@ -562,10 +590,11 @@ void appAiRun() {
   // прокрутка: нова відповідь тримається знизу, доки її початок не дійде до верху екрана, — тоді можна спокійно читати
   int n = aiCount();
   if (n != lastCount) {
-    if (lastCount >= 0 && n > lastCount && n && !aiMsg(n - 1).me) { audioEvent(SND_SUCCESS); reveal = shownN < strlen(aiMsg(n - 1).text); }
+    if (lastCount >= 0 && n > lastCount && n && !aiMsg(n - 1).me) { audioEvent(SND_SUCCESS); reveal = shownN < strlen(aiMsg(n - 1).text); if (!actionsDue) actionsDue = true; }
     else if (lastCount < 0) scrollY = scrollTarget = max(0, contentH - 50);
     lastCount = n; stick = true;
   }
+  if (!busy && !menu && runActions()) return;
   float maxS = max(0, contentH - 50);
   if (!menu && (n || busy)) {
     if (keyRepeat(BTN_UP)) { stick = false; scrollTarget = max(0.0f, scrollTarget - 16); }

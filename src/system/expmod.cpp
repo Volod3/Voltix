@@ -1,6 +1,7 @@
 // GameOS — модулі на роз'ємі EXP (див. expmod.h)
 #include "../voltix.h"
 #include "expmod.h"
+#include "nfc.h"
 #include <Wire.h>
 void audioReclaimPins(); void audioPinsHold(bool on);
 
@@ -27,16 +28,17 @@ static const uint8_t SDA_P = PIN_EXP4, SCL_P = PIN_EXP5;
 static inline void t2() { delayMicroseconds(2); }
 static inline void lo(uint8_t p) { digitalWrite(p, LOW); }
 static inline void hi(uint8_t p) { digitalWrite(p, HIGH); }           // відкритий колектор: HIGH лише відпускає лінію
+static void sclUp() { hi(SCL_P); for (int i = 0; i < 1500 && !digitalRead(SCL_P); i++) delayMicroseconds(2); t2(); }   // модуль може притримати такт (до 3 мс)
 static void i2cStart() { hi(SDA_P); hi(SCL_P); t2(); lo(SDA_P); t2(); lo(SCL_P); t2(); }
 static void i2cStop() { lo(SDA_P); t2(); hi(SCL_P); t2(); hi(SDA_P); t2(); }
 static bool i2cPut(uint8_t v) {
-  for (int i = 0; i < 8; i++, v <<= 1) { v & 0x80 ? hi(SDA_P) : lo(SDA_P); t2(); hi(SCL_P); t2(); lo(SCL_P); }
-  hi(SDA_P); t2(); hi(SCL_P); t2(); bool ack = !digitalRead(SDA_P); lo(SCL_P); t2(); return ack;
+  for (int i = 0; i < 8; i++, v <<= 1) { v & 0x80 ? hi(SDA_P) : lo(SDA_P); t2(); sclUp(); lo(SCL_P); }
+  hi(SDA_P); t2(); sclUp(); bool ack = !digitalRead(SDA_P); lo(SCL_P); t2(); return ack;
 }
 static uint8_t i2cGet(bool more) {
   uint8_t v = 0; hi(SDA_P);
-  for (int i = 0; i < 8; i++) { t2(); hi(SCL_P); t2(); v = v << 1 | digitalRead(SDA_P); lo(SCL_P); }
-  more ? lo(SDA_P) : hi(SDA_P); t2(); hi(SCL_P); t2(); lo(SCL_P); hi(SDA_P); return v;
+  for (int i = 0; i < 8; i++) { t2(); sclUp(); v = v << 1 | digitalRead(SDA_P); lo(SCL_P); }
+  more ? lo(SDA_P) : hi(SDA_P); t2(); sclUp(); lo(SCL_P); hi(SDA_P); return v;
 }
 #endif
 static bool regRead(uint8_t r, uint8_t* b, int n) {
@@ -143,4 +145,104 @@ int radioRssi(uint32_t hz) {
   int r = xfer(0x34 | 0xC0, 0); return (r >= 128 ? r - 256 : r) / 2 - 74;
 }
 #endif
+#endif
+
+// ═════════════════════════ NFC: PN532 (nfc.h) ═══════════════════════════════
+#if defined(BOARD_ULTRA)
+static const uint8_t TAG_MAX_PAGE = 231;
+static bool tagRead4(uint8_t page, uint8_t* b16);          // 4 сторінки по 4 байти
+static bool tagWrite(uint8_t page, const uint8_t* b4);
+static bool tagHere(bool& type2);                           // чи лежить мітка просто зараз
+
+#if defined(GAMEOS_EMU)
+static uint8_t emuTag[45 * 4] = {4, 1, 2, 3, 4, 5, 6, 7, 8, 0x48, 0, 0, 0xE1, 0x10, 0x12, 0, 3, 0, 0xFE, 0}; static bool nfcOn = false; static uint32_t nfcT = 0;
+static bool tagRead4(uint8_t p, uint8_t* b) { for (int i = 0; i < 16; i++) b[i] = emuTag[(p * 4 + i) % sizeof emuTag]; return true; }
+static bool tagWrite(uint8_t p, const uint8_t* b) { if (p < 4 || p > 39) return false; memcpy(emuTag + p * 4, b, 4); return true; }
+static bool tagHere(bool& t2) { t2 = true; return emuHas("nfc"); }
+bool nfcBegin() { nfcT = millis(); return nfcOn = emuHas("nfc"); }
+void nfcEnd() { nfcOn = false; }
+static bool pollStep(bool& has, bool& type2) { if (millis() - nfcT < 300) return false; has = millis() / 6000 % 3 != 0; type2 = true; nfcT = millis(); return true; }
+#else
+static bool nfcOn = false, asked = false; static uint32_t nfcT = 0;
+static const uint8_t PN = 0x24;
+static bool pnReady() { i2cStart(); bool ok = i2cPut(PN << 1 | 1); uint8_t s = ok ? i2cGet(false) : 0; i2cStop(); return ok && (s & 1); }
+static bool pnWait(uint32_t ms) { uint32_t t = millis(); while (millis() - t < ms) { if (pnReady()) return true; delay(1); } return false; }
+static bool pnSend(const uint8_t* c, uint8_t n) {           // кадр: 00 00 FF LEN LCS D4 … DCS 00, далі модуль підтверджує
+  i2cStart(); bool ok = i2cPut(PN << 1); uint8_t len = n + 1, sum = 0xD4;
+  for (uint8_t v : {(uint8_t)0, (uint8_t)0, (uint8_t)0xFF, len, (uint8_t)(~len + 1), (uint8_t)0xD4}) ok = ok && i2cPut(v);
+  for (int i = 0; i < n; i++) { ok = ok && i2cPut(c[i]); sum += c[i]; }
+  ok = ok && i2cPut(~sum + 1) && i2cPut(0); i2cStop(); if (!ok || !pnWait(15)) return false;
+  static const uint8_t ACK[6] = {0, 0, 0xFF, 0, 0xFF, 0}; bool good = true; i2cStart(); if (!i2cPut(PN << 1 | 1)) { i2cStop(); return false; } i2cGet(true);
+  for (int i = 0; i < 6; i++) good &= i2cGet(i < 5) == ACK[i]; i2cStop(); return good;
+}
+static int pnRecv(uint8_t cmd, uint8_t* b, int cap) {       // повертає довжину даних після D5 cmd+1, −1 — помилка
+  i2cStart(); if (!i2cPut(PN << 1 | 1)) { i2cStop(); return -1; } i2cGet(true); uint8_t h[5]; for (auto& v : h) v = i2cGet(true);
+  uint8_t len = h[3]; if (h[0] || h[1] || h[2] != 0xFF || (uint8_t)(len + h[4]) || len < 2) { i2cGet(false); i2cStop(); return -1; }
+  uint8_t sum = 0; int n = 0; bool ok = true;
+  for (int i = 0; i < len; i++) { uint8_t v = i2cGet(true); sum += v; if (i == 0) ok &= v == 0xD5; else if (i == 1) ok &= v == cmd + 1; else if (n < cap) b[n++] = v; }
+  sum += i2cGet(true); i2cGet(false); i2cStop(); return ok && !sum ? n : -1;
+}
+static int pnCmd(const uint8_t* c, uint8_t n, uint8_t* b, int cap, uint32_t ms = 60) { return pnSend(c, n) && pnWait(ms) ? pnRecv(c[0], b, cap) : -1; }
+static bool gotTag(const uint8_t* b, int n, bool& type2) { if (n < 6 || !b[0]) return false; type2 = b[4] == 0x00; return true; }   // SAK 0 — мітка без паролів
+bool nfcBegin() {
+  if (bus != BUS_NO) return false;                          // ті самі піни зайняв гіроскоп
+  for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT_PULLUP); digitalWrite(p, HIGH); pinMode(p, OUTPUT_OPEN_DRAIN | INPUT | PULLUP); }
+  uint8_t b[8]; const uint8_t ver[] = {0x02}, sam[] = {0x14, 1, 0x14, 1}, retry[] = {0x32, 5, 0xFF, 1, 2}; bool ok = false;
+  for (int i = 0; i < 3 && !ok; i++) { ok = pnCmd(sam, 4, b, 8) >= 0 && pnCmd(ver, 1, b, 8) >= 4 && b[0] == 0x32; if (!ok) delay(5); }   // перша команда після сну може загубитись
+  if (ok) pnCmd(retry, 5, b, 8);                            // не чекати мітку вічно
+  if (!ok) for (uint8_t p : {SDA_P, SCL_P}) pinMode(p, INPUT);
+  asked = false; nfcT = 0; return nfcOn = ok;
+}
+void nfcEnd() { if (!nfcOn) return; const uint8_t sleep[] = {0x16, 0x20}; uint8_t b[4]; pnCmd(sleep, 2, b, 4, 20); for (uint8_t p : {SDA_P, SCL_P}) pinMode(p, INPUT); nfcOn = asked = false; }
+static const uint8_t FIND[] = {0x4A, 1, 0};
+static bool pollStep(bool& has, bool& type2) {              // запитали — і малюємо далі, відповідь заберемо потім
+  if (!asked) { if (millis() - nfcT < 200) return false; nfcT = millis(); if (!pnSend(FIND, 3)) { has = false; return true; } asked = true; return false; }
+  if (!pnReady()) { if (millis() - nfcT > 600) { asked = false; has = false; return true; } return false; }
+  uint8_t b[24]; int n = pnRecv(0x4A, b, sizeof b); asked = false; nfcT = millis(); has = gotTag(b, n, type2); return true;
+}
+static bool tagHere(bool& type2) { if (asked) { pnWait(200); uint8_t x[24]; pnRecv(0x4A, x, sizeof x); asked = false; } uint8_t b[24]; return gotTag(b, pnCmd(FIND, 3, b, sizeof b, 200), type2); }
+static bool tagRead4(uint8_t p, uint8_t* b16) { uint8_t c[] = {0x40, 1, 0x30, p}, b[20]; int n = pnCmd(c, 4, b, sizeof b); if (n < 17 || b[0] & 0x3F) return false; memcpy(b16, b + 1, 16); return true; }
+static bool tagWrite(uint8_t p, const uint8_t* d) { uint8_t c[] = {0x40, 1, 0xA2, p, d[0], d[1], d[2], d[3]}, b[4]; return pnCmd(c, 8, b, sizeof b, 100) >= 1 && !(b[0] & 0x3F); }
+#endif
+
+static const char* const URI[] = {"", "http://www.", "https://www.", "http://", "https://", "tel:", "mailto:"};
+static bool tagLoad(NfcTag& t) {
+  uint8_t h[16]; if (!tagRead4(0, h)) return false;
+  t.kind = NFC_NTAG; uint8_t cc = h[14]; t.bytes = cc * 8; strcpy(t.type, cc == 0x12 ? "NTAG213" : cc == 0x3E ? "NTAG215" : cc == 0x6D ? "NTAG216" : "Ultralight");
+  t.readOnly = h[12] != 0xE1 || (h[15] & 0x0F) || h[10] || h[11]; t.blank = true; t.link = false; t.data[0] = 0;
+  if (h[12] != 0xE1) return true;                           // не розмічена під NDEF — показати, але не чіпати
+  uint8_t m[208]; for (int i = 0; i < 208; i += 16) if (i >= t.bytes || !tagRead4(4 + i / 4, m + i)) { if (!i) return false; memset(m + i, 0, 208 - i); break; }
+  int p = 0; while (p < 190 && m[p] != 3) { if (m[p] == 0) p++; else if (m[p] == 0xFE) return true; else p += 2 + m[p + 1]; }
+  if (p >= 190 || !m[p + 1]) return true;
+  t.blank = false; const uint8_t* r = m + p + 2; int room = 208 - (p + 2);
+  if (!(r[0] & 0x10) || r[1] != 1) { strcpy(t.data, "(other data)"); return true; }
+  int n = min((int)r[2], room - 4), at = 0; const uint8_t* d = r + 4;
+  if (r[3] == 'U' && n > 0) { t.link = true; at = strlcpy(t.data, d[0] < 7 ? URI[d[0]] : "", sizeof t.data); d++; n--; }
+  else if (r[3] == 'T' && n > 0) { int l = (d[0] & 0x3F) + 1; if (l > n) l = n; d += l; n -= l; }
+  else { strcpy(t.data, "(other data)"); return true; }
+  for (int i = 0; i < n && at < (int)sizeof t.data - 1; i++) t.data[at++] = d[i]; t.data[at] = 0; return true;
+}
+bool nfcPoll(NfcTag& t) {
+  if (!nfcOn) return false; bool has = false, type2 = false; if (!pollStep(has, type2)) return false;
+  memset(&t, 0, sizeof t); if (!has) return true; if (!type2) { t.kind = NFC_OTHER; return true; }
+  if (!tagLoad(t)) t.kind = NFC_NOTAG; return true;         // забрали посеред читання
+}
+bool nfcWrite(const char* data, bool link, char* err, size_t en) {
+  auto fail = [&](const char* e) { strlcpy(err, e, en); return false; }; bool type2; NfcTag t{};
+  if (!nfcOn || !tagHere(type2)) return fail("Tag moved away"); if (!type2) return fail("Not an NTAG tag"); if (!tagLoad(t)) return fail("Tag moved away"); if (t.readOnly) return fail("Tag is read-only");
+  uint8_t m[208] = {0}; int n = 2; m[0] = 3; size_t len = strlen(data);
+  if (len) {
+    int pre = 0; if (link) for (int i = 1; i < 7; i++) if (!strncmp(data, URI[i], strlen(URI[i]))) { pre = i; break; }
+    if (link) { data += strlen(URI[pre]); len = strlen(data); }
+    size_t pl = len + (link ? 1 : 3); if (pl > 190 || pl + 7 > t.bytes) return fail("Too long for this tag");
+    m[1] = pl + 4; m[2] = 0xD1; m[3] = 1; m[4] = pl; m[5] = link ? 'U' : 'T'; if (link) m[6] = pre; else { m[6] = 2; m[7] = 'e'; m[8] = 'n'; }
+    n = link ? 7 : 9; memcpy(m + n, data, len); n += len;
+  }
+  m[n++] = 0xFE; uint8_t first[4] = {3, 0, m[2], m[3]};
+  if (!tagWrite(4, first)) return fail("Tag moved away");   // довжину пишемо останньою: обірваний запис лишить порожню мітку, а не сміття
+  for (int i = 4; i < n; i += 4) if (!tagWrite(4 + i / 4, m + i)) return fail("Hold it still, try again");
+  if (!tagWrite(4, m)) return fail("Hold it still, try again");
+  for (int i = 0; i < n; i += 16) { uint8_t b[16]; if (!tagRead4(4 + i / 4, b) || memcmp(b, m + i, min(16, n - i))) return fail("Check failed, try again"); }
+  return true;
+}
 #endif

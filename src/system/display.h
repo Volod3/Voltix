@@ -25,6 +25,9 @@ public:
   void sendBuffer();        // часткове оновлення (замість U8G2::sendBuffer)
   void sendBufferFull();    // повне оновлення — після сну, інверсії, зміни шини
   void invalidate() { shadowValid = false; }
+  // Інверсія входить у сам кадр: апаратна команда діяла раніше, ніж доходили нові пікселі, і на мить блимали «кубики»
+  void setInvert(bool on) { if (on != inv) { inv = on; invDirty = true; } }
+  bool inverted() const { return inv; }
   // Швидка відправка готового кадру 1024 Б (Arduboy): сторінки цілком, великими I2C-пакетами, без u8g2.
   // Викликати лише з одного потоку, поки інші не чіпають екран.
   void sendFrameFast(const uint8_t* frame);
@@ -47,6 +50,7 @@ public:
 private:
   void push(const uint8_t* frame, bool force);
   int16_t contrastNow = -1;
+  bool inv = false, invDirty = false;
   uint32_t errs = 0;
   uint8_t shadow[1024];
   bool shadowValid = false;

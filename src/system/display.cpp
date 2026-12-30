@@ -57,7 +57,8 @@ static void displayTask(void*) {
 
 void VoltixDisplay::push(const uint8_t* frame, bool force) {
   xSemaphoreTake(txLock, portMAX_DELAY);
-  memcpy(txNext, frame, 1024); if (force) txForce = true; txPending = true;
+  if (inv) for (int i = 0; i < 1024; i += 4) *(uint32_t*)(txNext + i) = ~*(const uint32_t*)(frame + i); else memcpy(txNext, frame, 1024);
+  if (force) txForce = true; txPending = true;
   xSemaphoreGive(txLock);
   xTaskNotifyGive(txTask);
 }
@@ -105,15 +106,20 @@ void VoltixDisplay::sendBuffer() {
   if (transDur) { memcpy(fresh, buf, 1024); composeTransition(buf); composed = true; }
   bool changed = false;
 #if DISPLAY_ASYNC
-  if (!shadowValid || memcmp(shadow, buf, 1024)) {
+  if (!shadowValid || invDirty || memcmp(shadow, buf, 1024)) {
+    invDirty = false;
     push(buf, !shadowValid);
     memcpy(shadow, buf, 1024); shadowValid = true; changed = true;
   }
   if (composed) memcpy(buf, fresh, 1024);
 #else
+  if (invDirty) { shadowValid = false; invDirty = false; }
+  const uint8_t flip = inv ? 0xFF : 0;
   if (!shadowValid) {
-    U8G2::sendBuffer();
     memcpy(shadow, buf, 1024);
+    if (flip) for (int i = 0; i < 1024; i++) buf[i] ^= flip;
+    U8G2::sendBuffer();
+    if (flip) memcpy(buf, shadow, 1024);
     shadowValid = true;
     changed = true;
   } else {
@@ -126,8 +132,11 @@ void VoltixDisplay::sendBuffer() {
         bool diff = (t < 16) && memcmp(row + t * 8, srow + t * 8, 8) != 0;
         if (diff && runStart < 0) runStart = t;
         if (!diff && runStart >= 0) {
-          updateDisplayArea(runStart, page, t - runStart, 1);
           memcpy(srow + runStart * 8, row + runStart * 8, (t - runStart) * 8);
+          uint8_t* cut = buf + page * 128 + runStart * 8; int cn = (t - runStart) * 8;
+          if (flip) for (int i = 0; i < cn; i++) cut[i] ^= flip;
+          updateDisplayArea(runStart, page, t - runStart, 1);
+          if (flip) for (int i = 0; i < cn; i++) cut[i] ^= flip;
           runStart = -1;
           changed = true;
         }
@@ -147,7 +156,8 @@ void VoltixDisplay::sendBuffer() {
 // через що повний кадр займав ~70 мс. Тут — по сторінці: 3 байти команд і 2 пакети по 64 байти даних.
 void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
 #if DISPLAY_ASYNC
-  if (shadowValid && !memcmp(shadow, frame, 1024)) return;
+  if (shadowValid && !invDirty && !memcmp(shadow, frame, 1024)) return;
+  invDirty = false;
   push(frame, !shadowValid);
   memcpy(shadow, frame, 1024); shadowValid = true; seq++; frames++;
 #else
@@ -162,7 +172,7 @@ void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
     Wire.endTransmission(true);
     for (uint8_t h = 0; h < 2; h++) {
       Wire.beginTransmission(addr);
-      Wire.write((uint8_t)0x40); Wire.write(row + h * 64, 64);
+      Wire.write((uint8_t)0x40); for (int i = 0; i < 64; i++) Wire.write((uint8_t)(row[h * 64 + i] ^ (inv ? 0xFF : 0)));
       Wire.endTransmission(true);
     }
     memcpy(srow, row, 128);
@@ -175,11 +185,14 @@ void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
 void VoltixDisplay::sendBufferFull() {
 #if DISPLAY_ASYNC
   push(getBufferPtr(), true);
+  memcpy(shadow, getBufferPtr(), 1024); shadowValid = true;
 #else
+  shadowValid = false; uint8_t* b = getBufferPtr(); memcpy(shadow, b, 1024);
+  if (inv) for (int i = 0; i < 1024; i++) b[i] ^= 0xFF;
   U8G2::sendBuffer();
+  memcpy(b, shadow, 1024); shadowValid = true;
 #endif
-  memcpy(shadow, getBufferPtr(), 1024);
-  shadowValid = true;
+  invDirty = false;
   seq++;
 }
 

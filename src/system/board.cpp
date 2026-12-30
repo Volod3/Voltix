@@ -195,8 +195,8 @@ static bool meterRead(float& volts, float& mA) {
   return volts > 1.0f;
 }
 #else
-float emuBatVolts(); int emuCharge();
-static bool meterRead(float& volts, float& mA) { volts = emuBatVolts(); mA = emuCharge() ? -420.0f : 96.0f + 8 * sinf(millis() / 700.0f); return true; }
+float emuBatVolts(); int emuCharge(); int emuLoadMa();
+static bool meterRead(float& volts, float& mA) { volts = emuBatVolts(); mA = emuCharge() ? -420.0f : emuLoadMa() ? (float)emuLoadMa() : 96.0f + 8 * sinf(millis() / 700.0f); return true; }
 #endif
 
 // Літієвий акумулятор без навантаження: напруга → відсоток

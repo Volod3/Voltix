@@ -140,9 +140,9 @@ static bool runMenu() {                                   // true — відкр
     case F_PASTE: if (clipPasteFile(cwd)) scan(); return false;
     case F_RENAME: strlcpy(renameBuf, e.name, sizeof renameBuf); kbOpen("New name", renameBuf, sizeof renameBuf); renaming = true; newKind = 0; return true;
     case F_DELETE:
-      if (uiConfirm("Delete?", e.name, e.dir ? "folder must be empty" : nullptr)) {
-        bool ok = e.dir ? LittleFS.rmdir(p) : LittleFS.remove(p);
-        uiToast(ok ? "Deleted" : "Can't delete", ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR); fsInvalidate(); scan();
+      if (uiConfirm("Delete?", e.name, e.dir ? "with everything inside" : nullptr)) {
+        bool ok = fileDelete(p); keyConsumeAll();
+        uiToast(ok ? "Deleted" : "Can't delete", ICON_TRASH); audioEvent(ok ? SND_SUCCESS : SND_ERROR); scan();
       }
       return false;
     default: newKind = r == F_FILE ? 1 : 2; renameBuf[0] = 0; kbOpen(newKind == 1 ? "New file name" : "New folder name", renameBuf, sizeof renameBuf); renaming = true; return true;

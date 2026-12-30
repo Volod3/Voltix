@@ -42,6 +42,8 @@ void settingsLoad() {
   if (vs.aiStyle > 2) vs.aiStyle = 0;
   if (vs.stripN < 1 || vs.stripN > 60) vs.stripN = 16;
   if (vs.stripBr < 5 || vs.stripBr > 100) vs.stripBr = 35;
+  if (vs.panelTile > 4) vs.panelTile = 0;
+  vs.rootPass[sizeof vs.rootPass - 1] = 0;
   if (vs.tzHours < -12 || vs.tzHours > 14) vs.tzHours = 2;
 }
 

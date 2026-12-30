@@ -74,6 +74,9 @@ static const char* lSsSt(int v) { static const char* n[] = {"Logo", "Black"}; re
 static int gBatP() { return vs.batPercent; }
 static void sBatP(int v) { vs.batPercent = v; saveAll(); }
 
+static int gTile() { return vs.panelTile; }
+static void sTile(int v) { vs.panelTile = v; saveAll(); }
+static const char* lTile(int v) { static const char* n[] = {"Sound", "Terminal", "AI chat", "My apps", "Invert"}; return n[v]; }
 static const Item DISPLAY_ITEMS[] = {
   {"Brightness", T_SLIDER, gBright, sBright, 1, 20, 1, lPct20, nullptr},
   {"Invert colors", T_TOGGLE, gInvert, sInvert, 0, 1, 1, nullptr, nullptr},
@@ -88,6 +91,7 @@ static const Item DISPLAY_ITEMS[] = {
   {"Battery %", T_TOGGLE, gBatP, sBatP, 0, 1, 1, nullptr, nullptr},
   {"Menu stars", T_TOGGLE, gStars, sStars, 0, 1, 1, nullptr, nullptr},
   {"Clock in menu", T_TOGGLE, gClock, sClock, 0, 1, 1, nullptr, nullptr},
+  {"Panel button", T_CHOICE, gTile, sTile, 0, 4, 1, lTile, nullptr},
   {"Boot animation", T_TOGGLE, gBootLogo, sBootLogo, 0, 1, 1, nullptr, nullptr},
 };
 
@@ -109,18 +113,27 @@ static int gClick() { return vs.keyClick; }
 static void sClick(int v) { vs.keyClick = v; saveAll(); }
 static void aTest() { audioPlayRtttl("test:d=8,o=6,b=180:c,e,g,c7,4p,g,4c7"); }
 #if defined(BOARD_ULTRA)
-static const uint8_t BUZ_PINS[6] = {PIN_EXP2, PIN_EXP1, PIN_EXP3, PIN_EXP4, PIN_EXP5, PIN_EXP2};   // вільні піни роз'єму EXP
-static const uint8_t AUX_PINS[5] = {PIN_EXP2, PIN_EXP1, PIN_EXP3, PIN_EXP4, PIN_EXP5};
+static const uint8_t BUZ_PINS[6] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5, PIN_EXP2};   // вільні піни роз'єму EXP
+static const uint8_t AUX_PINS[5] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5};
 #else
 static const uint8_t BUZ_PINS[6] = {5, 4, 15, 18, 19, 0};
 static const uint8_t AUX_PINS[5] = {15, 12, 2, 5, 0};
 #endif
 static int gBuzPin() { for (int i = 0; i < 6; i++) if (BUZ_PINS[i] == buzPin) return i; return 0; }
 static void sBuzPin(int v) { buzPin = BUZ_PINS[v]; audioSetPins(buzPin, vs.auxPin); audioEvent(SND_NAV); saveAll(); }
-static const char* lPinBuz(int v) { static char b[8]; snprintf(b, sizeof b, "GPIO %d", BUZ_PINS[v]); return b; }
+// Ultra: піни звуться так, як підписано роз'єм, — EXP1…EXP5
+static const char* pinName(uint8_t p) {
+  static char b[10];
+#if defined(BOARD_ULTRA)
+  static const uint8_t E[5] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5};
+  for (int i = 0; i < 5; i++) if (E[i] == p) { snprintf(b, sizeof b, "EXP%d", i + 1); return b; }
+#endif
+  snprintf(b, sizeof b, "GPIO %d", p); return b;
+}
+static const char* lPinBuz(int v) { return pinName(BUZ_PINS[v]); }
 static int gAuxPin() { for (int i = 0; i < 5; i++) if (AUX_PINS[i] == vs.auxPin) return i; return 0; }
 static void sAuxPin(int v) { vs.auxPin = AUX_PINS[v]; audioSetPins(buzPin, vs.auxPin); saveAll(); }
-static const char* lPinAux(int v) { static char b[8]; snprintf(b, sizeof b, "GPIO %d", AUX_PINS[v]); return b; }
+static const char* lPinAux(int v) { return pinName(AUX_PINS[v]); }
 
 static const Item SOUND_ITEMS[] = {
   {"Volume", T_SLIDER, gVol, sVol, 0, 5, 1, lVol, nullptr},
@@ -159,7 +172,6 @@ static const Item GAME_ITEMS[] = {
   {"Game speed", T_CHOICE, gGSpeed, sGSpeed, 0, 2, 1, lGSpeed, nullptr},
   {"Game sounds", T_TOGGLE, gGSnd, sGSnd, 0, 1, 1, nullptr, nullptr},
   {"LED effects", T_TOGGLE, gGLed, sGLed, 0, 1, 1, nullptr, nullptr},
-  {"Haptic clicks", T_TOGGLE, gVib, sVib, 0, 1, 1, nullptr, nullptr},
 #if HAS_PROMICRO
   {"Arduboy games", T_CHOICE, gPad, sPad, 0, 1, 1, lPad, nullptr},
 #endif
@@ -276,10 +288,14 @@ static void sAOff(int v) { vs.autoOff = v; saveAll(); }
 static const char* lAOff(int v) { static const char* n[] = {"Never", "5 min", "10 min", "30 min", "1 hour"}; return n[v]; }
 static void aPowerOff() { if (uiConfirm("Power off", "Turn on again:", "hold A")) powerOff(); }
 
+static int gHog() { return vs.hogWarn; }
+static void sHog(int v) { vs.hogWarn = v; saveAll(); }
+static void aHog() { const PowerInfo& p = powerInfo(); uiHogShow(p.mA > 200 ? p.mA : 300); }
 static const Item BAT_ITEMS[] = {
   {"Power saving", T_CHOICE, gSave, sSave, 0, 2, 1, lSave, nullptr},
   {"Auto power off", T_CHOICE, gAOff, sAOff, 0, 4, 1, lAOff, nullptr},
-  {"Power off", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aPowerOff},
+  {"200 mA warning", T_TOGGLE, gHog, sHog, 0, 1, 1, nullptr, nullptr},
+  {"Show the warning", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aHog},
   {"Now", T_INFO, nullptr, nullptr, 0, 0, 0, lBatNow, nullptr},
   {"Calibrate", T_ACTION, nullptr, nullptr, 0, 0, 0, lCalib, aCalib},
   {"Reset calibration", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aCalibReset},
@@ -341,7 +357,7 @@ static const Category CATS[] = {
   {"Connections", ICON_WIFI, NET_ITEMS, N(NET_ITEMS), "Wi-Fi, Bluetooth, time"},
   {"LED", ICON_LED, LED_ITEMS, N(LED_ITEMS), "RGB, effects"},
   {"Controls", ICON_KEYBOARD, CTRL_ITEMS, N(CTRL_ITEMS), "buttons, IR"},
-  {"Battery", ICON_BATTERY, BAT_ITEMS, N(BAT_ITEMS), "saving, power off"},
+  {"Battery", ICON_BATTERY, BAT_ITEMS, N(BAT_ITEMS), "saving, 200 mA warning"},
   {"System", ICON_CHIP, SYS_ITEMS, N(SYS_ITEMS), "storage, about, reset"},
 };
 
@@ -358,8 +374,8 @@ static void editText(const char* title, char* target, size_t cap, bool pass) {
   editing = true;
 }
 
-static void catItem(int i, int y, bool, void*) {
-  u8g2.drawXBM(4, y + 1, 16, 16, CATS[i].icon);
+static void catItem(int i, int y, bool sel, void*) {
+  uiIconLive(4, y, CATS[i].icon, sel);
   u8g2.setFont(UI_FONT);
   uiDrawUTF8(26, y + 9, CATS[i].name);
   u8g2.setFont(u8g2_font_4x6_tf);

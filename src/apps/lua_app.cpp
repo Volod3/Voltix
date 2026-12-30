@@ -6,6 +6,7 @@
 #include "../games/engine.h"
 #include "../system/inet.h"
 #include "../system/net.h"
+#include "../system/ai.h"
 #include "../system/board.h"
 #include "../system/expmod.h"
 #include <time.h>
@@ -190,7 +191,7 @@ FN(l_online) { lua_pushboolean(L, netState() == NET_CONNECTED); return 1; }
 #undef I
 #undef F
 
-static const luaL_Reg API[] = {{"cls", l_cls}, {"color", l_color}, {"pixel", l_pixel}, {"line", l_line}, {"box", l_box}, {"frame", l_frame}, {"circle", l_circle}, {"font", l_font},
+static const luaL_Reg API[] = {{"cls", l_cls}, {"clear", l_cls}, {"color", l_color}, {"pixel", l_pixel}, {"line", l_line}, {"box", l_box}, {"frame", l_frame}, {"circle", l_circle}, {"font", l_font},
   {"text", l_text}, {"center", l_center}, {"width", l_width}, {"header", l_header}, {"bar", l_bar}, {"sprite", l_sprite}, {"key", l_key}, {"pressed", l_pressed}, {"repeated", l_repeat},
   {"tone", l_tone}, {"play", l_play}, {"millis", l_millis}, {"clock", l_clock}, {"exit", l_exit}, {"toast", l_toast}, {"burst", l_burst}, {"pop", l_pop}, {"shake", l_shake},
   {"pin_write", l_pwrite}, {"pin_read", l_pread}, {"pin_analog", l_analog}, {"led", l_led}, {"battery", l_battery}, {"temperature", l_temp}, {"tilt", l_tilt}, {"save", l_save}, {"load_data", l_load},
@@ -317,10 +318,12 @@ void appLuaRun() {
     case S_ASK: case S_PERMS: permScreen(); return;
     case S_EDIT: if (!editorRun()) { scr = S_LIST; scanApps(); u8g2.startTransition(-1); } return;
     case S_ERR: {
+      const bool canAi = HAS_PSRAM && vs.aiAgent;
+      if (canAi && keyPressed(BTN_RIGHT)) { char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s", errRun.file); char e[128]; strlcpy(e, errRun.err, sizeof e); keyConsumeAll(); errRun.err[0] = 0; scr = S_LIST; if (aiAskFix(p, e)) navGo(MODE_AI); return; }
       if (keyPressed(BTN_B) || keyPressed(BTN_A)) { bool ed = keyPressed(BTN_A); keyConsumeAll(); errRun.err[0] = 0; scr = S_LIST; if (ed) { char p[FS_PATH]; snprintf(p, sizeof p, "/apps/%s", errRun.file); if (editorOpen(p, false)) scr = S_EDIT; } u8g2.startTransition(1); return; }
       u8g2.clearBuffer(); uiHeader("App error"); u8g2.setFont(u8g2_font_4x6_tf); const char* e = errRun.err; int y = 21;
       while (*e && y < 54) { int n = min(31, (int)strlen(e)), k = n; if (e[n]) { while (k > 12 && e[k] != ' ') k--; if (k <= 12) k = n; } char b[34]; strlcpy(b, e, k + 1); u8g2.drawStr(2, y, b); e += k; while (*e == ' ') e++; y += 8; }
-      uiFooter("A: edit", "B: back"); u8g2.sendBuffer(); return;
+      uiFooter(canAi ? "A: edit  >: AI fix" : "A: edit", "B: back"); u8g2.sendBuffer(); return;
     }
     case S_NEW:
       nl.count = 3; nl.top = 12; nl.rowH = 17; nl.visible = 3; uiListInput(nl);

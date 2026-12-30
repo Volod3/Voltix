@@ -29,6 +29,7 @@ def load():
     L.emu_run.argtypes = [ctypes.c_int]
     L.emu_key.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
     L.emu_frame.argtypes = [ctypes.c_char_p]; L.emu_frame.restype = ctypes.c_uint32
+    L.emu_type.argtypes = [ctypes.c_char_p]
     L.emu_set.argtypes = [ctypes.c_char_p, ctypes.c_int]
     return L
 
@@ -57,6 +58,9 @@ def run(L, name, steps, outdir):
             L.emu_run(st[1])
         elif k == "set":
             L.emu_set(st[1].encode(), st[2])
+        elif k == "type":                                     # ("type", "текст") — ввести у відкриту клавіатуру й підтвердити
+            L.emu_type(st[1].encode()); L.emu_run(120)
+            if len(st) < 3: L.emu_set(b"enter", 1); L.emu_run(500)
         elif k == "file":                                     # ("file", "/тека/назва", "вміст") — покласти файл на диск приставки
             p = os.path.join(DATA, "fs", st[1].lstrip("/")); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(st[2])
         elif k == "shot":
@@ -79,7 +83,7 @@ def one(name):
     data = os.path.join(HERE, "build", "shoot_data_" + BOARD, name)
     shutil.rmtree(data, ignore_errors=True); os.makedirs(os.path.dirname(data), exist_ok=True)
     DATA = data; L.emu_start(data.encode(), 0)
-    L.emu_run(2600)                       # заставка
+    if name != "boot": L.emu_run(5600)    # заставка
     out = os.path.join(HERE, "shots" if BOARD == "ultra" else "shots_" + BOARD, name)
     os.makedirs(out, exist_ok=True)
     shots = run(L, name, dict((n, s) for n, s in SCENARIOS)[name], out)

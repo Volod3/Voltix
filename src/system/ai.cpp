@@ -179,7 +179,41 @@ void aiClean(char* s) {
   *o = 0;
 }
 
+// ── Помічник: вийняти з відповіді програму й команди ─────────────────────────
+static char* appCode = nullptr; static char appName[25] = ""; static char cmdQ[4][120]; static int cmdN = 0, cmdI = 0;
+const char* aiPendingApp() { return appCode; }
+const char* aiPendingAppName() { return appName; }
+void aiPendingAppDone() { free(appCode); appCode = nullptr; }
+bool aiPendingCmd(char* o, size_t n) { if (cmdI >= cmdN) return false; strlcpy(o, cmdQ[cmdI++], n); return true; }
+void aiNote(const char* t) { if (st != AI_BUSY && *t) { push(false, t); if (nMsg) at(curChat, nMsg - 1).t = millis(); } }
+static void takeActions(char* s) {
+  aiPendingAppDone(); cmdN = cmdI = 0; if (!vs.aiAgent || !HAS_PSRAM) return;
+  char* bare = strstr(s, "```") ? nullptr : strstr(s, "--[[");            // деякі моделі шлють код без огорожі ```
+  for (char* a = bare ? bare : strstr(s, "```"); a; a = strstr(a, "```")) {
+    char* body = bare ? bare : strchr(a, '\n'); if (!body) break; if (!bare) body++; char* e = strstr(body, "```"); size_t n = e ? e - body : strlen(body);
+    if (bare) { char* last = nullptr; for (char* q = body; (q = strstr(q, "\nend")); q += 4) last = q; if (last) n = last + 4 - body; }      // після коду міг бути текст
+    bool isApp = false; for (const char* k : {"function draw", "function update", "GameOS app"}) { char* f = strstr(body, k); if (f && f < body + n) isApp = true; }
+    if (!isApp || appCode) { a = e ? e + 3 : body + n; if (!e) break; continue; }
+    char* h = strstr(body, "--[["); if (h && h < body + n) { n -= h - body; body = h; }
+    String head = "--[[ GameOS app\n";                            // шапку складаємо самі: дозволи — за функціями, які код справді кличе
+    static const struct { const char* fn; const char* perm; } P[] = {{"battery(", "sensors"}, {"temperature(", "sensors"}, {"tilt(", "sensors"}, {"pin_", "pins"}, {"led(", "pins"}, {"file_", "files"}, {"http_", "net"}, {"online(", "net"}, {"function background", "background"}};
+    char old = body[n]; body[n] = 0; for (auto& p : P) if (strstr(body, p.fn) && head.indexOf(p.perm) < 0) { head += "needs = "; head += p.perm; head += "\n"; } body[n] = old;
+    if (h) { const char* nl = (const char*)memchr(body, '\n', n); if (nl) { n -= nl + 1 - body; body += nl + 1 - body; } } else head += "name = AI app\n]]\n";
+    const size_t hn = head.length(); appCode = (char*)bigAlloc(hn + n + 2); if (!appCode) return; memcpy(appCode, head.c_str(), hn); memcpy(appCode + hn, body, n); appCode[hn + n] = 0;
+    strcpy(appName, "AI app"); if (char* q = strstr(appCode, "name")) { q += 4; while (*q == ' ' || *q == '=') q++; int k = 0; while (*q && *q != '\n' && *q != '\r' && k < 24) appName[k++] = strchr("/\\:*?\"<>|", *q) ? '_' : *q, q++; while (k && appName[k - 1] == ' ') k--; appName[k] = 0; while (k && (uint8_t)appName[k - 1] >= 0xC0) appName[--k] = 0; if (!k) strcpy(appName, "AI app"); }
+    char note[60]; int k = snprintf(note, sizeof note, "[app: %s]%s", appName, e || bare ? "" : " (cut off)"); char* tail = e ? e + 3 : bare ? body + n : a + strlen(a);
+    if (!e && !(bare && strstr(appCode, "function draw") && strlen(s) < AI_TEXT - 8)) aiPendingAppDone();                                  // не дописав до кінця — такий код лише зламається
+    size_t tl = strlen(tail); if ((size_t)(tail - a) >= (size_t)k) { memcpy(a, note, k); memmove(a + k, tail, tl + 1); a += k; } else break;
+  }
+  for (char* p = s; p && *p && cmdN < 4;) { char* e = strchr(p, '\n'); size_t n = e ? e - p : strlen(p); const char* c = p; while (*c == ' ' || *c == '`') c++; if (c[0] == '$' && c[1] == ' ' && n - (c - p) > 2) { size_t m = min(n - (size_t)(c - p) - 2, sizeof cmdQ[0] - 1); memcpy(cmdQ[cmdN], c + 2, m); cmdQ[cmdN][m] = 0; for (char* q = cmdQ[cmdN]; *q; q++) if (*q == '`' || *q == '\r') *q = ' '; cmdN++; } p = e ? e + 1 : nullptr; }
+}
+bool aiAskFix(const char* path, const char* error) {
+  if (st == AI_BUSY) { uiToast("AI is busy", ICON_CHAT); return false; }
+  char b[260]; snprintf(b, sizeof b, "Fix my app %s\nError: %s", path, error); aiAsk(b); return true;
+}
+
 static void finish() {                                   // головний потік: задача завершилась
+  if (live) takeActions(live);
   if (live) aiClean(live);
   bool have = live && live[0];
   if (have) { push(false, live); if (nMsg) at(curChat, nMsg - 1).t = millis() - 2000; }   // бульбашка вже на екрані — вдруге не виїжджає
@@ -217,17 +251,38 @@ static const struct { int tokens; const char* say; } STYLE[3] = {
   {500, "Answer briefly, at most 600 characters."},
   {1300, "Answer in detail but compactly, at most 2200 characters."}};
 
+#if HAS_PSRAM
+#include "ai_guide.h"
+#endif
+// Мова останнього запитання: слабкі моделі плутають українську з польською чи російською, тож кажемо прямо
+static const char* askLang() {
+  const char* q = nullptr; for (int i = nMsg - 1; i >= 0 && !q; i--) if (at(curChat, i).me) q = at(curChat, i).text;
+  bool cyr = false, ru = false; for (const uint8_t* s = (const uint8_t*)q; s && *s; s++) if (*s == 0xD0 || *s == 0xD1) { cyr = true; uint8_t n = s[1]; if (*s == 0xD1 && (n == 0x8B || n == 0x8D || n == 0x8A || n == 0x91)) ru = true; if ((*s == 0xD1 && (n == 0x96 || n == 0x97 || n == 0x94)) || (*s == 0xD0 && (n == 0x86 || n == 0x87 || n == 0x84))) return "Ukrainian"; }
+  return ru ? "Russian" : cyr ? "Ukrainian" : nullptr;
+}
 static bool buildBody(Job& j) {
   Out o; char b[160]; const auto& sty = STYLE[vs.aiStyle > 2 ? 0 : vs.aiStyle];
-  o.raw("{\"model\":"); o.str(curModel()); snprintf(b, sizeof b, ",\"stream\":true,\"max_tokens\":%d,\"messages\":[{\"role\":\"system\",\"content\":", sty.tokens + 200); o.raw(b);
+  o.raw("{\"model\":"); o.str(curModel()); snprintf(b, sizeof b, ",\"stream\":true,\"max_tokens\":%d,\"messages\":[{\"role\":\"system\",\"content\":", vs.aiAgent && HAS_PSRAM ? 2600 : sty.tokens + 200); o.raw(b);
   String sys = "You are a friendly assistant inside GameOS, an OS for a tiny handheld console with a 128x64 screen. ";
-  sys += sty.say;
-  sys += " Plain text only: no markdown, no tables, no emoji. Reply in the user's language (if it is Ukrainian, reply in Ukrainian). "
+  const bool agent = vs.aiAgent && HAS_PSRAM;
+  sys += sty.say; if (agent) sys += " The length limit does not apply to code.";
+  sys += " Plain text only (code only as described below): no markdown, no tables, no emoji. Reply in the user's language. "
          "For math write formulas in simple LaTeX without dollar signs: \\frac{a}{b}, x^{2}, x_{1}, \\sqrt{x}, \\cdot. When solving, put each step on its own line.";
   if (netTimeValid()) { time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); static const char* const WD[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};   // strftime() важить 3 КБ швидкої пам'яті
     snprintf(b, sizeof b, " Now it is %s, %d-%02d-%02d %02d:%02d.", WD[tm.tm_wday % 7], tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min); sys += b; }
+#if HAS_PSRAM
+  if (agent) sys += AI_GUIDE;
+#endif
+  if (const char* l = askLang()) { sys += " IMPORTANT: the user writes in "; sys += l; sys += ". Write your whole answer in "; sys += l; sys += "."; }
   o.str(sys.c_str()); o.raw("}");
-  for (int i = max(0, nMsg - (HAS_PSRAM ? 12 : 6)); i < nMsg; i++) { o.raw(at(curChat, i).me ? ",{\"role\":\"user\",\"content\":" : ",{\"role\":\"assistant\",\"content\":"); o.str(at(curChat, i).text); o.raw("}"); }
+  for (int i = max(0, nMsg - (HAS_PSRAM ? 12 : 6)); i < nMsg; i++) { o.raw(at(curChat, i).me ? ",{\"role\":\"user\",\"content\":" : ",{\"role\":\"assistant\",\"content\":"); 
+    const char* tx = at(curChat, i).text; const char* fx = i == nMsg - 1 && at(curChat, i).me && !strncmp(tx, "Fix my app /apps/", 17) ? tx + 11 : nullptr;
+    if (!fx) o.str(tx);
+    else {                                                 // «виправ»: до запитання додаємо сам код програми
+      String s = tx, p = String(fx).substring(0, String(fx).indexOf('\n')); s += "\nReturn the whole corrected app. Its code:\n";
+      File f = LittleFS.open(p.c_str()); if (f && f.size() < 9000) { char c[129]; int n; while ((n = f.read((uint8_t*)c, 128)) > 0) { c[n] = 0; s += c; } } o.str(s.c_str());
+    }
+    o.raw("}"); }
   o.raw("]}");
   j.body = o.b; j.len = o.n;
   return o.b && o.n + 1 <= o.cap;
@@ -309,14 +364,14 @@ static void work(Job* j) {
   for (int tr = 0; tr < 3 && !stopReq; tr++) {
     code = request(*j);
     if (liveLen || code == 200 || code == 400 || code == 401 || code == 403 || code == 404) break;
-    if (code == 429 && j->prov != AP_FREE) break;
+    if (code == 402 || (code == 429 && j->prov != AP_FREE)) break;
     for (int k = 0; k < (code == 429 ? 25 : 8) && !stopReq; k++) vTaskDelay(pdMS_TO_TICKS(100));   // безкоштовний сервіс відповідає по одному запиту — трохи чекаємо
   }
   if (!liveLen && !stopReq && code != 200) {
     char e[48];
     switch (code) {
       case 401: case 403: strcpy(e, "Wrong key: check Keys"); break;
-      case 402: strcpy(e, "No credits left on this key"); break;
+      case 402: strcpy(e, j->prov == AP_FREE ? "Free AI: 1 answer per 45 s, wait" : "No credits left on this key"); break;
       case 404: case 400: strcpy(e, "Model is not available"); break;
       case 429: strcpy(e, "Too many requests, wait a bit"); break;
       case -1: strcpy(e, "Can't reach the server"); break;
@@ -407,11 +462,13 @@ bool aiHear(uint8_t* wav, size_t, bool) { free(wav); hearT = millis(); return tr
 AiState aiHearState() { return !hearT ? AI_IDLE : millis() - hearT < 1500 ? AI_BUSY : AI_DONE; }
 void aiHearCancel() { hearT = 0; }
 const char* aiHeard() { return "hello from the microphone"; }
-static uint32_t askT = 0; static char fake[400];
+static uint32_t askT = 0; static char fake[900];
 static void askNow() {
   err[0] = 0; workFail = workDone = stopReq = false; liveInit(); st = AI_BUSY; askT = millis();
   if (aiNeedsKey(curProv()) && !aiHasKey(curProv())) { strlcpy(err, "Free key needed: open Keys", sizeof err); st = AI_ERROR; return; }
   const char* q = nMsg ? at(curChat, nMsg - 1).text : "";
+  if (strstr(q, "game")) { strcpy(fake, "Готово, лови гру!\n```lua\n--[[ GameOS app\nname = Ball\n]]\nlocal x, v = 20, 50\nfunction update(dt) x = x + v * dt; if x < 4 or x > 124 then v = -v end; if pressed(\"b\") then exit() end end\nfunction draw() header(\"Ball\"); circle(x, 40, 4, true) end\n```"); return; }
+  if (strstr(q, "disk")) { strcpy(fake, "Зараз гляну.\n$ df"); return; }
   if (strstr(q, "math")) strcpy(fake, "Розв'яжемо:\nx^{2} - 5x + 6 = 0\nD = 25 - 24 = 1\nx_{1} = \\frac{5 + 1}{2} = 3\nx_{2} = \\frac{5 - 1}{2} = 2");
   else snprintf(fake, sizeof fake, "Привіт! Я %s всередині GameOS. Небо блакитне, бо повітря розсіює синє світло сильніше за червоне. Питай ще!", aiBot(vs.aiBot).name);
 }

@@ -12,6 +12,7 @@
 #include "../voltix.h"
 #include "clip.h"
 #include "board.h"
+#include "shell.h"
 #include "net.h"
 #include <WiFi.h>
 #include "blehost.h"
@@ -176,6 +177,13 @@ static void run(char* s) {
   } else if (!strcmp(s, "type")) { kbInputText(arg); }
   else if (!strcmp(s, "shot")) hexOut(u8g2.lastFrame(), 1024);
   else if (!strcmp(s, "mode")) { if (*arg) { int m = atoi(arg); if (!isdigit(*arg)) { m = -1; for (int i = 0; i < MODE_COUNT; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; } if (m >= 0 && m < MODE_COUNT) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
+  else if (!strcmp(s, "sh")) {                                          // та сама оболонка, що й на екрані; власник кабелю підтверджує sudo сам, а пароль питає ПК
+    String r = shellRun(arg); if (shellAct() == SA_SUDO) { if (!shellNeedPass()) { shellAuth(""); r = shellRun(!strcmp(arg, "su") ? "sudo -s" : arg); shellAct(); } else r = "PASSWORD\n"; }
+    for (int i = 0; i < (int)r.length(); i += 200) { for (uint32_t t = millis(); Serial.availableForWrite() < 220 && millis() - t < 200;) delay(1); Serial.print(r.substring(i, i + 200)); }
+    if (!r.endsWith("\n")) Serial.println();
+  }
+  else if (!strcmp(s, "sh-pass")) Serial.println(shellAuth(arg) ? "granted" : "wrong password");
+  else if (!strcmp(s, "sh-prompt")) Serial.println(shellPrompt());
   else if (!strcmp(s, "home")) { extern void launcherReset(), toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }
   else if (!strcmp(s, "mem")) mem();
   else if (!strcmp(s, "info")) info();
@@ -183,10 +191,10 @@ static void run(char* s) {
   else if (!strcmp(s, "cp") || !strcmp(s, "mv")) copyFile(arg, *s == 'm');
   else if (!strcmp(s, "pwr")) { const PowerInfo& p = powerInfo(); Serial.printf("meter %d, %.3f V, %.1f mA (avg %.1f), state %d, %d%%, %d min, cap %u mAh\n", p.meter, p.volts, p.mA, p.mAavg, p.state, p.percent, p.minutes, vs.batCap); }
   else if (!strcmp(s, "ls")) lsDir(*arg ? arg : "/");
-  else if (!strcmp(s, "rm")) { Serial.println(LittleFS.remove(arg) || LittleFS.rmdir(arg) ? "removed" : "cannot remove"); fsInvalidate(); }
+  else if (!strcmp(s, "rm")) { Serial.println(fileDelete(arg) ? "removed" : "cannot remove"); fsInvalidate(); }
   else if (!strcmp(s, "mkdir")) Serial.println(LittleFS.mkdir(arg) ? "ok" : "failed");
   else if (!strcmp(s, "get")) getFile(arg);
-  else if (!strcmp(s, "put")) { char* z = strrchr(arg, ' '); if (z) { *z++ = 0; putFile(arg, strtoul(z, nullptr, 10)); } }
+  else if (!strcmp(s, "put")) { char* z = strrchr(arg, ' '); if (z) { *z++ = 0; putFile(arg, strtoul(z, nullptr, 10)); uiPauseSkip(); } }
   else if (!strcmp(s, "wifi")) { char* p = strchr(arg, '|'); if (p) *p++ = 0; netConnect(arg, p ? p : nullptr); }
   else if (!strcmp(s, "crash")) crashInfo();
   else if (!strcmp(s, "bench")) bench();
@@ -203,7 +211,7 @@ static void run(char* s) {
   Serial.println("ok");
 }
 
-void usbConsoleBegin() { Serial.setRxBufferSize(2048); Serial.setTxBufferSize(2048); Serial.begin(115200); Serial.setTxTimeoutMs(60); }
+void usbConsoleBegin() { Serial.setRxBufferSize(4096); Serial.setTxBufferSize(2048); Serial.begin(115200); Serial.setTxTimeoutMs(60); }
 void usbConsoleLoop() {
   if (vs.usbHost || usbPcActive()) return;
   for (int n = 0; n < 256; n++) {

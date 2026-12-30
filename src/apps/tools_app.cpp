@@ -27,6 +27,7 @@ static const Tool TOOLS[] = {
   {"GPIO", ICON_CHIP, "in, out, PWM, volts", K_HW, TOOL_GPIO},
   {"Wi-Fi air", ICON_RADIO, "channels, free one", K_HW, TOOL_AIR},
 #if defined(BOARD_ULTRA)
+  {"NFC tags", ICON_NFC, "read, write rickroll", K_MOD, 3},
   {"Radio air", ICON_RADIO, "nRF24, CC1101 spectrum", K_MOD, 2},
   {"Level", ICON_SERVO, "gyroscope", K_MOD, 1},
 #endif
@@ -39,9 +40,9 @@ static const int N = sizeof(TOOLS) / sizeof(TOOLS[0]);
 static UiList tl;
 static int running = -1;              // який інструмент відкрито
 
-static void item(int i, int y, bool, void*) {
+static void item(int i, int y, bool sel, void*) {
   // як у «Налаштуваннях»: значок, назва і дрібна підказка під нею
-  u8g2.drawXBM(4, y + 1, 16, 16, TOOLS[i].icon);
+  uiIconLive(4, y, TOOLS[i].icon, sel);
   u8g2.setFont(UI_FONT);
   uiDrawUTF8(26, y + 9, TOOLS[i].name);
   u8g2.setFont(u8g2_font_4x6_tf);

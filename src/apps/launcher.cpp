@@ -2,8 +2,8 @@
 // ──────────────────────────────────────────────────────────────────────────────
 // Головне: карусель Games / Settings / Other. ←/→ — гортати, A — відкрити,
 //          ↑ — верхнє меню (виїжджає згори, як шторка в телефоні).
-// Верхнє:  контраст, ліхтарик, світлодіод, Bluetooth, Wi-Fi. ←/→ — вибір, A — дія,
-//          утримати A на світлодіоді — його налаштування, ↓ або B — сховати.
+// Верхнє:  звук (або інша функція — утримати A), ліхтарик, світлодіод, Bluetooth, Wi-Fi. ←/→ — вибір, A — дія,
+//          ↑ — батарея: A — економія, утримати A — подробиці. ↓ або B — сховати.
 #include "../voltix.h"
 #include "../system/net.h"
 #include "gameos_art.h"
@@ -38,18 +38,8 @@ static void drawHeader(int oy) {
     int bx = wx;                          // праворуч від Wi-Fi (або на його місці)
     for (int r = 0; r < 7; r++) for (int c = 0; c < 5; c++) if (B[r] >> c & 1) u8g2.drawPixel(bx + c, 2 + r + oy);
   }
-  // батарея як в оригіналі: рамка 18×8 + полюс, відсоток ліворуч
   int pct = getBatteryPercent();
-  u8g2.drawFrame(108, 1 + oy, 18, 8);
-  u8g2.drawBox(126, 3 + oy, 2, 4);
-  if (batteryCharging()) {
-    int fw = (int)((millis() / 110) % 17);
-    if (fw) u8g2.drawBox(109, 2 + oy, fw, 6);
-  } else {
-    int fw = pct * 16 / 100;
-    if (fw > 0) u8g2.drawBox(109, 2 + oy, fw, 6);
-    if (pct <= 15 && (millis() / 500) & 1) { u8g2.setDrawColor(0); u8g2.drawBox(109, 2 + oy, 16, 6); u8g2.setDrawColor(1); }
-  }
+  uiBattery(108, oy, 20, 9);
   u8g2.setFont(u8g2_font_4x6_tf);
   char b[6]; snprintf(b, sizeof b, "%d%%", pct);
   if (vs.batPercent) u8g2.drawStr(106 - u8g2.getStrWidth(b), 8 + oy, b);
@@ -144,8 +134,15 @@ static const BigIcon& bigIcon(int i) {
     const uint8_t* b = i == 0 ? GOS_GAMEPAD : GOS_GEAR; int w = i == 0 ? GOS_GAMEPAD_W : GOS_GEAR_W, st = (w + 7) / 8;
     static_assert(GOS_GAMEPAD_W <= 24 && GOS_GEAR_W <= 24, "BigIcon.px розрахований на ширину до 24");
     static BigIcon one, two; one.w = w; one.h = 16; memset(one.px, 0, sizeof one.px);
-    for (int y = 0; y < 16; y++) for (int x = 0; x < w; x++) if (b[y * st + x / 8] >> (x & 7) & 1) one.px[(y * w + x) >> 3] |= 1 << ((y * w + x) & 7);
+    for (int y = 0; y < 16; y++) for (int x = 0; x < w; x++) if (b[y * st + x / 8] >> (x & 7) & 1 && !(i == 0 && y > 2 && y < 9 && x > 3 && x < 20)) one.px[(y * w + x) >> 3] |= 1 << ((y * w + x) & 7);
     scale2x(one, two); scale2x(two, big[i]);
+    if (i == 0) {                                          // хрестовина і чотири круглі кнопки — одразу у великому розмірі, строго симетрично
+      BigIcon& g = big[0]; auto on = [&](int x, int y) { g.px[(y * g.w + x) >> 3] |= 1 << ((y * g.w + x) & 7); };
+      for (int y = -13; y < 13; y++) for (int x = -13; x < 13; x++) {
+        if ((x >= -4 && x < 4) || (y >= -4 && y < 4)) on(28 + x, 24 + y);
+        for (int k = 0; k < 4; k++) { float dx = x + 0.5f - (k == 0 ? -9 : k == 1 ? 9 : 0), dy = y + 0.5f - (k == 2 ? -9 : k == 3 ? 9 : 0); if (dx * dx + dy * dy < 18) on(68 + x, 24 + y); }
+      }
+    }
   }
   return big[i];
 }
@@ -216,12 +213,15 @@ static bool topOpen = false;
 static float topY = 0, topV = 0;          // 0 — сховане, 64 — повністю
 static int tIdx = 4; static float tPos = 4, tVel = 0;
 static int tLabelPrev = 4; static uint32_t tLabelT = 0; static int tLabelDir = 1;
+static bool tBat = false; static float batA = 0;            // курсор на батареї вгорі
 static const int TILE_X[5] = {4, 30, 55, 80, 105};
-static const char* const TILE_NAMES[5] = {"INVERT", "FLASHLIGHT", "LED", "BLUETOOTH", "WIFI"};
+struct FirstTile { const char* name; const uint8_t* icon; };
+static const FirstTile FIRST[5] = {{"SOUND", ICON_SPEAKER}, {"TERMINAL", ICON_TERM}, {"AI CHAT", ICON_BOT}, {"MY APPS", ICON_APPS}, {"INVERT", ICON_INVERT}};      // Settings → Display → Panel button
+static const char* tileName(int i) { static const char* const N[5] = {"", "FLASHLIGHT", "LED", "BLUETOOTH", "WIFI"}; return i < 0 ? "BATTERY" : i ? N[i] : FIRST[vs.panelTile].name; }
 
 static bool tileOn(int i) {
   switch (i) {
-    case 0: return invertColors;
+    case 0: return vs.panelTile == 0 ? buzVol > 0 : vs.panelTile == 4 && invertColors;
     case 2: return ledEnabled;
     case 3: return btEnabled();
     case 4: return netRadioOn() || netApOn();
@@ -229,19 +229,39 @@ static bool tileOn(int i) {
   }
 }
 
+// Значки панелі намальовано навколо однієї точки (cx, cy): вмикання й вимикання нічого не зсуває
+static float glow[5];                                        // 0 — вимкнено, 1 — увімкнено, плавно
 static void drawTileIcon(int i, int x, int oy, bool sel) {
+  const int cx = x + 9, cy = 26 + oy; float t = millis() / 1000.0f; bool live = sel && vs.animSpeed != 3;
+  animTo(glow[i], tileOn(i) ? 1.0f : 0.0f, 0.25f); float g = glow[i];
   switch (i) {
-    case 0: u8g2.drawXBM(x + 2, 19 + oy, 15, 16, GOS_CONTRAST); break;
-    case 1:                                             // ліхтарик
+    case 0:
+      if (vs.panelTile == 0) {                               // динамік: хвилі розходяться; без звуку — хрестик
+        u8g2.drawBox(cx - 8, cy - 2, 4, 5); for (int k = 0; k < 4; k++) u8g2.drawVLine(cx - 4 + k, cy - 3 - k, 7 + 2 * k);
+        if (g > 0.5f) for (int k = 0; k < 3; k++) { if (live && (int)(t * 6) % 4 < k) break; int r = 3 + k * 3; for (int a = -3; a <= 3; a++) { float f = a * 0.24f; u8g2.drawPixel(cx + (int)roundf(cosf(f) * r) , cy + (int)roundf(sinf(f) * r)); } }
+        else { u8g2.drawLine(cx + 3, cy - 2, cx + 7, cy + 2); u8g2.drawLine(cx + 3, cy + 2, cx + 7, cy - 2); }
+      } else uiIconLive(cx - 8, cy - 8, FIRST[vs.panelTile].icon, sel && oy == 0);
+      break;
+    case 1:                                                  // ліхтарик: промені по черзі
       u8g2.drawXBM(x + 4, 20 + oy, 11, 8, GOS_TORCH_TOP);
       u8g2.drawFrame(x + 7, 27 + oy, 5, 7);
+      if (live && fmodf(t, 1.2f) < 0.15f) { u8g2.setDrawColor(0); u8g2.drawBox(x + 4, 20 + oy, 11, 4); u8g2.setDrawColor(1); }
       break;
-    case 2:
-      if (ledEnabled) u8g2.drawXBM(x + 2, 19 + oy, 15, 16, GOS_SUN);
-      else u8g2.drawCircle(x + 9, 27 + oy, 4);           // вимкнений — сонце без променів
-      break;
-    case 3: u8g2.drawXBM(x + 3, 19 + oy, 14, 16, GOS_BT); break;
-    case 4: u8g2.drawXBM(x + 2, 19 + oy, 15, 15, GOS_WIFI); break;
+    case 2: {                                                // сонце: промені виростають із диска, диск стоїть на місці
+      u8g2.drawCircle(cx, cy, 4); if (g > 0.5f) u8g2.drawDisc(cx, cy, 2);
+      float spin = live && g > 0.9f ? t * 0.8f : 0;
+      if (g > 0.08f) for (int k = 0; k < 8; k++) { float a = k * 0.7854f + spin, c = cosf(a), s = sinf(a), r1 = 6, r2 = 6 + 2.4f * g; u8g2.drawLine(cx + (int)roundf(c * r1), cy + (int)roundf(s * r1), cx + (int)roundf(c * r2), cy + (int)roundf(s * r2)); }
+      break; }
+    case 3: {                                                // руна в «краплі»; коли працює — залита, від неї йдуть хвилі
+      if (g > 0.5f) { u8g2.drawRBox(cx - 6, cy - 8, 13, 17, 5); u8g2.setDrawColor(0); } else u8g2.drawRFrame(cx - 6, cy - 8, 13, 17, 5);
+      u8g2.drawXBM(cx - 4, cy - 6, GOS_BT_W, GOS_BT_H, GOS_BT); u8g2.setDrawColor(1);
+      if (g > 0.5f && live) { int k = (int)(t * 4) % 3; if (k) for (int s : {-1, 1}) u8g2.drawVLine(cx + s * (6 + k * 2) + (s > 0 ? 0 : 0), cy - 3 + k, 7 - 2 * k); }
+      break; }
+    case 4: {                                                // Wi-Fi: дуги з'являються знизу вгору
+      int arcs = live ? 1 + (int)(t * 4) % 5 : 9;
+      u8g2.drawDisc(cx, cy + 6, 1);
+      for (int k = 0; k < 3; k++) { if (g > 0.5f && k + 1 > arcs) break; int r = 5 + k * 4; for (int a = -14; a <= 14; a++) { float f = a * 0.056f; int px = cx + (int)roundf(sinf(f) * r), py = cy + 7 - (int)roundf(cosf(f) * r); if (g > 0.5f || (a & 3) == 0) u8g2.drawPixel(px, py); if (g > 0.5f) u8g2.drawPixel(px, py + 1); } }
+      break; }
   }
 }
 
@@ -249,38 +269,56 @@ static void drawTop(int oy) {
   u8g2.setDrawColor(0); u8g2.drawBox(0, max(0, oy), 128, min(64, 64 + oy)); u8g2.setDrawColor(1);
   drawHeader(oy);
   springTo(tPos, tVel, (float)tIdx, 330, 24);
-  // один курсор, що їде між іконками пружиною і в русі трохи «розтягується» в бік руху
+  animTo(batA, tBat ? 1.0f : 0.0f, 0.3f);
+  // один курсор, що їде між іконками пружиною і в русі трохи «розтягується» в бік руху; до батареї — підлітає вгору
   float fp = constrain(tPos, 0.0f, 4.0f);
   int lo = (int)floorf(fp), hi = min(4, lo + 1);
   float cx = TILE_X[lo] + (TILE_X[hi] - TILE_X[lo]) * (fp - lo) + 9.5f;
   float stretch = min(10.0f, fabsf(tVel) * 6.0f);
-  int cw = 23 + (int)roundf(stretch), chh = 23;
-  int cxl = (int)roundf(cx - cw / 2.0f - (tVel > 0 ? stretch / 2 : -stretch / 2));
-  cxl = constrain(cxl, 1, 127 - cw);
-  u8g2.drawRFrame(cxl, 15 + oy, cw, chh, 5);
-  u8g2.drawRFrame(cxl + 1, 16 + oy, cw - 2, chh - 2, 4);
-  for (int i = 0; i < 5; i++) drawTileIcon(i, TILE_X[i], oy, i == tIdx);
+  float k = batA; int cw = 23 + (int)roundf(stretch * (1 - k)), chh = 23;
+  int cxl = constrain((int)roundf(cx - cw / 2.0f - (tVel > 0 ? stretch / 2 : -stretch / 2)), 1, 127 - cw), cyt = 15;
+  if (k < 0.98f) {
+    int xx = cxl + (int)((103 - cxl) * k), yy = cyt + (int)((0 - cyt) * k) + oy, ww = cw + (int)((25 - cw) * k), hh = chh + (int)((13 - chh) * k);
+    if (yy >= 0) { u8g2.drawRFrame(xx, yy, ww, hh, 4); u8g2.drawRFrame(xx + 1, yy + 1, ww - 2, hh - 2, 3); }
+  } else if (oy == 0) { int y = 12 + ((millis() / 300) & 1); for (int i = 0; i < 4; i++) u8g2.drawHLine(118 - i, y + i, 1 + 2 * i); }      // стрілка під батареєю
+  for (int i = 0; i < 5; i++) drawTileIcon(i, TILE_X[i], oy, !tBat && i == tIdx);
   // підпис вибраної плитки (як «WIFI» у макеті) — виїжджає збоку
   u8g2.setFont(u8g2_font_helvB08_tr);
+  int now_ = tBat ? -1 : tIdx; const char *nw = tileName(now_), *pv = tileName(tLabelPrev);
   float lt = min(1.0f, (millis() - tLabelT) / 200.0f), e = easeOutCubic(lt);
   u8g2.setClipWindow(0, max(0, 43 + oy), 127, max(0, 55 + oy));
-  if (lt < 0.7f) u8g2.drawStr(64 - u8g2.getStrWidth(TILE_NAMES[tLabelPrev]) / 2 - (int)(e * 50 * tLabelDir), 53 + oy, TILE_NAMES[tLabelPrev]);
-  u8g2.drawStr(64 - u8g2.getStrWidth(TILE_NAMES[tIdx]) / 2 + (int)((1 - e) * 50 * tLabelDir), 53 + oy, TILE_NAMES[tIdx]);
+  if (lt < 0.7f) u8g2.drawStr(64 - u8g2.getStrWidth(pv) / 2 - (int)(e * 50 * tLabelDir), 53 + oy, pv);
+  u8g2.drawStr(64 - u8g2.getStrWidth(nw) / 2 + (int)((1 - e) * 50 * tLabelDir), 53 + oy, nw);
   u8g2.setMaxClipWindow();
   // низ: лінія, стрілка вниз і «Menu»
   u8g2.drawLine(0, 56 + oy, 127, 56 + oy);
   int bob = (int)((millis() / 400) % 2);
-  u8g2.drawXBM(22, 58 + oy + bob, GOS_ARROW_DOWN_W, GOS_ARROW_DOWN_H, GOS_ARROW_DOWN);
+  u8g2.drawXBM(22, 57 + oy + bob, GOS_ARROW_DOWN_W, GOS_ARROW_DOWN_H, GOS_ARROW_DOWN);
   u8g2.setFont(u8g2_font_4x6_tr);
   u8g2.drawStr(2, 63 + oy, "Menu");
   // стан вибраної плитки праворуч унизу
-  const char* st = tIdx == 1 ? "open" : tileOn(tIdx) ? "on" : "off";
+  const char* st = tBat ? (vs.powerSave == 2 ? "saving on, hold A: more" : "A: save, hold A: more") : tIdx == 1 || (tIdx == 0 && vs.panelTile && vs.panelTile != 4) ? "open" : tileOn(tIdx) ? "on" : "off";
   u8g2.drawStr(126 - u8g2.getStrWidth(st), 63 + oy, st);
 }
 
 static void topActivate(bool longPress) {
+  static uint8_t volWas = 3;
+  if (tBat) {                                                // дотик — економія, утримання — сторінка батареї
+    if (longPress) { audioEvent(SND_SELECT); navGo(MODE_BATTERY_INFO); return; }
+    vs.powerSave = vs.powerSave == 2 ? 1 : 2; settingsSave();
+    audioEvent(vs.powerSave == 2 ? SND_TOGGLE_ON : SND_TOGGLE_OFF); uiToast(vs.powerSave == 2 ? "Power saving: always" : "Power saving: at 20%", ICON_BATTERY); return;
+  }
   switch (tIdx) {
-    case 0: setInvert(!invertColors); uiInvertAnimate(invertColors, TILE_X[0] + 9, 27); audioEvent(invertColors ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
+    case 0:
+      if (longPress) { vs.panelTile = (vs.panelTile + 1) % 5; settingsSave(); glow[0] = 0; tLabelT = millis(); audioEvent(SND_SELECT); uiToast("Panel button changed"); break; }
+      switch (vs.panelTile) {
+        case 0: if (buzVol) { volWas = buzVol; buzVol = 0; } else buzVol = volWas; audioSetVolume(buzVol); saveSettings(); audioEvent(SND_TOGGLE_ON); break;
+        case 1: audioEvent(SND_SELECT); navGo(MODE_TERMINAL); break;
+        case 2: audioEvent(SND_SELECT); navGo(MODE_AI); break;
+        case 3: audioEvent(SND_SELECT); navGo(MODE_APPS); break;
+        case 4: setInvert(!invertColors); uiInvertAnimate(invertColors, TILE_X[0] + 9, 26); audioEvent(invertColors ? SND_TOGGLE_ON : SND_TOGGLE_OFF); break;
+      }
+      break;
     case 1: audioEvent(SND_SELECT); navGo(MODE_FLASHLIGHT); break;
     case 2:
       if (longPress) { audioEvent(SND_SELECT); navGo(MODE_SETTINGS); break; }
@@ -298,8 +336,10 @@ void launcherMainRun() {
 
   if (topOpen) {
     int old = tIdx;
-    if (keyRepeat(BTN_LEFT) && tIdx > 0) tIdx--;
-    if (keyRepeat(BTN_RIGHT) && tIdx < 4) tIdx++;
+    if (!tBat && keyRepeat(BTN_LEFT) && tIdx > 0) tIdx--;
+    if (!tBat && keyRepeat(BTN_RIGHT) && tIdx < 4) tIdx++;
+    if (keyPressed(BTN_UP) && !tBat) { tBat = true; tLabelPrev = tIdx; tLabelDir = 1; tLabelT = millis(); audioEvent(SND_NAV); }
+    else if (tBat && (keyPressed(BTN_DOWN) || keyPressed(BTN_LEFT))) { tBat = false; tLabelPrev = -1; tLabelDir = -1; tLabelT = millis(); audioEvent(SND_NAV); keyConsume(BTN_DOWN); }
     if (tIdx != old) { tLabelPrev = old; tLabelDir = tIdx > old ? 1 : -1; tLabelT = millis(); audioEvent(SND_NAV); }
     uint32_t h = keyHeldMs(BTN_A);
     if (h >= 600) { keyConsume(BTN_A); topActivate(true); }
@@ -315,7 +355,7 @@ void launcherMainRun() {
       labelPrev = old; labelT = millis(); labelDir = (mIdx == (old + 1) % MAIN_N) ? 1 : -1; selT = millis();
       audioEvent(SND_NAV);
     }
-    if (keyPressed(BTN_UP)) { topOpen = true; tLabelT = 0; audioEvent(SND_SELECT); }
+    if (keyPressed(BTN_UP)) { topOpen = true; tBat = false; tLabelT = 0; audioEvent(SND_SELECT); }
     if (keyPressed(BTN_A) || keyPressed(BTN_DOWN)) { audioEvent(SND_SELECT); navGo(MAIN[mIdx].mode); return; }
   }
   if (currentMode != MODE_MENU) return;
@@ -354,6 +394,7 @@ static const ListItem APPS[] = {
   {"Tools", ICON_TOOLS, MODE_TOOLS, "IR, LED..."},
   {"My apps", ICON_APPS, MODE_APPS, "your own"},
   {"AI chat", ICON_CHAT, MODE_AI, "ask anything"},
+  {"Terminal", ICON_TERM, MODE_TERMINAL, "ls, sudo..."},
   {"Internet", ICON_GLOBE, MODE_INTERNET, "weather, $"},
   {"Music", ICON_MUSIC, MODE_MUSIC, "player"},
   {"Files", ICON_FOLDER, MODE_FILES, "edit, create"},
@@ -377,14 +418,13 @@ static const ListItem APPS[] = {
 struct ListCtx { const ListItem* items; };
 static void drawListItem(int i, int y, bool sel, void* ctx) {
   const ListItem& it = ((ListCtx*)ctx)->items[i];
-  u8g2.drawXBM(4, y, 16, 16, it.icon);
+  uiIconLive(4, y, it.icon, sel);
   u8g2.setFont(UI_FONT);
   uiDrawUTF8(26, y + 11, it.name);
   if (it.hint[0]) {
     u8g2.setFont(u8g2_font_4x6_tf);
     u8g2.drawStr(119 - u8g2.getStrWidth(it.hint), y + 10, it.hint);
   }
-  (void)sel;
 }
 
 static void runList(UiList& l, const ListItem* items, int n, const char* title, const uint8_t* icon) {
@@ -411,4 +451,4 @@ void launcherGamesRun() {
 void launcherAppsRun() { runList(appsL, APPS, sizeof(APPS) / sizeof(APPS[0]), "Other", ICON_APPS); }
 
 // Скинути позиції курсорів (емулятор перед кожним сценарієм)
-void launcherReset() { extern void luaAppsReset(); luaAppsReset(); mIdx = 0; mPos = 0; topOpen = false; topY = 0; tIdx = 4; tPos = 4; gamesL = UiList(); appsL = UiList(); }
+void launcherReset() { extern void luaAppsReset(); luaAppsReset(); mIdx = 0; mPos = 0; topOpen = false; topY = 0; tIdx = 4; tPos = 4; tBat = false; gamesL = UiList(); appsL = UiList(); }

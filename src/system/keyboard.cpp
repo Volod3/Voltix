@@ -174,7 +174,7 @@ void kbInputText(const char* s) { if (!kb.active) return; insertN(s, strlen(s));
 void kbInputChar(char c) { char s[2] = {c, 0}; kbInputText(s); }
 void kbInputBackspace() { if (kb.active && kb.cur) { eraseTo(prevPos(kb.cur)); setPage(); audioEvent(SND_KEY); } }
 void kbInputEnter() { if (kb.active) enterPending = true; }
-void kbRemoteSeen() { kb.phoneT = millis() | 1; }
+void kbRemoteSeen() { kb.phoneT = uiStamp(); }
 void kbRemoteSet(const char* s, bool done) {
   if (!kb.active) return;
   size_t n = min(strlen(s), kb.cap - 1); while (n && n < strlen(s) && (s[n] & 0xC0) == 0x80) n--;

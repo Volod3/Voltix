@@ -71,6 +71,8 @@ void uiQr(const char* data, int x, int y, int maxPx, float reveal = 1);       //
 // ── Базові віджети ───────────────────────────────────────────────────────────
 void uiXorBox(int x, int y, int w, int h, int r = 1);             // інверсія ділянки із заокругленими кутами
 void uiHeader(const char* title, const uint8_t* icon = nullptr); // назва + рядок стану (значок ігнорується)
+void uiBattery(int x, int y, int w, int h);                       // жива батарейка: рідина, блискавка, тривога (w×h разом із полюсом)
+void uiIconLive(int x, int y, const uint8_t* icon16, bool sel);  // значок рядка: вибраний підстрибує, по ньому пробігає відблиск
 int  uiStatus(int right);                                        // BT, Wi-Fi, 75%, батарея; повертає лівий край
 void uiFooter(const char* left, const char* right = nullptr);
 void uiButton(int x, int y, int w, int h, const char* label, bool focused, bool pressed = false);    // підказки знизу
@@ -147,6 +149,12 @@ void kbRemoteSeen();                // сторінка набору на тел
 // ── Сповіщення поверх будь-якого екрана ──────────────────────────────────────
 void uiToast(const char* text, const uint8_t* icon = nullptr, uint16_t ms = 1600);
 void uiOverlay();
+inline uint32_t uiStamp() { uint32_t t = millis(); return t ? t : 1; }   // мітка часу, де 0 — «немає»; ніколи не з майбутнього
+void uiHogShow(float mA);           // перевернутий персонаж згори: «забагато їси»
+bool uiHogActive();
+void uiHogDraw();
+void uiPauseSkip();
+uint32_t uiSlowest(int* mode = nullptr);   // найдовша пауза між кадрами від запуску, мс
 // Плавна інверсія екрана: коло розходиться від (cx, cy)
 void uiInvertAnimate(bool on, int cx = 64, int cy = 32);
 void uiRevealStart();               // зображення «вмикається» з лінії (вихід із заставки)                   // викликається з VoltixDisplay::sendBuffer()

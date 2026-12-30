@@ -41,6 +41,23 @@ bool fileCopy(const char* from, const char* to) {
   total = treeSize(from, 0); done = 0; stopped = false; if (fsFreeCached() < total + 8192) return false;
   bool ok = copyOne(from, to, 0); fsInvalidate(); return ok;
 }
+// Видалити файл або теку з усім умістом. Великі теки показують поступ, B — зупинити; сторожовий таймер не спрацює.
+static uint32_t delN = 0, delT = 0;
+static bool delTree(const char* p, int depth) {
+  File d = LittleFS.open(p); if (!d) return false; bool dir = d.isDirectory();
+  if (dir && depth > 6) return false;
+  while (dir && !stopped) {                                       // щоразу спочатку: список теки змінюється, поки видаляємо
+    d.close(); d = LittleFS.open(p); File c = d.openNextFile(); if (!c) break; String n = childOf(p, c); c.close(); d.close(); if (!delTree(n.c_str(), depth + 1)) return false;
+  }
+  d.close(); if (stopped) return false; esp_task_wdt_reset(); delN++;
+  if (millis() - delT > 400) {
+    delT = millis(); if (digitalRead(BTN_B) == LOW) stopped = true; char b[24]; const char* nm = strrchr(p, '/');
+    u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); uiHeader("Deleting"); uiSpinner(64, 30, 8); u8g2.setFont(UI_FONT); uiCenterFit(64, 52, nm ? nm + 1 : p, 120); u8g2.setFont(u8g2_font_4x6_tf); snprintf(b, sizeof b, "%u done  B: stop", (unsigned)delN); uiCenterStr(62, b); u8g2.sendBuffer();
+  }
+  return dir ? LittleFS.rmdir(p) : LittleFS.remove(p);
+}
+bool fileDelete(const char* p) { if (!p || !strcmp(p, "/")) return false; stopped = false; delN = 0; delT = millis(); bool ok = delTree(p, 0); fsInvalidate(); return ok; }
+uint32_t fileTreeSize(const char* p) { return treeSize(p, 0); }
 bool clipPasteFile(const char* folder) {
   if (!file_.length() || !LittleFS.exists(file_.c_str())) { uiToast("Nothing to paste", ICON_FOLDER); audioEvent(SND_ERROR); file_ = ""; return false; }
   const char* nm = strrchr(file_.c_str(), '/'); nm = nm ? nm + 1 : file_.c_str(); String dir = strcmp(folder, "/") ? String(folder) + "/" : String("/");

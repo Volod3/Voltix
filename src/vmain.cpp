@@ -1087,7 +1087,7 @@ static bool ssHandle() {
     ssWakeDebounce = false;
     buzOff(); // глушимо буззер при вході в режим очікування
     ssTvOff();  // «вимкнення старого телевізора»: екран стискається в лінію, потім у точку
-    if (invertColors) u8g2.sendF("c", 0xA6); // вимикаємо інверсію на час сну
+    u8g2.setInvert(false); // вимикаємо інверсію на час сну
 #if CFG_USE_NEOPIXEL
     strip.setBrightness(0); strip.setPixelColor(0,0); strip.show();
 #endif
@@ -1116,7 +1116,7 @@ static bool ssHandle() {
       ssActive = false;
       ssLastActivity = now;
       u8g2.setContrast(displayBrightness);
-      if (invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію
+      u8g2.setInvert(invertColors); // відновлюємо інверсію
       uiRevealStart();  // екран «вмикається» з лінії посередині
       ssSwallow = true;   // кнопка, що розбудила екран, більше нічого не робить, але й нікого не чекає
       keyConsumeAll();
@@ -1134,7 +1134,7 @@ static bool ssHandle() {
   if (millis() - ssLastActivity < 500) {
     ssActive = false;
     u8g2.setContrast(displayBrightness);
-    if (invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію
+    u8g2.setInvert(invertColors); // відновлюємо інверсію
 #if CFG_USE_NEOPIXEL
     strip.setBrightness(ledBrightness);
 #endif
@@ -1589,7 +1589,7 @@ void setup() {
  serialDiagnostics(); // ── Красива діагностика в Serial Monitor ──
 #endif
  u8g2.setContrast(displayBrightness);
- if(invertColors) u8g2.sendF("c", 0xA7); // відновлюємо інверсію після перезавантаження
+ u8g2.setInvert(invertColors); // відновлюємо інверсію після перезавантаження
  
  initWebServer();
  { extern void usbHostBegin(); if (vs.usbHost && !bootSafeMode) usbHostBegin(); }   // Ultra: USB-клавіатура
@@ -1598,7 +1598,6 @@ void setup() {
  
  gameSpaceInit();
  bootIntro();
- bootLogoShow();     // стара картинка GameOS — анімована
  crashShowToast();
  { static const GameMode SS[3] = {MODE_MENU, MODE_GAMES, MODE_OTHER}; if (!bootSafeMode) currentMode = SS[vs.startScreen % 3]; }   // екран після запуску (Settings → System)
  ssLastActivity = millis(); // починаємо відлік після інтро
@@ -1959,6 +1958,7 @@ void loop() {
 
  // ── Скрінсейвер ───────────────────────────────────────────────────────────
  if (ssAnyButton()) ssResetActivity();
+ { static uint32_t pass = 0; if (millis() - pass > 1000 && !ssActive) ssResetActivity(); pass = millis(); }   // щойно було вікно або довга робота (видалення, копіювання): заставка не має вискочити одразу після них
  powerSaveLoop(millis() - ssLastActivity);
  bool _ssActive = ssHandle();
  if (webMsgActive) {
@@ -2086,6 +2086,7 @@ void loop() {
  case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }
  case MODE_USBPC: { extern void appUsbPcRun(); applyMenuLed(); appUsbPcRun(); break; }
  case MODE_MUSIC: { extern void appMusicRun(); applyMenuLed(); appMusicRun(); break; }
+ case MODE_TERMINAL: { extern void appTerminalRun(); applyMenuLed(); appTerminalRun(); break; }
  case MODE_APPS: { extern void appLuaRun(); appLuaRun(); break; }
  case MODE_MORSE: { extern void appMorseRun(); appMorseRun(); break; }
 

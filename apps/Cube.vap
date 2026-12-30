@@ -1,0 +1,51 @@
+--[[ GameOS app
+name = 3D cube
+icon =
+................
+......####......
+....##....##....
+..##........##..
+..#.##....##.#..
+..#...####...#..
+..#....#.....#..
+..#....#.....#..
+..#....#.....#..
+..#....#.....#..
+..##...#....##..
+....##.#..##....
+......####......
+................
+................
+................
+]]
+
+-- АНІМАЦІЯ: куб у трьох вимірах — лише math і line. Стрілки крутять, A — змінити фігуру.
+local cube = {p = {{-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},{-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}},
+              e = {{1,2},{2,3},{3,4},{4,1},{5,6},{6,7},{7,8},{8,5},{1,5},{2,6},{3,7},{4,8}}}
+local gem  = {p = {{0,-1.6,0},{1,0,1},{1,0,-1},{-1,0,-1},{-1,0,1},{0,1.6,0}},
+              e = {{1,2},{1,3},{1,4},{1,5},{6,2},{6,3},{6,4},{6,5},{2,3},{3,4},{4,5},{5,2}}}
+local shape, ax, ay, vx, vy = cube, 0.4, 0.3, 0.5, 0.9
+
+function update(dt)
+  if key("left")  then vy = vy - 3 * dt end
+  if key("right") then vy = vy + 3 * dt end
+  if key("up")    then vx = vx - 3 * dt end
+  if key("down")  then vx = vx + 3 * dt end
+  ax, ay = ax + vx * dt, ay + vy * dt
+  if pressed("a") then shape = shape == cube and gem or cube; burst(64, 34, 24, 60); tone(880, 40) end
+  if pressed("b") then exit() end
+end
+
+function draw()
+  local s = {}
+  local cx, sx, cy, sy = math.cos(ax), math.sin(ax), math.cos(ay), math.sin(ay)
+  for i, p in ipairs(shape.p) do
+    local x, z = p[1] * cy + p[3] * sy, p[3] * cy - p[1] * sy      -- поворот навколо Y
+    local y = p[2] * cx - z * sx; z = p[2] * sx + z * cx           -- і навколо X
+    local k = 60 / (z + 4)                                         -- перспектива: далі — менше
+    s[i] = {64 + x * k, 32 + y * k}
+  end
+  for _, e in ipairs(shape.e) do line(s[e[1]][1], s[e[1]][2], s[e[2]][1], s[e[2]][2]) end
+  for _, p in ipairs(s) do circle(p[1], p[2], 1, true) end
+  font("small"); text(1, 57, "arrows: spin   A: shape")
+end

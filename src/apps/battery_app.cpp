@@ -46,7 +46,10 @@ static int minutesLeft() {
 // ── Репліки ──────────────────────────────────────────────────────────────────
 // Акумулятор коментує те, що з ним справді відбувається: заряд, навантаження, радіо, температуру.
 static char say[40] = ""; static uint32_t sayT = 0; static bool sayTalk = false;
-static float loadNow() { const PowerInfo& p = powerInfo(); return p.meter && p.state == PWR_BATTERY ? p.mAavg : 0; }
+static float loadNow() {                                 // струм, згладжений за секунду: обличчя реагує одразу, але не мерехтить
+  static float v = 0; static uint32_t t = 0; const PowerInfo& p = powerInfo(); if (!p.meter || p.state != PWR_BATTERY) { v = 0; return 0; }
+  uint32_t n = millis(), d = n - t; if (d > 2000 || v <= 0) v = p.mA; else if (d) v += (p.mA - v) * min(1.0f, d / 700.0f); t = n; return v;
+}
 #define SAY(...) do { static const char* const L[] = {__VA_ARGS__}; for (const char* x : L) if (n < 24) c[n++] = x; } while (0)
 static void sayPick(int pct, bool chg) {
   const char* c[24]; int n = 0; const PowerInfo& pi = powerInfo(); float l = loadNow();
@@ -58,7 +61,8 @@ static void sayPick(int pct, bool chg) {
   else if (pct >= 25) SAY("I could use a snack", "A cable would be nice...", "Thinking about dinner");
   else if (pct >= 10) SAY("Please feed me soon", "I see the bottom from here", "My knees feel weak");
   else SAY("Zzz... need... power", "Save your game, quickly!", "Tell the cable I loved it");
-  if (l > 180) SAY("Whoa, heavy work today!", "Who is eating so much?", "Slow down, I am sweating");
+  if (l > 200) { n = 0; SAY("Are you crazy? I am melting!", "200+ mA? Have mercy!", "Turn something off. Please.", "I did not sign up for this!"); }
+  else if (l > 180) SAY("Whoa, heavy work today!", "Who is eating so much?", "Slow down, I am sweating");
   else if (l > 0 && l < 65) SAY("So quiet... I like it", "Just a light breeze");
   if (!chg && netRadioOn()) SAY("Wi-Fi is always hungry");
   if (!chg && btEnabled()) SAY("Blue teeth, big appetite");
@@ -70,6 +74,7 @@ static void sayPick(int pct, bool chg) {
 #undef SAY
 // Хмаринка з двома рядками; літери з'являються по одній, хвостик показує на обличчя
 static void drawSay(int x, int y, int w, int pct, bool chg) {
+  static bool hot = false; bool h = loadNow() > (hot ? 185 : 200); if (h != hot) { hot = h; sayT = 0; }      // змінився настрій — сказати одразу
   if (!sayT || millis() - sayT > 6500) sayPick(pct, chg);
   int len = strlen(say), vis = min(len, (int)((millis() - sayT) / 45)); sayTalk = vis < len;
   int cut = len; const int COLS = (w - 6) / 4;
@@ -91,6 +96,9 @@ static void drawFace(int cx, int cy, int pct, bool chg, uint32_t now, bool inv) 
     u8g2.drawLine(cx + 4, cy, cx + 6, cy - 2); u8g2.drawLine(cx + 6, cy - 2, cx + 8, cy);
   } else if (pct < 10) {                                // - - сонний
     u8g2.drawHLine(cx - 8, cy, 5); u8g2.drawHLine(cx + 4, cy, 5);
+  } else if (loadNow() > 200) {                         // > < — розлючена: забагато їдять
+    int j = (now / 60) & 1; for (int o = 0; o < 2; o++) { u8g2.drawLine(cx - 9 + j, cy - 4 + o, cx - 4 + j, cy - 2 + o); u8g2.drawLine(cx + 8 + j, cy - 4 + o, cx + 3 + j, cy - 2 + o); }
+    u8g2.drawBox(cx - 7 + j, cy - 1, 3, 3); u8g2.drawBox(cx + 4 + j, cy - 1, 3, 3);
   } else if (blink) {
     u8g2.drawHLine(cx - 8, cy, 5); u8g2.drawHLine(cx + 4, cy, 5);
   } else {
@@ -99,6 +107,7 @@ static void drawFace(int cx, int cy, int pct, bool chg, uint32_t now, bool inv) 
   }
   int my = cy + 7;
   if (sayTalk && (now / 110) & 1) u8g2.drawRBox(cx - 3, my - 1, 7, 4, 1);          // рот рухається, поки з'являється текст
+  else if (!chg && loadNow() > 200) { for (int k = 0; k < 4; k++) u8g2.drawLine(cx - 5 + k * 3, my + (k & 1 ? 0 : 2), cx - 2 + k * 3, my + (k & 1 ? 2 : 0)); }      // зуби зціплені
   else if (chg || pct >= 80) {                               // широка усмішка
     u8g2.drawLine(cx - 5, my - 1, cx - 2, my + 2); u8g2.drawHLine(cx - 2, my + 2, 5); u8g2.drawLine(cx + 2, my + 2, cx + 5, my - 1);
   } else if (pct >= 50) {

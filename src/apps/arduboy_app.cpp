@@ -43,6 +43,7 @@ INL uint16_t presc(uint8_t cs) { switch (cs & 7) { case 1: return 1; case 2: ret
 static uint8_t oCol, oPage, oC0 = 0, oC1 = 127, oP0 = 0, oP1 = 7, oCmdArgs = 0, oCmd = 0;
 static uint8_t vram[1024], front[1024];        // кадр, що малюється, і готовий кадр
 static volatile uint32_t frameSeq = 0; static uint32_t shownSeq = 0;
+extern bool invertColors;
 static volatile int16_t pendingContrast = -1; static volatile int16_t pendingInvert = -1;   // команди дисплея — виконує ядро 1
 
 // звук
@@ -582,7 +583,7 @@ static void dispLoop(void*) {
     dispBusy = true;
     if (!dispOn) { dispBusy = false; vTaskDelay(5); continue; }
     if (pendingContrast >= 0) { u8g2.setContrast(pendingContrast); pendingContrast = -1; }
-    if (pendingInvert >= 0) { u8g2.sendF("c", (uint8_t)pendingInvert); pendingInvert = -1; }
+    if (pendingInvert >= 0) { u8g2.setInvert((pendingInvert == 0xA7) != invertColors); pendingInvert = -1; }
     if (frameSeq != shownSeq) {
       shownSeq = frameSeq; memcpy(snap, front, 1024);
       uint32_t t0 = micros(); u8g2.sendFrameFast(snap); us += micros() - t0; cnt++;
@@ -621,7 +622,7 @@ static void runFrame() {
 #endif
 #if defined(GAMEOS_EMU)
   if (pendingContrast >= 0) { u8g2.setContrast(pendingContrast); pendingContrast = -1; }
-  if (pendingInvert >= 0) { u8g2.sendF("c", (uint8_t)pendingInvert); pendingInvert = -1; }
+  if (pendingInvert >= 0) { u8g2.setInvert((pendingInvert == 0xA7) != invertColors); pendingInvert = -1; }
   if (frameSeq != shownSeq) { shownSeq = frameSeq; memcpy(u8g2.getBufferPtr(), front, 1024); u8g2.sendBuffer(); }
 #endif
   uint32_t now = millis();
@@ -787,6 +788,7 @@ void appArduboyRun() {
     if (r != KB_RUNNING) renaming = false;
     return;
   }
+  u8g2.setInvert(invertColors);                            // після гри, що інвертувала екран, — як у налаштуваннях
   listL.count = nFiles; listL.top = 12; listL.rowH = 17; listL.visible = 3; listL.wrap = true;
   uiListInput(listL);
   bool fired = false; float h = nFiles ? uiHold(BTN_A, 700, fired) : 0;

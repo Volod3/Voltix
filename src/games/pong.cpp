@@ -188,10 +188,10 @@ void run() {
       return;
     }
     u8g2.clearBuffer(); drawField();
-    u8g2.setDrawColor(0); u8g2.drawRBox(30, 12, 68, 42, 4); u8g2.setDrawColor(1); u8g2.drawRFrame(30, 12, 68, 42, 4);
-    u8g2.setFont(UI_FONT); uiCenterStr(22, "Paused");
+    u8g2.setDrawColor(0); u8g2.drawRBox(28, 6, 72, 52, 5); u8g2.setDrawColor(1); u8g2.drawRFrame(29, 7, 70, 50, 5);
+    u8g2.setFont(UI_FONT); uiCenterStr(18, "Paused"); u8g2.drawHLine(34, 21, 60);
     static const char* const P[3] = {"Resume", "Restart", "Menu"};
-    for (int i = 0; i < 3; i++) { if (i == pauseSel) { u8g2.drawRBox(34, 24 + i * 10, 60, 10, 2); u8g2.setDrawColor(0); } uiCenterStr(32 + i * 10, P[i]); u8g2.setDrawColor(1); }
+    for (int i = 0; i < 3; i++) { if (i == pauseSel) { u8g2.drawRBox(34, 23 + i * 10, 60, 10, 2); u8g2.setDrawColor(0); } uiCenterStr(31 + i * 10, P[i]); u8g2.setDrawColor(1); }
     u8g2.sendBuffer();
     return;
   }

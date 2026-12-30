@@ -14,7 +14,7 @@ def one(seed, secs):
     L = load(); R = random.Random(seed)
     data = os.path.join(HERE, "build", "shoot_data_" + os.environ.get("BOARD", "ultra"), f"monkey{seed}")
     shutil.rmtree(data, ignore_errors=True); os.makedirs(os.path.dirname(data), exist_ok=True)
-    L.emu_start(data.encode(), 0); L.emu_run(2600)
+    L.emu_start(data.encode(), 0); L.emu_run(5600)
     tools = [n for n in sc._names("tools_app.cpp", "TOOLS")]; apps = [n for n in sc._names("launcher.cpp", "APPS") if n != "Tools"]
     t = time.time(); n = 0
     while time.time() - t < secs:

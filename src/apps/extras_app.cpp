@@ -127,6 +127,10 @@ void uiQr(const char* data, int x0, int y0, int maxPx, float reveal) {
   u8g2.setDrawColor(1);
 }
 
+int uiQrSize(const char* data, int maxPx) {                      // сторона квадрата, який намалює uiQr
+  static const uint8_t CAP[7] = {0, 17, 32, 53, 78, 106, 134}; int len = strlen(data); for (int v = 1; v <= 6; v++) if (len <= CAP[v]) { int s = 17 + 4 * v + 2; return s * max(1, maxPx / s); } return 0;
+}
+
 void appQrRun() {
   if (navJustEntered()) { qrAnim = 0; qrTyping = false; }
   if (qrTyping) { KbResult r = kbRun(); if (r != KB_RUNNING) { qrTyping = false; qrAnim = 0; } return; }
@@ -151,14 +155,14 @@ void appQrRun() {
     default: strcpy(data, "https://github.com/Volod3/Voltix"); l1 = "source code,"; l2 = "guide, updates"; break;
   }
   u8g2.clearBuffer();
-  uiHeader(TITLES[qrMode]);
-  uiQr(data, 2, 13, 51, qrAnim);
+  int qw = uiQrSize(data, 64); uiQr(data, (64 - qw) / 2, (64 - qw) / 2, 64, qrAnim);            // на всю висоту: телефон зчитує здалеку
+  u8g2.setFont(UI_FONT); uiDrawWrapped(68, 10, 60, 11, TITLES[qrMode], 0, 24);
   u8g2.setFont(u8g2_font_4x6_tf);
-  uiTextFit(58, 28, l1, 68);
-  uiTextFit(58, 36, l2, 68);
+  uiTextFit(68, 33, l1, 60);
+  uiTextFit(68, 41, l2, 60);
   // сторінки
-  for (int i = 0; i < 5; i++) { int x = 76 + i * 7; if (i == qrMode) u8g2.drawBox(x, 52, 4, 4); else u8g2.drawFrame(x, 52, 4, 4); }
-  u8g2.drawStr(58, 63, "</> more");
+  for (int i = 0; i < 5; i++) { int x = 81 + i * 7; if (i == qrMode) u8g2.drawBox(x, 52, 4, 4); else u8g2.drawFrame(x, 52, 4, 4); }
+  u8g2.drawStr(83, 63, "</> more");
   u8g2.sendBuffer();
 }
 

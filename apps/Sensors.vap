@@ -1,0 +1,52 @@
+--[[ GameOS app
+name = Sensors
+needs = sensors, pins
+icon =
+................
+................
+.#..............
+.#..............
+.#.........#....
+.#........#.#...
+.#...#...#...#..
+.#..#.#.#.....#.
+.#.#...#........
+.##.............
+.#..............
+.#..............
+.##############.
+................
+................
+................
+]]
+
+-- ДАТЧИКИ Й ПІНИ: графік струму батареї, температура чипа, світлодіод міняє колір.
+-- needs вище — дозволи: приставка спитає про них перед першим запуском.
+local hist, wait = {}, 0
+
+function update(dt)
+  wait = wait - dt
+  if wait <= 0 then                       -- міряти 5 разів на секунду, а не щокадру
+    wait = 0.2
+    local pct, volts, ma = battery()
+    hist[#hist + 1] = math.abs(ma or 0)
+    if #hist > 60 then table.remove(hist, 1) end
+    local k = math.min(1, hist[#hist] / 250)
+    led(k * 60, (1 - k) * 40, 0)          -- зелений — спокій, червоний — багато їсть
+  end
+  if pressed("b") then led(0, 0, 0); exit() end
+end
+
+function draw()
+  local pct, volts, ma = battery()
+  header(string.format("%d%%  %.2f V", pct or 0, volts or 0))
+  font("big"); text(2, 15, string.format("%d mA", ma or 0))
+  font("small"); local s = string.format("chip %.0f C", temperature() or 0); text(127 - width(s), 20, s)
+  local top = 100
+  for _, v in ipairs(hist) do top = math.max(top, v) end
+  for i, v in ipairs(hist) do
+    local h = v / top * 26
+    box((i - 1) * 2 + 4, 61 - h, 1, h + 1)
+  end
+  line(2, 34, 2, 62); line(2, 62, 125, 62)
+end

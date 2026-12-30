@@ -10,6 +10,7 @@
 #include "../system/blehost.h"
 #include "../system/usbdev.h"
 #include "../system/expmod.h"
+#include "../system/clip.h"
 #include "wifi_art.h"
 #include "bt_art.h"
 #include <NimBLEDevice.h>
@@ -190,7 +191,7 @@ static bool tilt(float& gx, float& gz) {
 }
 
 // ═════════════════════════ Екрани ════════════════════════════════════════════
-enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_SCAN, BS_HOST };
+enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_PHRASES, BS_SCAN, BS_HOST };
 static BtScreen scr = BS_MENU;
 static UiList menuL;
 
@@ -231,7 +232,7 @@ static void runMouse() {
   // A: короткий — клік, довгий — тягнути
   if (keyHeldMs(BTN_A) > 350 && !dragging) { dragging = true; sendMouse(1, 0, 0); audioEvent(SND_KEY); }
   if (keyReleased(BTN_A)) { if (dragging) { dragging = false; sendMouse(0, 0, 0); } else { sendMouse(1, 0, 0); delay(10); sendMouse(0, 0, 0); clickT = millis(); audioEvent(SND_KEY); } }
-  if (keyTapped(BTN_B, 400)) { sendMouse(2, 0, 0); delay(10); sendMouse(0, 0, 0); clickT = millis() | 1; audioEvent(SND_KEY); }
+  if (keyTapped(BTN_B, 400)) { sendMouse(2, 0, 0); delay(10); sendMouse(0, 0, 0); clickT = uiStamp(); audioEvent(SND_KEY); }
   if (keyHeldMs(BTN_B) > 600 && imu) { airMode = !airMode; keyConsume(BTN_B); uiToast(airMode ? "Air mode on" : "Air mode off", ICON_BT); }
   if ((dx || dy) && millis() - lastRep >= 15) { sendMouse(dragging ? 1 : 0, dx, dy); lastRep = millis(); }
   // іконка курсора «їде» в бік руху і повертається пружинкою
@@ -326,11 +327,58 @@ static void runKeys() {
   u8g2.sendBuffer();
 }
 
+// Текст → натискання клавіш. Українські літери — за місцем на клавіатурі ЙЦУКЕН, тож на ПК має стояти українська розкладка.
+static bool isUa(const char* s) { for (; *s; s++) if ((uint8_t)*s >= 0xD0 && (uint8_t)*s <= 0xD2) return true; return false; }
+static int typeText(const char* s) {
+  static const char* const UA_L = "йцукенгшщзхїфівапролджєячсмитьбю", * const UA_U = "ЙЦУКЕНГШЩЗХЇФІВАПРОЛДЖЄЯЧСМИТЬБЮ"; static const char* const POS = "qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+  static const struct { char c; uint8_t k, m; } UA[] = {{'.', 56, 0}, {',', 56, 2}, {'?', 36, 2}, {':', 35, 2}, {';', 33, 2}, {'"', 31, 2}, {'\'', 53, 0}};
+  const bool ua = isUa(s); int sent = 0; uint8_t k, m;
+  while (*s) {
+    esp_task_wdt_reset(); bool ok = false; uint8_t c = *s;
+    if (c < 0x80) { if (ua) for (auto& u : UA) if (u.c == *s) { k = u.k; m = u.m; ok = true; } if (!ok) ok = asciiToHid(*s, k, m); s++; }
+    else {
+      int n = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2; char q[5] = {0}; for (int i = 0; i < n && s[i]; i++) q[i] = s[i]; s += strlen(q);
+      if (n == 2) { const char* p = strstr(UA_L, q); bool up = false; if (!p) { p = strstr(UA_U, q); up = p; } if (p) { ok = asciiToHid(POS[(p - (up ? UA_U : UA_L)) / 2], k, m); m = up ? 2 : 0; } else if (!strcmp(q, "ґ") || !strcmp(q, "Ґ")) { k = 49; m = !strcmp(q, "Ґ") ? 2 : 0; ok = true; } }
+    }
+    if (ok) { sendKey(m, k); sent++; }
+  }
+  return sent;
+}
+
+// ── Фрази: готовий рядок із /templates.txt одним натисканням; ← → — комбінації клавіш ───────────────
+struct Hot { const char* name; const char* keys; uint8_t mod, key; };
+static const Hot HOT[] = {{"Copy", "Ctrl+C", 1, 6}, {"Paste", "Ctrl+V", 1, 25}, {"Cut", "Ctrl+X", 1, 27}, {"Undo", "Ctrl+Z", 1, 29}, {"Select all", "Ctrl+A", 1, 4}, {"Save", "Ctrl+S", 1, 22}, {"Find", "Ctrl+F", 1, 9}, {"New tab", "Ctrl+T", 1, 23}, {"Close tab", "Ctrl+W", 1, 26}, {"Next window", "Alt+Tab", 4, 43}, {"Full screen", "F11", 0, 68}, {"Screenshot", "PrtSc", 0, 70}, {"Escape", "Esc", 0, 41}, {"Tab", "Tab", 0, 43}, {"Enter", "Enter", 0, 40}};
+static const int NHOT = sizeof HOT / sizeof HOT[0];
+static UiList phL, hotL; static const char** phr = nullptr; static int nPhr = -1; static bool hotTab = false; static uint32_t sentT = 0; static int sentI = -1;
+static void phItem(int i, int y, bool, void*) { u8g2.setFont(UI_FONT); int w = 112; if (sentI == i && !hotTab && millis() - sentT < 900) { u8g2.drawXBM(104, y - 2, 16, 16, ICON_CHECK); w = 96; } uiTextFit(6, y + 9, i < nPhr ? phr[i] : "+ New phrase", w); }
+static void hotItem(int i, int y, bool, void*) { u8g2.setFont(UI_FONT); uiTextFit(6, y + 9, HOT[i].name, 70); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(119 - u8g2.getStrWidth(HOT[i].keys), y + 8, HOT[i].keys); }
+static bool phTyping = false;
+static void runPhrases() {
+  if (phTyping) {
+    KbResult r = kbRun(); if (r == KB_RUNNING) return; phTyping = false; keyConsumeAll();
+    if (r == KB_DONE && typeBuf[0]) { File f = LittleFS.open("/templates.txt", "a"); if (f) { f.print(typeBuf); f.print("\n"); f.close(); fsInvalidate(); } clipTemplatesFree(); nPhr = -1; }
+    return;
+  }
+  if (keyPressed(BTN_B)) { clipTemplatesFree(); nPhr = -1; scr = BS_MENU; audioEvent(SND_BACK); keyConsumeAll(); return; }
+  if (!linked()) { drawWaiting("B: back"); return; }
+  if (nPhr < 0) nPhr = clipTemplates(&phr);
+  if (keyPressed(BTN_LEFT) || keyPressed(BTN_RIGHT)) { hotTab = !hotTab; audioEvent(SND_NAV); u8g2.startTransition(hotTab ? 1 : -1); }
+  UiList& l = hotTab ? hotL : phL; l.count = hotTab ? NHOT : nPhr + (nPhr < 16); l.top = 13; l.rowH = 12; l.visible = 3; uiListInput(l);
+  if (keyPressed(BTN_A)) {
+    if (hotTab) { sendKey(HOT[l.idx].mod, HOT[l.idx].key); audioEvent(SND_KEY); uiToast(HOT[l.idx].keys, ICON_KEYBOARD, 700); }
+    else if (l.idx >= nPhr) { typeBuf[0] = 0; kbOpen("New phrase", typeBuf, sizeof typeBuf); phTyping = true; keyConsumeAll(); return; }
+    else { typeText(phr[l.idx]); sentI = l.idx; sentT = millis(); audioEvent(SND_SUCCESS); }
+    keyConsumeAll();
+  }
+  u8g2.clearBuffer(); uiHeader(hotTab ? "Shortcuts" : "Phrases", ICON_PHRASE); uiListDraw(l, hotTab ? hotItem : phItem);
+  u8g2.setFont(u8g2_font_4x6_tf); u8g2.setDrawColor(0); u8g2.drawBox(0, 55, 128, 9); u8g2.setDrawColor(1); u8g2.drawHLine(0, 55, 128);
+  uiFooter(!hotTab && l.idx < nPhr && isUa(phr[l.idx]) ? "PC layout: UA" : hotTab ? "A: press" : l.idx < nPhr ? "A: type it" : "A: add", hotTab ? "<: phrases" : ">: shortcuts"); u8g2.sendBuffer();
+}
+
 static void runType() {
   KbResult r = kbRun();
   if (r == KB_DONE) {
-    int sent = 0;
-    for (char* p = typeBuf; *p; p++) { uint8_t k, m; if (asciiToHid(*p, k, m)) { sendKey(m, k); sent++; } esp_task_wdt_reset(); }
+    int sent = typeText(typeBuf);
     char b[32]; snprintf(b, sizeof b, "Typed %d chars", sent); uiToast(b, ICON_KEYBOARD);
   }
   if (r != KB_RUNNING) scr = BS_KEYS;
@@ -473,10 +521,10 @@ static void runHost() {
 }
 
 // Перший рядок — перемикач Bluetooth (як у телефоні), далі — режими
-static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Nearby devices", "Connect keyboard"};
+static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Phrases", "Nearby devices", "Connect keyboard"};
 static float btKnob = -1;
-static void menuItem(int i, int y, bool, void*) {
-  static const uint8_t* const IC[] = {ICON_BT, ICON_BT, ICON_MUSIC, ICON_KEYBOARD, ICON_RADIO, ICON_KEYBOARD};
+static void menuItem(int i, int y, bool sel, void*) {
+  static const uint8_t* const IC[] = {ICON_BT, ICON_CURSOR, ICON_MUSIC, ICON_KEYBOARD, ICON_PHRASE, ICON_RADIO, ICON_KEYBOARD};
   if (i == 0) {
     u8g2.setFont(UI_FONT); uiDrawUTF8(6, y + 8, "Bluetooth");
     u8g2.setFont(u8g2_font_4x6_tf);
@@ -486,15 +534,15 @@ static void menuItem(int i, int y, bool, void*) {
     uiToggle(103, y + 4, btEnabled(), btKnob);
     return;
   }
-  u8g2.drawXBM(4, y, 16, 16, IC[i]);
+  uiIconLive(4, y, IC[i], sel);
   u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, ITEMS[i]);
   u8g2.drawLine(116, y + 5, 119, y + 8); u8g2.drawLine(119, y + 8, 116, y + 11);
 }
 
 // ── Пульт по USB: ті самі екрани, але приставка для ПК — звичайна дротова миша й клавіатура ─────────────
-static void usbItem(int i, int y, bool, void*) {
-  static const uint8_t* const IC[] = {ICON_BT, ICON_MUSIC, ICON_KEYBOARD}; static const char* const N[] = {"Mouse", "Media remote", "Keyboard"};
-  u8g2.drawXBM(4, y, 16, 16, i ? IC[i] : ICON_MOUSE); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, N[i]);
+static void usbItem(int i, int y, bool sel, void*) {
+  static const uint8_t* const IC[] = {ICON_CURSOR, ICON_MUSIC, ICON_KEYBOARD, ICON_PHRASE}; static const char* const N[] = {"Mouse", "Media remote", "Keyboard", "Phrases"};
+  uiIconLive(4, y, IC[i], sel); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, N[i]);
 }
 void appUsbPcRun() {
   static UiList ul;
@@ -502,9 +550,9 @@ void appUsbPcRun() {
     scr = BS_MENU; ul = UiList();
     if (!usbPcStart()) { uiMessage("USB to PC", "Port is busy: turn off", "Controls > USB keyboard", 1800); navBack(); return; }
   }
-  switch (scr) { case BS_MOUSE: runMouse(); return; case BS_MEDIA: runMedia(); return; case BS_KEYS: runKeys(); return; case BS_TYPE: runType(); return; default: break; }
-  ul.count = 3; ul.top = 12; ul.rowH = 17; ul.visible = 3; uiListInput(ul);
-  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { static const BtScreen S[3] = {BS_MOUSE, BS_MEDIA, BS_KEYS}; scr = S[ul.idx]; audioEvent(SND_SELECT); keyConsumeAll(); return; }
+  switch (scr) { case BS_MOUSE: runMouse(); return; case BS_MEDIA: runMedia(); return; case BS_KEYS: runKeys(); return; case BS_TYPE: runType(); return; case BS_PHRASES: runPhrases(); return; default: break; }
+  ul.count = 4; ul.top = 12; ul.rowH = 17; ul.visible = 3; uiListInput(ul);
+  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { static const BtScreen S[4] = {BS_MOUSE, BS_MEDIA, BS_KEYS, BS_PHRASES}; scr = S[ul.idx]; audioEvent(SND_SELECT); keyConsumeAll(); return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   u8g2.clearBuffer(); uiHeader("USB to PC"); uiListDraw(ul, usbItem); u8g2.sendBuffer();
 }
@@ -536,11 +584,12 @@ void appBluetoothRun() {
     case BS_MEDIA: runMedia(); return;
     case BS_KEYS: runKeys(); return;
     case BS_TYPE: runType(); return;
+    case BS_PHRASES: runPhrases(); return;
     case BS_SCAN: runScan(); return;
     case BS_HOST: runHost(); return;
     default: break;
   }
-  menuL.count = 6; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
+  menuL.count = 7; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
   uiListInput(menuL);
   bool a = keyPressed(BTN_A);
   if (menuL.idx == 0 && (a || keyPressed(BTN_RIGHT) || (keyPressed(BTN_LEFT) && btEnabled()))) {
@@ -554,8 +603,9 @@ void appBluetoothRun() {
       case 1: scr = BS_MOUSE; break;
       case 2: scr = BS_MEDIA; break;
       case 3: scr = BS_KEYS; break;
-      case 4: scr = BS_SCAN; { std::lock_guard<std::mutex> l(devMu); nDevs = 0; } break;
-      case 5: scr = BS_HOST; break;
+      case 4: scr = BS_PHRASES; break;
+      case 5: scr = BS_SCAN; { std::lock_guard<std::mutex> l(devMu); nDevs = 0; } break;
+      case 6: scr = BS_HOST; break;
     }
     keyConsumeAll();
     return;

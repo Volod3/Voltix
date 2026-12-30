@@ -104,160 +104,97 @@ void bootRecoveryCheck() {
   }
 }
 
-// ── Заставка запуску: удар блискавки → спалах → літери → смужка ─────────────
-void bootIntro() {
-  uint32_t t0 = millis();
-  const uint32_t DUR = 1700;   // перший слайд: блискавка, VoltiX, NEO, by voltimeter
-  if (vs.bootSound && !bootSafeMode) audioEvent(SND_BOOT);
-  for (;;) {
-    uint32_t e = millis() - t0;
-    if (e > DUR) break;
-    bool anyKey = false;
-    for (uint8_t p : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}) if (digitalRead(p) == LOW) anyKey = true;
-    if (anyKey && e > 300) break;
-    esp_task_wdt_reset();
-    float t = e / 1000.0f;
-    u8g2.clearBuffer();
-    // 0–0.25 с: блискавка б'є згори
-    float fall = easeOutCubic(min(1.0f, t / 0.25f));
-    int bx = 14, by = -30 + (int)(fall * 42);
-    u8g2.drawTriangle(bx + 10, by, bx + 2, by + 16, bx + 9, by + 15);
-    u8g2.drawTriangle(bx + 9, by + 12, bx + 15, by + 12, bx + 4, by + 30);
-    u8g2.drawTriangle(bx + 9, by + 12, bx + 4, by + 16, bx + 15, by + 12);
-    // 0.25–0.33 с: спалах на весь екран
-    if (t > 0.25f && t < 0.33f) { u8g2.setDrawColor(2); u8g2.drawBox(0, 0, 128, 64); u8g2.setDrawColor(1); }
-    // розряди навколо після удару
-    if (t > 0.25f && t < 0.9f && ((e / 60) & 1)) {
-      u8g2.drawLine(bx + 4, 44, bx - 4, 50); u8g2.drawLine(bx + 6, 44, bx + 14, 52); u8g2.drawLine(bx + 5, 44, bx + 5, 54);
-    }
-    // літери «VoltiX» падають по черзі
-    u8g2.setFont(u8g2_font_logisoso18_tr);
-    const char* name = "VoltiX";
-    int x = 38;
-    for (int i = 0; name[i]; i++) {
-      float li = easeOutBack(constrain((t - 0.3f - i * 0.07f) / 0.35f, 0.0f, 1.0f));
-      char c[2] = {name[i], 0};
-      if (li > 0) u8g2.drawStr(x, 30 - (int)((1 - li) * 30), c);
-      x += u8g2.getStrWidth(c) + 1;
-    }
-    // «NEO» дрібно під назвою — розсувається від центру
-    float ne = easeOutCubic(constrain((t - 0.75f) / 0.3f, 0.0f, 1.0f));
-    if (ne > 0) {
-      u8g2.setFont(u8g2_font_5x7_tr);
-      int sp = (int)(ne * 4);
-      int nx = 38 + 2;
-      for (int i = 0; i < 3; i++) { char c[2] = {"NEO"[i], 0}; u8g2.drawStr(nx + i * (5 + sp), 40, c); }
-      if (bootSafeMode) u8g2.drawStr(80, 40, "SAFE");
-    }
-    // «by voltimeter» — праворуч унизу, з'являється останнім
-    if (t > 1.0f) {
-      u8g2.setFont(u8g2_font_4x6_tf);
-      const char* by = "by voltimeter";
-      int n = min((int)strlen(by), (int)((t - 1.0f) / 0.025f));
-      char b[16]; strlcpy(b, by, n + 1);
-      u8g2.drawStr(124 - u8g2.getStrWidth(by), 50, b);
-    }
-    // смужка завантаження
-    float p = easeInOutQuad(constrain((t - 0.4f) / 1.2f, 0.0f, 1.0f));
-    u8g2.drawRFrame(24, 54, 80, 6, 3);
-    if (p > 0.03f) u8g2.drawRBox(26, 56, (int)(76 * p), 2, 1);
-    u8g2.sendBuffer();
-    delay(8);
-  }
-}
-
-// ── Друга частина заставки: стара картинка GameOS, ожила ────────────────────
-// Білий екран з курсивним «GameOS», як у першій версії системи. Тепер: коло-діафрагма
-// відкриває білий екран, напис влітає зі швидкісними лініями, по ньому пробігає відблиск,
-// падає номер версії, з'являється «by voltimeter», і діафрагма закривається в меню.
+// ── Заставка запуску ────────────────────────────────────────────────────────
+// Політ крізь зорі, що розганяється → блискавка й ударна хвиля → іскри складаються у VOLTIX → ті самі іскри
+// перетікають у GameOS → відблиск, версія, автор → камера пролітає крізь напис у меню.
+// Будь-яка кнопка — пропустити. «Boot animation» вимкнено — лише коротка перша половина без польоту.
 #include "boot_logo.h"
 
 static bool anyKeyDown() {
   for (uint8_t p : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}) if (digitalRead(p) == LOW) return true;
   return false;
 }
+static float seg(float t, float from, float len) { return constrain((t - from) / len, 0.0f, 1.0f); }
 
-static void fillDisc(int cx, int cy, float r, uint8_t color) {
-  if (r < 1.5f) return;                       // нульовий радіус — не малювати «крапку»
-  u8g2.setDrawColor(color);
-  for (int y = 0; y < 64; y++) {
-    float dy = y - cy; if (fabsf(dy) > r) continue;
-    int hw = (int)sqrtf(r * r - dy * dy);
-    int x0 = max(0, cx - hw), x1 = min(127, cx + hw);
-    if (x1 >= x0) u8g2.drawHLine(x0, y, x1 - x0 + 1);
-  }
+struct Spark { uint8_t ax, ay, bx, by; int8_t vx, vy; uint8_t d; };       // з VOLTIX (a) у GameOS (b), розліт, затримка
+static const int SPARKS = 900;
+static int grab(uint8_t (*out)[2]) {                                     // світлі точки буфера — стовпчик за стовпчиком
+  int n = 0; const uint8_t* b = u8g2.getBufferPtr();
+  for (int x = 0; x < 128; x++) for (int y = 0; y < 64; y++) if (b[(y >> 3) * 128 + x] >> (y & 7) & 1 && n < SPARKS) { out[n][0] = x; out[n][1] = y; n++; }
+  return n;
 }
+static void drawVoltix() { u8g2.setFont(u8g2_font_logisoso24_tr); const char* s = "VOLTIX"; int w = 0; for (const char* c = s; *c; c++) { char k[2] = {*c, 0}; w += u8g2.getStrWidth(k) + 2; } int x = 65 - w / 2; for (const char* c = s; *c; c++) { char k[2] = {*c, 0}; u8g2.drawStr(x, 41, k); x += u8g2.getStrWidth(k) + 2; } }
+static const int LX = 7, LY = 18;
+static void drawGameos(int dx = 0) { u8g2.setBitmapMode(1); u8g2.drawXBM(LX + dx, LY, GOS_BIGLOGO_W, GOS_BIGLOGO_H, GOS_BIGLOGO); }
+static void bolt(int x0, int y0, int x1, int y1, int wild, int thick, uint32_t seed) {        // ламана блискавка; seed — форма
+  uint32_t r = seed * 2654435761u; auto rnd = [&](int n) { r = r * 1664525u + 1013904223u; return (int)((r >> 16) % (2 * n + 1)) - n; };
+  int px = x0, py = y0; for (int i = 1; i <= 7; i++) { int x = x0 + (x1 - x0) * i / 7 + (i < 7 ? rnd(wild) : 0), y = y0 + (y1 - y0) * i / 7; for (int k = 0; k < thick; k++) u8g2.drawLine(constrain(px + k, 0, 127), py, constrain(x + k, 0, 127), y);
+    if (thick > 1 && (i == 3 || i == 5)) u8g2.drawLine(constrain(x, 0, 127), y, constrain(x + (i == 3 ? 16 : -18), 0, 127), min(63, y + 9)); px = x; py = y; }
+}
+static void glint(int x, int y0, int y1) { u8g2.setDrawColor(0); for (int w = 0; w < 5; w++) if (w != 2) u8g2.drawLine(constrain(x + w + 7, 0, 127), y0, constrain(x + w, 0, 127), y1); u8g2.setDrawColor(1); }
 
-void bootLogoShow() {
-  if (!vs.bootLogo || bootSafeMode) return;
-  const float DUR = 2.3f;
-  const int LX = 7, LY = 16;
-  uint32_t t0 = millis();
-  bool keyWasDown = anyKeyDown();
+void bootIntro() {
+  const bool full = vs.bootLogo && !bootSafeMode;
+  const float HIT = full ? 1.25f : 0.2f, WORD = HIT + 0.15f, MORPH = WORD + 1.45f, OUT = full ? MORPH + 1.9f : WORD + 1.15f, END = OUT + 0.38f;
+  Spark* sp = (Spark*)malloc(sizeof(Spark) * SPARKS); uint8_t (*pt)[2] = (uint8_t(*)[2])malloc(SPARKS * 2); int n = 0;
+  if (sp && pt) {
+    u8g2.clearBuffer(); u8g2.setDrawColor(1); drawVoltix(); n = grab(pt); for (int i = 0; i < n; i++) { sp[i].ax = pt[i][0]; sp[i].ay = pt[i][1]; }
+    u8g2.clearBuffer(); drawGameos(); int m = grab(pt);
+    for (int i = 0; i < n; i++) { int j = (long)i * m / max(1, n); sp[i].bx = pt[j][0]; sp[i].by = pt[j][1]; float a = random(628) / 100.0f, v = 30 + random(90); sp[i].vx = (int8_t)(cosf(a) * v); sp[i].vy = (int8_t)(sinf(a) * v * 0.6f); sp[i].d = random(100); }
+  }
+  free(pt);
+  struct Star { float x, y, z; } st[46]; auto seedStar = [](Star& s, float z) { float a = random(628) / 100.0f, r = 5 + random(60); s = {cosf(a) * r, sinf(a) * r * 0.7f, z}; };
+  for (Star& s : st) seedStar(s, 0.15f + random(85) / 100.0f);
+  uint32_t t0 = millis(), hum = 0; float last = 0; bool down = anyKeyDown(), boom = false;
   for (;;) {
-    float t = (millis() - t0) / 1000.0f;
-    if (t > DUR) break;
-    bool k = anyKeyDown();
-    if (k && !keyWasDown && t > 0.2f) break;          // будь-яка кнопка — пропустити
-    keyWasDown = k;
-    esp_task_wdt_reset();
-    u8g2.clearBuffer();
-    // 1) діафрагма відкривається: біле коло з центру
-    float open = easeOutCubic(min(1.0f, t / 0.35f)) * 80;
-    float close = t > DUR - 0.3f ? easeInOutQuad((t - (DUR - 0.3f)) / 0.3f) * 80 : 0;
-    fillDisc(64, 32, open, 1);
-    u8g2.setDrawColor(0);
-    // 2) напис влітає справа (курсив «їде» вперед) зі швидкісними лініями
-    float s = easeOutCubic(constrain((t - 0.2f) / 0.45f, 0.0f, 1.0f));   // без перельоту: x<0 у U8g2 «загортається»
-    int lx = LX + (int)roundf((1 - s) * 140);
-    if (lx < 128) {
-      u8g2.setBitmapMode(1);
-      u8g2.drawXBM(lx, LY, GOS_BIGLOGO_W, GOS_BIGLOGO_H, GOS_BIGLOGO);
-      if (s < 0.98f) for (int i = 0; i < 4; i++) {
-        int ly = LY + 1 + i * 3, len = (int)((1 - s) * 50) + 4 + i * 5;
-        int x0 = lx + GOS_BIGLOGO_W + 3 + i * 4;
-        if (x0 < 127) u8g2.drawHLine(x0, ly, min(len, 127 - x0));
+    float t = (millis() - t0) / 1000.0f, dt = min(0.05f, t - last); last = t; if (t > END) break;
+    bool k = anyKeyDown(); if (k && !down && t > 0.15f) break; down = k; esp_task_wdt_reset();
+    if (vs.bootSound && !bootSafeMode && full && t < HIT - 0.05f && millis() - hum > 70) { hum = millis(); audioTone(90 + (int)(t * t * 420), 45); }     // гул, що наростає
+    if (!boom && t >= HIT) { boom = true; if (vs.bootSound && !bootSafeMode) audioEvent(SND_BOOT); }
+    u8g2.clearBuffer(); u8g2.setDrawColor(1); u8g2.setFontMode(1);
+    const float out = easeInOutQuad(seg(t, OUT, END - OUT)); const int sh = t > HIT && t < HIT + 0.3f ? (int)roundf(sinf(t * 95) * 3 * (1 - seg(t, HIT, 0.3f))) : 0;
+    // зорі: до удару — розгін, після — спокійне тло, на виході — знову ривок
+    float speed = t < HIT ? (full ? 0.12f + 1.7f * powf(t / HIT, 3) : 0.4f) : 0.10f + out * 2.6f;
+    for (Star& s : st) {
+      float z0 = s.z; s.z -= speed * dt; if (s.z < 0.05f) { seedStar(s, 1); continue; }
+      float zt = min(1.0f, z0 + speed * 0.05f); int x1 = 64 + (int)(s.x / s.z), y1 = 32 + (int)(s.y / s.z), x0 = 64 + (int)(s.x / zt), y0 = 32 + (int)(s.y / zt);
+      if (x1 < 0 || x1 > 127 || y1 < 0 || y1 > 63) { seedStar(s, 0.8f + random(20) / 100.0f); continue; }
+      if (boom && out <= 0 && y1 > 13 && y1 < 60 && t > WORD + 0.3f) continue;             // за написом темно — літери лишаються чистими
+      if (abs(x1 - x0) + abs(y1 - y0) > 2) u8g2.drawLine(x0, y0, x1, y1); else u8g2.drawPixel(x1, y1); if (s.z < 0.3f && x1 < 127) u8g2.drawPixel(x1 + 1, y1);
+    }
+    if (full && t < HIT) {                                                 // енергія стягується в точку
+      for (int j = 0; j < 2; j++) { float f = fmodf(t * 1.6f + j * 0.5f, 1.0f); int r = (int)((1 - f) * 34); if (t > 0.35f && r > 2) u8g2.drawCircle(64, 32, r); }
+      int r = (int)(seg(t, 0.3f, HIT - 0.3f) * 5 + (sinf(t * 40) > 0 ? 1 : 0)); if (t > 0.3f) u8g2.drawDisc(64, 32, r);
+    }
+    if (t > HIT - 0.12f && t < HIT + 0.22f) bolt(58 + (int)(millis() / 50 % 3) * 6, 0, 64, 32, 10, 3, millis() / 55);
+    // ударна хвиля
+    float w = seg(t, HIT, 0.6f); if (w > 0 && w < 1) { int r = (int)(easeOutCubic(w) * 84); u8g2.drawCircle(64 + sh, 32, r); if (w < 0.6f) u8g2.drawCircle(64 + sh, 32, max(1, r - 2)); if (r > 14) u8g2.drawCircle(64 + sh, 32, r - 12); }
+    // іскри → VOLTIX → GameOS → повз камеру
+    const float mo = full ? seg(t, MORPH, 0.65f) : 0;
+    if (boom) {
+      const bool solidA = t > WORD + 0.95f && mo <= 0, solidB = mo >= 1;
+      if (out <= 0 && solidA) { drawVoltix(); float g = seg(t, WORD + 0.98f, 0.35f); if (g > 0 && g < 1) glint(4 + (int)(g * 114), 15, 44); }
+      else if (out <= 0 && solidB) { drawGameos(); float g = seg(t, MORPH + 0.75f, 0.45f); if (g > 0 && g < 1) glint((int)(g * 118), LY - 1, LY + GOS_BIGLOGO_H); }
+      else for (int i = 0; i < n; i++) {
+        const Spark& s = sp[i]; float x, y;
+        if (mo > 0) { float f = easeInOutQuad(constrain(mo * 1.5f - s.d / 200.0f, 0.0f, 1.0f)); x = s.ax + (s.bx - s.ax) * f + s.vx * 0.16f * sinf(f * 3.1416f); y = s.ay + (s.by - s.ay) * f + s.vy * 0.34f * sinf(f * 3.1416f); }
+        else { float f = easeOutCubic(constrain((t - HIT) / 0.95f * 1.25f - s.d / 400.0f, 0.0f, 1.0f)), b = min(1.0f, (t - HIT) / 0.18f), q = 1 - f; float cx = 64 + s.vx * b, cy = 32 + s.vy * b; x = cx * q + s.ax * f - (s.ay - 32) * sinf(f * 3.1416f) * 0.5f; y = cy * q + s.ay * f + (s.ax - 64) * sinf(f * 3.1416f) * 0.12f; }
+        if (out > 0) { float z = 1 + out * (2.5f + s.d / 14.0f); x = 64 + (x - 64) * z; y = 32 + (y - 32) * z; }
+        int xi = (int)roundf(x) + sh, yi = (int)roundf(y); if (xi >= 0 && xi < 128 && yi >= 0 && yi < 64) { u8g2.drawPixel(xi, yi); if (out > 0.35f && xi < 127) u8g2.drawPixel(xi + 1, yi); }
+      }
+      // розряди по літерах одразу після складання
+      if (mo <= 0 && out <= 0 && t > WORD + 0.55f && t < WORD + 1.0f && (millis() / 45) % 3) { int s = millis() / 90; bolt(14 + s * 37 % 90, 46, 24 + s * 53 % 90, 10, 7, 1, s); }
+      if (out <= 0 && !full && bootSafeMode) { u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(57, "SAFE MODE"); }
+      if (mo >= 1 && out <= 0) {
+        float ul = easeOutCubic(seg(t, MORPH + 0.65f, 0.35f)); int uw = (int)(ul * 100); if (uw > 3) u8g2.drawHLine(64 - uw / 2, LY + 15, uw);
+        float v = easeOutBack(seg(t, MORPH + 0.8f, 0.35f)); if (v > 0) { u8g2.setFont(u8g2_font_helvB08_tr); const char* ver = "V" VOLTIX_VERSION; u8g2.setClipWindow(0, LY + 17, 128, 64); u8g2.drawStr(64 - u8g2.getStrWidth(ver) / 2, 46 - (int)((1 - v) * 14), ver); u8g2.setMaxClipWindow(); }
+        const char* by = "by voltimeter"; int c = (int)((t - MORPH - 0.95f) / 0.028f); if (c > 0) { u8g2.setFont(u8g2_font_4x6_tf); char b[16]; strlcpy(b, by, min(c, 13) + 1); int bx = 64 - u8g2.getStrWidth(by) / 2; u8g2.drawStr(bx, 58, b); if (c < 13) u8g2.drawBox(bx + u8g2.getStrWidth(b), 53, 3, 5); }
       }
     }
-    // 3) відблиск: світла косa смуга пробігає по напису
-    float g = (t - 0.75f) / 0.35f;
-    if (g > 0 && g < 1) {
-      u8g2.setDrawColor(1);
-      int gx = LX - 12 + (int)(g * (GOS_BIGLOGO_W + 24));
-      for (int w = 0; w < 4; w++) u8g2.drawLine(gx + w + 6, LY - 1, gx + w, LY + GOS_BIGLOGO_H);
-      u8g2.setDrawColor(0);
-    }
-    // підкреслення росте з центру
-    float ul = easeOutCubic(constrain((t - 0.6f) / 0.4f, 0.0f, 1.0f));
-    if (ul > 0.04f) { int w = (int)(ul * 100); if (w > 2) u8g2.drawHLine(64 - w / 2, LY + 15, w); }
-    // 4) номер версії падає з відскоком
-    float v = easeOutBack(constrain((t - 0.85f) / 0.35f, 0.0f, 1.0f));
-    if (v > 0) {
-      u8g2.setFont(u8g2_font_helvB08_tr);
-      const char* ver = "V" VOLTIX_VERSION;
-      int vy = 46 - (int)((1 - v) * 20);
-      u8g2.setClipWindow(0, LY + 17, 127, 63);
-      u8g2.drawStr(64 - u8g2.getStrWidth(ver) / 2, vy, ver);
-      u8g2.setMaxClipWindow();
-    }
-    // 5) «by voltimeter» — літери з'являються по одній
-    if (t > 1.15f) {
-      const char* by = "by voltimeter";
-      int n = min((int)strlen(by), (int)((t - 1.15f) / 0.035f));
-      u8g2.setFont(u8g2_font_4x6_tf);
-      int bx = 64 - u8g2.getStrWidth(by) / 2;
-      char b[16]; strlcpy(b, by, n + 1);
-      u8g2.drawStr(bx, 59, b);
-      if (n < (int)strlen(by) && (millis() / 80) & 1) u8g2.drawBox(bx + u8g2.getStrWidth(b), 54, 3, 5);   // курсор друку
-    }
-    // 6) діафрагма закривається в чорне — і далі меню
-    if (close > 0) fillDisc(64, 32, close, 0);
-    u8g2.setDrawColor(1);
-    u8g2.sendBuffer();
-    delay(4);
+    if (t > HIT && t < HIT + 0.07f) { u8g2.setDrawColor(1); u8g2.drawBox(0, 0, 128, 64); u8g2.setDrawColor(0); bolt(64, 0, 64, 63, 12, 3, 7); u8g2.setDrawColor(1); }     // спалах
+    u8g2.sendBuffer(); delay(4);
   }
-  u8g2.setDrawColor(1);
-  u8g2.clearBuffer(); u8g2.sendBuffer();
+  free(sp); keyConsumeAll(); u8g2.setDrawColor(1); u8g2.clearBuffer(); u8g2.sendBuffer();
 }
 
 // ══ BIOS: утримати ← і → під час увімкнення ═════════════════════════════════

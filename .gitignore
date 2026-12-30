@@ -12,3 +12,4 @@ tools/emulator/shots*/
 tools/emulator/__pycache__/
 __pycache__/
 *.pyc
+src/apps/local_art.h

@@ -20,7 +20,7 @@ struct AiBot { const char* name; const char* by; const uint8_t* logo; const uint
 #if HAS_PSRAM
 #define AI_CHATS 8          // розмов
 #define AI_MSGS 40          // повідомлень у кожній
-#define AI_TEXT 3000        // байтів у відповіді
+#define AI_TEXT 7000        // байтів у відповіді
 #else
 #define AI_CHATS 4
 #define AI_MSGS 14
@@ -46,6 +46,14 @@ const char* aiError();
 int aiCount();
 AiMsg aiMsg(int i);
 void aiClear();
+
+// Помічник: ШІ може прислати програму або команди. Нічого не відбувається саме — екран чату питає дозволу
+const char* aiPendingApp();            // текст програми .vap або nullptr
+const char* aiPendingAppName();
+void aiPendingAppDone();
+bool aiPendingCmd(char* out, size_t n);    // наступна команда з останньої відповіді; false — більше немає
+void aiNote(const char* text);         // дописати результат у розмову від імені приставки
+bool aiAskFix(const char* path, const char* error);    // «програма впала — виправ»: разом із її кодом
 
 // Кілька розмов: кожна має свою історію й свого асистента; перемикання неможливе, поки ШІ відповідає
 int  aiChatCurrent();

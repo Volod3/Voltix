@@ -88,6 +88,7 @@ ESP32 записує гру в Pro Micro, «підслуховує» карти�
 | Гіроскоп MPU6050 | SDA → EXP4, SCL → EXP5 | Air Mouse нахилом, рівень (Tools → Level), `tilt()` у власних програмах |
 | nRF24L01 | SCK → 1, CE → 2, MISO → 3, MOSI → 4, CSN → 5 | спектр 2.4 ГГц (Tools → Radio air) |
 | CC1101 | SCK → 1, MISO → 3, MOSI → 4, CSN → 5 | спектр 315 / 433 / 868 / 915 МГц (Tools → Radio air) |
+| NFC PN532 (перемикачі плати: 1 ON, 2 OFF — режим I2C) | SDA → EXP4, SCL → EXP5 | Tools → NFC tags: прочитати наклейку NTAG213/215/216 або Ultralight, записати рікрол, своє посилання чи текст |
 | ІЧ-приймач TSOP / VS1838 | OUT → EXP3 | навчання пульта, перегляд сигналів |
 
 Радіомодулі працюють лише на прийом: приставка показує, де в ефірі є сигнал, і нічого не передає.
@@ -102,13 +103,17 @@ ESP32 записує гру в Pro Micro, «підслуховує» карти�
 ## Керування з ПК по USB
 
 ```
-python3 tools/voltix.py                             # живий термінал: стан системи, файли, програми
+python3 tools/voltix.py                             # термінал приставки на ПК: ті самі команди, що й на ній, і sudo
+python3 tools/voltix.py "ls /apps | grep vap"       # одна команда і вихід
 python3 tools/usb.py shot екран.png                 # знімок екрана
 python3 tools/usb.py key down key a                 # натиснути кнопки
 python3 tools/usb.py put гра.hex /arduboy/гра.hex   # записати файл на приставку
 python3 tools/usb.py mem                            # пам'ять і кадри за секунду
 python3 tools/usb.py crash                          # звіт про останнє падіння
 ```
+
+Усередині `voltix.py`: `live` — екран приставки прямо в терміналі, керувати стрілками, Enter = A, Backspace = B; `put` і `get` —
+закинути й забрати файл; `shot екран.png`; `join мережа|пароль`; `help` — усе інше.
 
 Потрібен `pyserial` (він є в Python від PlatformIO: `~/.platformio/penv/bin/python`).
 
@@ -119,7 +124,7 @@ Settings → Controls → **USB keyboard** → перезапуск. USB-C ст�
 
 ## Приставка як миша і клавіатура для ПК
 
-Other → **USB to PC**: з'єднай кабелем USB-C, і приставка стане мишею, медіапультом або клавіатурою. Вийди з екрана —
+Other → **USB to PC**: з'єднай кабелем USB-C, і приставка стане мишею, медіапультом, клавіатурою або надрукує готову фразу (Phrases). Вийди з екрана —
 порт знову працює як термінал.
 
 ## Чим відрізняється від першої приставки

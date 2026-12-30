@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "net.h"
 #include "blehost.h"
+#include "board.h"
 
 #if HAS_PSRAM && !defined(GAMEOS_EMU)
 static SemaphoreHandle_t uiMx() { static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex(); return m; }
@@ -13,6 +14,7 @@ bool uiLock(uint32_t ms) { return xSemaphoreTakeRecursive(uiMx(), ms == 0xFFFFFF
 void uiUnlock() { xSemaphoreGiveRecursive(uiMx()); }
 #endif
 
+static void uiSlowNote(uint32_t ms);
 // ══ Час кадру ═════════════════════════════════════════════════════════════════
 static float dtS = 0.016f;
 
@@ -43,6 +45,7 @@ uint8_t keyRemoteMask() { for (uint8_t p : KEYS) keyRawDown(p); return remoteMas
 
 static int keyIdx(uint8_t pin) { for (int i = 0; i < 6; i++) if (KEYS[i] == pin) return i; return -1; }
 
+static uint32_t prevMs = 0; void uiPauseSkip() { prevMs = 0; }          // запис файлу по кабелю — не зависання
 void uiFrameBegin() {
   uint32_t now = millis();
   static uint32_t prevUs = 0; uint32_t us = micros();      // мікросекунди: рух рівний, без «сходинок» у 1 мс
@@ -50,6 +53,7 @@ void uiFrameBegin() {
   if (d > 0.1f) d = 0.1f;
   if (d < 0.001f) d = 0.001f;
   dtS = d;
+  if (prevMs > 8000 && now - prevMs > 700) uiSlowNote(now - prevMs); prevMs = now;   // хто завмирав: команда dmesg у терміналі
   static const uint16_t repDelay[3] = {450, 320, 220};
   static const uint16_t repRate[3]  = {130, 85, 50};
   uint8_t rs = vs.keyRepeat > 2 ? 1 : vs.keyRepeat;
@@ -74,6 +78,9 @@ void uiFrameBegin() {
 }
 
 float uiDt() { return dtS; }
+static uint32_t slowMs = 0; static int slowMode = 0;
+uint32_t uiSlowest(int* mode) { if (mode) *mode = slowMode; return slowMs; }
+static void uiSlowNote(uint32_t ms) { if (ms > slowMs) { slowMs = ms; slowMode = currentMode; } }
 
 float animK(float k) {
   // k налаштований під 30 к/с (≈33 мс); переводимо на реальний dt
@@ -138,7 +145,7 @@ void frameLimiter(bool gamePace) {
   uint32_t target;
   if (arduboyRunning()) target = 8;       // емулятор Arduboy сам тримає темп гри; екран оновлюємо щойно є новий кадр
   else if (gamePace) target = gameTickMs(16);             // ігри: рівні 60 кадрів, темп — із «Game speed»
-  else target = vs.fpsCap == 0 ? 33 : vs.fpsCap == 1 ? 16 : 0;
+  else target = vs.fpsCap == 0 ? 33 : vs.fpsCap == 1 ? 16 : 8;      // «Max» — 120: більше екран однаково не покаже, а батарея витрачалась
   screenshotKeys();
   uint32_t el = millis() - last;
   uiUnlock();
@@ -285,17 +292,48 @@ static const uint8_t ST_WIFI[] PROGMEM = {0x3e, 0x41, 0x1c, 0x22, 0x08, 0x08};  
 static const uint8_t ST_BT[] PROGMEM   = {0x06, 0x0a, 0x13, 0x0e, 0x06, 0x0e, 0x13, 0x0a, 0x06}; // 5×9
 static const uint8_t ST_AP[] PROGMEM   = {0x22, 0x49, 0x55, 0x49, 0x22, 0x08};   // 7×6
 
+// Батарейка: заокруглений корпус, усередині рідина з хвилькою. Заряджається — рівень переливається і видно блискавку;
+// велике навантаження — корпус тремтить; майже порожня — блимає.
+void uiBattery(int x, int y, int w, int h) {
+  const PowerInfo& pi = powerInfo(); uint32_t now = millis(); int pct = getBatteryPercent();
+  bool chg = pi.state == PWR_CHARGING, hog = pi.meter && pi.state == PWR_BATTERY && pi.mAavg > 200;
+  if (hog && vs.animSpeed != 3) x += (now / 60) % 12 < 6 ? (now / 60) & 1 : 0;
+  int bw = w - 2, iw = bw - 4, ih = h - 4; uint8_t col = u8g2.getDrawColor();
+  u8g2.drawRFrame(x, y, bw, h, 2); u8g2.drawVLine(x + bw, y + h / 2 - 1, 3);
+  float lv = pct / 100.0f * iw; if (chg) lv += (iw - lv) * ((now / 40) % 40) / 40.0f;
+  if (pct <= 10 && !chg && (now / 400) & 1) lv = 0; else lv = max(lv, 1.0f);
+  for (int r = 0; r < ih; r++) {
+    float e = lv; if (lv > 1.5f && lv < iw - 0.5f && vs.animSpeed != 3) e += sinf(now / 260.0f + r * 1.3f) * 0.8f;      // край рідини хвилюється
+    int n = constrain((int)roundf(e), 0, iw); if (n) u8g2.drawHLine(x + 2, y + 2 + r, n);
+  }
+  if (chg) {                                                                       // блискавка з власним чорним контуром
+    static const uint8_t B[7] = {0x08, 0x0c, 0x0e, 0x1f, 0x0e, 0x06, 0x02}; int cx = x + bw / 2 - 2, cy = y + (h - 7) / 2;
+    u8g2.setDrawColor(!col); for (int r = 0; r < 7; r++) for (int c = 0; c < 5; c++) if (B[r] >> c & 1) u8g2.drawHLine(cx + c - 1, cy + r, 3);
+    u8g2.setDrawColor(col); for (int r = 0; r < 7; r++) for (int c = 0; c < 5; c++) if (B[r] >> c & 1) u8g2.drawPixel(cx + c, cy + r);
+  } else if (pi.state == PWR_PLUGGED) {                                            // повна й на дроті — галочка
+    int cx = x + bw / 2 - 2, cy = y + h / 2; u8g2.setDrawColor(!col); for (int k = 0; k < 2; k++) { u8g2.drawLine(cx - 1, cy + k, cx + 1, cy + 2 + k - (k ? 1 : 0)); u8g2.drawLine(cx + 1, cy + 1 + k, cx + 4, cy - 2 + k); } u8g2.setDrawColor(col);
+  }
+}
+void uiIconLive(int x, int y, const uint8_t* ic, bool sel) {
+  static const uint8_t* cur = nullptr; static uint32_t t0 = 0;
+  if (!sel || vs.animSpeed == 3) { u8g2.drawXBM(x, y, 16, 16, ic); return; }
+  if (cur != ic) { cur = ic; t0 = millis(); }
+  uint32_t e = millis() - t0;
+  int dy = e < 260 ? (int)roundf(sinf(e / 260.0f * 3.14159f) * 2) : 0;                 // стрибок у мить вибору
+  u8g2.drawXBM(x, y - dy, 16, 16, ic);
+  uint32_t s = (e + 1500) % 2600; if (s < 420) {                                       // відблиск: коса темна смужка
+    int g = (int)(s * 34 / 420) - 8; uint8_t col = u8g2.getDrawColor(); u8g2.setDrawColor(!col);
+    for (int r = 0; r < 16; r++) for (int k = 0; k < 2; k++) { int c = g + k + (15 - r) / 2; if (c >= 0 && c < 16) u8g2.drawPixel(x + c, y + r); }
+    u8g2.setDrawColor(col);
+  }
+}
+
 // Рядок статусу праворуч: [BT] [Wi-Fi] 75% [▮▮▮ ]. Повертає x лівого краю.
 int uiStatus(int right) {
   u8g2.setDrawColor(1);
   int pct = getBatteryPercent();
-  int bx = right - 14;
-  // батарейка 12×7 + полюс
-  u8g2.drawRFrame(bx, 2, 12, 7, 1);
-  u8g2.drawBox(bx + 12, 4, 2, 3);
-  int fw = (pct * 8 + 50) / 100;
-  if (fw > 0) u8g2.drawBox(bx + 2, 4, fw, 3);
-  else if ((millis() / 500) & 1) u8g2.drawVLine(bx + 5, 3, 5);   // порожня — блимає
+  int bx = right - 17;
+  uiBattery(bx, 1, 18, 9);
   char b[6]; snprintf(b, sizeof b, "%d%%", pct);
   u8g2.setFont(u8g2_font_4x6_tf);
   int x = bx - (vs.batPercent ? 2 + u8g2.getStrWidth(b) : 0);
@@ -579,17 +617,16 @@ static void drawHoldSheet() {
 }
 
 // ══ Плавна інверсія ═══════════════════════════════════════════════════════════
-// Апаратна інверсія SH1106 миттєва, тому спершу «хвиля» XOR розходиться колом
-// від точки, а в кінці перемикаємо дисплей і знімаємо XOR — без жодного блимання.
+// «Хвиля» XOR розходиться колом від точки, а останній кадр той самий, тільки інверсію вже додає драйвер екрана.
 static uint32_t invT = 0; static bool invOn = false; static int invCx = 64, invCy = 32;
 void uiInvertAnimate(bool on, int cx, int cy) {
   invOn = on; invCx = cx; invCy = cy;
-  if (vs.animSpeed == 3) { u8g2.sendF("c", on ? 0xA7 : 0xA6); invT = 0; return; }
-  invT = millis() | 1;
+  if (vs.animSpeed == 3) { u8g2.setInvert(on); invT = 0; return; }
+  invT = uiStamp();
 }
 // «Увімкнення телевізора»: зображення відкривається з лінії посередині
 static uint32_t revealT = 0;
-void uiRevealStart() { if (vs.animSpeed != 3) revealT = millis() | 1; }
+void uiRevealStart() { if (vs.animSpeed != 3) revealT = uiStamp(); }
 static void drawReveal() {
   if (!revealT) return;
   float t = (millis() - revealT) / 380.0f;
@@ -609,7 +646,7 @@ static void drawReveal() {
 static void drawInvertRipple() {
   if (!invT) return;
   float e = (millis() - invT) / 340.0f;
-  if (e >= 1.0f) { u8g2.sendF("c", invOn ? 0xA7 : 0xA6); invT = 0; return; }
+  if (e >= 1.0f) { u8g2.setInvert(invOn); invT = 0; return; }
   float r = easeInOutQuad(e) * 150.0f;
   u8g2.setDrawColor(2);
   for (int y = 0; y < 64; y++) {
@@ -633,29 +670,79 @@ void uiToast(const char* text, const uint8_t* icon, uint16_t ms) {
   toastIcon = icon; toastStart = millis(); toastDur = (uint32_t)(ms * K[vs.toastTime > 2 ? 1 : vs.toastTime]);
 }
 
+// Заокруглений прямокутник, що може виглядати з-за верхнього краю (U8g2 від'ємних координат не розуміє)
+static void uiClipRBox(int x, int y, int w, int h, int r) {
+  for (int i = 0; i < h; i++) {
+    int yy = y + i; if (yy < 0 || yy > 63) continue;
+    int d = min(i, h - 1 - i), in = d >= r ? 0 : r - (int)roundf(sqrtf((float)r * r - (r - d - 0.5f) * (r - d - 0.5f)));
+    int x0 = max(0, x + in), x1 = min(128, x + w - in); if (x1 > x0) u8g2.drawHLine(x0, yy, x1 - x0);
+  }
+}
+
+// ══ «Ти що, з глузду з'їхав?» ═════════════════════════════════════════════════
+// Понад 200 мА від акумулятора — згори вниз головою вилазить персонаж і каже, скільки приставка їсть.
+#if __has_include("../apps/local_art.h")
+#include "../apps/local_art.h"
+#else
+#define HOG_OWN 1
+static const uint8_t HOG_W = 40, HOG_H = 34;
+#endif
+static uint32_t hogT = 0; static int hogMa = 0; static const uint32_t HOG_MS = 5200;
+void uiHogShow(float mA) { hogT = uiStamp(); hogMa = (int)roundf(mA); audioTone(330, 90); audioTone(262, 90); audioTone(196, 160); }
+bool uiHogActive() { return hogT != 0; }
+void uiHogDraw() {
+  if (!hogT) return;
+  uint32_t e = millis() - hogT; if (e > HOG_MS) { hogT = 0; return; }
+  float t = e < 450 ? easeOutBack(e / 450.0f) : e > HOG_MS - 350 ? 1 - easeInOutQuad((e - (HOG_MS - 350)) / 350.0f) : 1;
+  int ax = 128 - HOG_W, ay = (int)roundf((min(t, 1.06f) - 1) * (HOG_H + 2)) + (int)roundf(sinf(e / 210.0f) * 1.2f) - 1;   // висить і гойдається
+  bool talk = e > 500 && e < 3300 && (e / 130) & 1;
+  u8g2.setFontMode(1);
+#if HOG_OWN
+  // запасний персонаж: батарейка з обличчям, догори дриґом
+  u8g2.setDrawColor(0); uiClipRBox(ax - 2, ay - 2, HOG_W + 4, HOG_H + 4, 7); u8g2.setDrawColor(1); uiClipRBox(ax, ay - 6, HOG_W, HOG_H + 4, 6); uiClipRBox(ax + 13, ay + HOG_H - 3, 14, 5, 2);
+  u8g2.setDrawColor(0);
+  if (ay > -16) { for (int k : {9, 25}) { u8g2.drawBox(ax + k, max(0, ay + 16), 6, 6); } u8g2.drawBox(ax + 13, max(0, ay + (talk ? 5 : 8)), 14, talk ? 7 : 3); }
+  u8g2.setDrawColor(1); if (ay > -14) for (int k : {11, 27}) u8g2.drawBox(ax + k, max(0, ay + 17), 2, 2);
+#else
+  const int st = (HOG_W + 7) / 8;                         // біле тіло з чорним контуром, тло навколо прозоре
+  for (int y = 0; y < HOG_H; y++) { int yy = ay + y; if (yy < 0) continue; for (int x = 0; x < HOG_W; x++) { int k = y * st + (x >> 3), b = x & 7; if (!(HOG_MASK[k] >> b & 1)) continue; u8g2.setDrawColor(HOG_ART[k] >> b & 1); u8g2.drawPixel(ax + x, yy); } }
+#endif
+  // хмаринка: літери з'являються по одній
+  float b = easeOutBack(constrain((e - 380.0f) / 260.0f, 0.0f, 1.0f)) * (e > HOG_MS - 350 ? t : 1); if (e < 380 || b < 0.1f) { u8g2.setDrawColor(1); return; }
+  const int bw = ax - 5, bh = (int)(45 * min(b, 1.0f)), by = 3;
+  u8g2.setDrawColor(0); uiClipRBox(0, by - 2, bw + 4, bh + 4, 5); u8g2.setDrawColor(1); if (bh > 8) u8g2.drawRFrame(1, by, bw, bh, 4);
+  if (b > 0.9f && bh > 40) {
+    for (int k = 0; k < 4; k++) u8g2.drawVLine(bw + k, by + 14 + k, 7 - 2 * k > 0 ? 7 - 2 * k : 1);                                  // хвостик до рота
+    char s[96]; snprintf(s, sizeof s, "Are you f*cking crazy? The power consumption is about %d mA!", hogMa);
+    int vis = min((int)strlen(s), (int)((e - 500) / 32)); s[max(0, vis)] = 0;
+    u8g2.setFont(u8g2_font_4x6_tf); uiDrawWrapped(6, by + 9, bw - 8, 8, s, 0, by + bh);
+  }
+  u8g2.setDrawColor(1);
+}
+
 void uiOverlay() {
   uint32_t now = millis();
   if (toastDur) {
     uint32_t e = now - toastStart;
     if (e >= toastDur + 220) toastDur = 0;
     else {
-      // «пігулка» виїжджає зверху; чорна обводка відділяє її від того, що під нею
-      float t = e < 240 ? easeOutCubic(e / 240.0f) : e > toastDur ? 1.0f - easeInOutQuad((e - toastDur) / 220.0f) : 1.0f;
-      u8g2.setFont(UI_FONT);
-      int tw = min(120, (int)uiUTF8Width(toastText) + 14);
-      const int h = 13;
-      int x = (128 - tw) / 2;
-      int y = (int)roundf(-h + t * (h + 2));      // -13 … 2
-      int top = max(0, y), vh = y + h - top;       // видима частина (за верхнім краєм — обрізана)
-      if (vh >= 3) {
-        int r = min(5, (vh - 1) / 2);
-        u8g2.setDrawColor(0); u8g2.drawRBox(x - 1, top, tw + 2, vh + 1, min(6, r + 1));
-        u8g2.setDrawColor(1); u8g2.drawRBox(x, top, tw, vh, r);
-        if (y >= -2) { u8g2.setDrawColor(0); u8g2.setFontMode(1); uiTextFit(x + 7, y + 10, toastText, tw - 12); }
-        u8g2.setDrawColor(1);
-      }
+      // Картка виїжджає згори цілком (з нижньою стінкою і відступами); довгий текст переноситься на другий рядок
+      float t = e < 300 ? easeOutBack(e / 300.0f) : e > toastDur ? 1.0f - easeInOutQuad((e - toastDur) / 220.0f) : 1.0f;
+      u8g2.setFont(UI_FONT); u8g2.setFontMode(1);
+      int ix = toastIcon ? 19 : 0, room = 110 - ix, fw = uiUTF8Width(toastText), lines = min(2, uiWrapCount(toastText, room));
+      int tw = (lines == 1 ? min(room, fw) : room) + 14 + ix, h = lines == 1 ? 19 : 27, x = (128 - tw) / 2;
+      int y = (int)roundf(-(h + 2) + min(t, 1.12f) * (h + 5));                      // спокій: y = 3
+      u8g2.setDrawColor(0); uiClipRBox(x - 2, y - 2, tw + 4, h + 4, 5);
+      u8g2.setDrawColor(1); uiClipRBox(x, y, tw, h, 4);
+      u8g2.setDrawColor(0);
+      if (toastIcon && y + (h - 16) / 2 >= 0) u8g2.drawXBM(x + 5, y + (h - 16) / 2, 16, 16, toastIcon);
+      const char* ls; int len; const char* p = toastText;
+      for (int k = 0; k < lines && p; k++) { p = uiWrapNext(p, room, ls, len); int by = y + (lines == 1 ? 13 : 12 + k * 10); if (by > 7) uiDrawN(x + 7 + ix, by, ls, len); }
+      int left = (int)((tw - 12) * (1 - min(1.0f, (float)e / toastDur))); if (left > 0 && y + h > 3) u8g2.drawHLine(x + 6, y + h - 2, left);   // скільки ще видно
+      u8g2.setDrawColor(1);
     }
   }
+  uiHogDraw();
   drawHoldSheet();
   drawInvertRipple();
   drawReveal();
@@ -664,22 +751,24 @@ void uiOverlay() {
     char b[6]; snprintf(b, sizeof(b), "%u", u8g2.fps());
     u8g2.setFont(u8g2_font_4x6_tf);
     int w = u8g2.getStrWidth(b) + 2;
-    u8g2.setDrawColor(0); u8g2.drawBox(0, 56, w + 1, 8);
-    u8g2.setDrawColor(1); u8g2.drawStr(1, 63, b);
+    u8g2.setDrawColor(0); u8g2.drawBox(68, 0, w + 1, 8);                 // у шапці між назвою і батареєю: внизу підказки й підписи
+    u8g2.setDrawColor(1); u8g2.drawStr(69, 7, b);
   }
 }
 
 // ══ Модальні вікна ════════════════════════════════════════════════════════════
-static void dialogFrame(const char* title, float t) {
-  // вікно «розкривається» з центру
-  int w = (int)(116 * t), h = (int)(48 * t);
-  int x = 64 - w / 2, y = 34 - h / 2;
-  u8g2.setDrawColor(0); u8g2.drawRBox(x - 2, y - 2, w + 4, h + 4, 5);
-  u8g2.setDrawColor(1); u8g2.drawRFrame(x, y, w, h, 4);
+static const int DLG_W = 120;
+static void dialogFrame(const char* title, float t, int H) {
+  // вікно розкривається з центру; за край екрана не виходить навіть на піку пружини
+  t = min(t, 1.03f);
+  int w = min(124, (int)(DLG_W * t)), h = min(62, (int)(H * t));
+  int x = 64 - w / 2, y = 32 - h / 2;
+  u8g2.setDrawColor(0); uiClipRBox(x - 2, y - 2, w + 4, h + 4, 6);
+  u8g2.setDrawColor(1); if (w > 10 && h > 10) u8g2.drawRFrame(x, y, w, h, 4);
   if (t > 0.9f) {
-    u8g2.drawRBox(x, y, w, 12, 4); u8g2.drawBox(x, y + 6, w, 6);
-    u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_6x10_tf);
-    uiCenterFit(x + w / 2, y + 10, title, w - 8);
+    u8g2.drawRBox(x, y, w, 13, 4); u8g2.drawBox(x, y + 7, w, 6);
+    u8g2.setDrawColor(0); u8g2.setFontMode(1); u8g2.setFont(UI_FONT);
+    uiCenterFit(x + w / 2, y + 10, title, w - 10);
     u8g2.setDrawColor(1);
   }
 }
@@ -702,19 +791,17 @@ bool uiConfirm(const char* title, const char* l1, const char* l2) {
     systemLoop();
     float t = easeOutBack(min(1.0f, (millis() - t0) / 220.0f));
     memcpy(buf, bg, 1024);
-    dialogFrame(title, t);
+    dialogFrame(title, t, 62);
     if (t > 0.95f) {
-      u8g2.setFont(UI_FONT);
-      uiCenterFit(64, 33, l1, 108);
-      if (l2) uiCenterFit(64, 42, l2, 108);
+      // y: 1–14 заголовок, 16–39 текст, 43–56 кнопки, 62 — стінка вікна
+      u8g2.setFont(UI_FONT); u8g2.setFontMode(1);
+      if (l2) { uiCenterFit(64, 26, l1, 110); uiCenterFit(64, 37, l2, 110); }
+      else if (uiUTF8Width(l1) <= 110) uiCenterFit(64, 32, l1, 110);
+      else { const char* ls; int len; const char* p = uiWrapNext(l1, 108, ls, len); char a[100]; strlcpy(a, ls, min((int)sizeof a, len + 1)); uiCenterFit(64, 26, a, 110); if (p) uiCenterFit(64, 37, p, 110); }
       springTo(selX, selV, (float)sel, 300, 24);
-      u8g2.setFont(u8g2_font_5x7_tf);
-      int bx = 18 + (int)(selX * 50);
-      u8g2.drawRBox(bx, 47, 42, 11, 3);
-      u8g2.setFontMode(1);
-      u8g2.setDrawColor(sel == 0 ? 0 : 1); u8g2.drawStr(31, 55, "NO");
-      u8g2.setDrawColor(sel == 1 ? 0 : 1); u8g2.drawStr(83, 55, "YES");
-      u8g2.setDrawColor(1);
+      u8g2.drawRFrame(11, 43, 49, 14, 4); u8g2.drawRFrame(68, 43, 49, 14, 4);
+      uiCenterFit(35, 53, "No", 40); uiCenterFit(92, 53, "Yes", 40);
+      uiXorBox(11 + (int)roundf(constrain(selX, -0.04f, 1.04f) * 57), 43, 49, 14, 3);
     }
     u8g2.sendBuffer();
     if (keyPressed(BTN_LEFT) || keyPressed(BTN_RIGHT)) { sel ^= 1; audioEvent(SND_NAV); }
@@ -735,11 +822,11 @@ void uiMessage(const char* title, const char* l1, const char* l2, uint16_t ms) {
     systemLoop();
     float t = easeOutBack(min(1.0f, (millis() - t0) / 220.0f));
     memcpy(buf, bg, 1024);
-    dialogFrame(title, t);
+    dialogFrame(title, t, l2 ? 48 : 40);
     if (t > 0.95f) {
-      u8g2.setFont(u8g2_font_5x7_tf);
-      uiCenterStr(36, l1);
-      if (l2) uiCenterStr(47, l2);
+      u8g2.setFont(UI_FONT); u8g2.setFontMode(1);
+      uiCenterFit(64, l2 ? 34 : 38, l1, 110);
+      if (l2) uiCenterFit(64, 46, l2, 110);
     }
     u8g2.sendBuffer();
     if (millis() - t0 > 300 && (keyPressed(BTN_A) || keyPressed(BTN_B))) break;

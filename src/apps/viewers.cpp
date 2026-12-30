@@ -505,7 +505,7 @@ static void runMusic() {
     ended = false;
   }
   int v = keyRepeat(BTN_UP) - keyRepeat(BTN_DOWN);
-  if (v) { extern void saveSettings(); bool was = buzVol; buzVol = constrain((int)buzVol + v, 0, 5); audioSetVolume(buzVol); saveSettings(); volT = millis() | 1; if (!was && buzVol && playing && !musicWav) { tnPos = tunePos(); tuneResume(); } }
+  if (v) { extern void saveSettings(); bool was = buzVol; buzVol = constrain((int)buzVol + v, 0, 5); audioSetVolume(buzVol); saveSettings(); volT = uiStamp(); if (!was && buzVol && playing && !musicWav) { tnPos = tunePos(); tuneResume(); } }
   int d = keyPressed(BTN_RIGHT) - keyPressed(BTN_LEFT);
   if (d) { if (!musicStep(d)) { audioStop(); delay(25); openMusic(path); } wasEnd = false; return; }
 

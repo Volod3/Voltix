@@ -120,8 +120,10 @@ int simAnalogRead(int pin) {
   return 1800 + rand() % 20;
 }
 static int charge = 0;
+static int emuLoad = 0;
 float emuBatVolts() { return emuCellVolts(); }
 int emuCharge() { return charge; }
+int emuLoadMa() { return emuLoad; }
 void simRestart() { throw EmuRestart(); }
 float temperatureRead() { return 46.5f + (rand() % 20) / 10.0f; }
 
@@ -230,10 +232,12 @@ void emu_key(int idx, int down, int delayMs) {
   sched.push_back({vus + (uint64_t)delayMs * 1000, (uint8_t)idx, (bool)down});
 }
 uint32_t emu_frame(uint8_t* out) { memcpy(out, u8g2.lastFrame(), 1024); return u8g2.frameSeq(); }
+void emu_type(const char* s) { kbInputText(s); }              // текст у відкриту клавіатуру
 void emu_set(const char* what, int v) {
   if (!strcmp(what, "battery")) battery = v;
   else if (!strcmp(what, "enter")) kbInputEnter();
   else if (!strcmp(what, "charge")) charge = v;
+  else if (!strcmp(what, "load")) emuLoad = v;              // навантаження батареї, мА (0 — звичайне)
   else if (!strcmp(what, "ble")) emuBleConnected = v;
   else if (!strcmp(what, "ir")) irPending = v;
   else if (!strcmp(what, "wifi")) { v ? netConnect("Home", "12345678") : netDisconnect(); }

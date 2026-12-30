@@ -5,7 +5,7 @@
   python3 tools/voltix.py ls /arduboy     одна команда і вихід
 Усередині: help. Живий екран і керування стрілками: live.
 """
-import os, shlex, sys, time
+import os, re, shlex, sys, time
 try:
     import serial                                   # noqa: F401
 except ImportError:                                 # pyserial є в PlatformIO — перезапускаємось його Python-ом
@@ -38,19 +38,23 @@ ART = r"""
    '--------------------------------'""".strip("\n").split("\n")
 
 HELP = """
-  файли       ls [тека]  cd  pwd  cat  cp  mv  rm  mkdir  df
-              put <файл на ПК> [куди]      get <файл> [куди на ПК]
-  система     fetch  free  ps  uptime  power  wifi <мережа>|<пароль>
-              off  reboot  bench  crash
-  програми    apps  open <назва>  home
-  керування   live  (екран у терміналі, стрілки, Enter = A, Backspace = B, q = вихід)
-              key <up|down|left|right|a|b>  type <текст>  shot <файл.png>
-  гра в чипі  pm run <файл.hex> | pm pause | pm resume | pm stop | pm
-  інше        raw <команда прошивки>  clear  exit"""
+  Команди виконує сама приставка — ті самі, що в її терміналі (Other → Terminal): ls, cat, grep, find, df, ps,
+  echo hi > /notes/a.txt, ls | grep vap, open Snake, wifi on, sudo reboot … Список — нижче, підказка: help <команда>.
+
+  Лише з ПК:
+  live                          екран приставки тут, у терміналі: стрілки, Enter = A, Backspace = B, q — вихід
+  put <файл на ПК> [куди]       закинути файл        get <файл> [куди на ПК]   забрати файл
+  shot <файл.png>               знімок екрана        fetch                     логотип і стан
+  key <up|down|left|right|a|b>  натиснути кнопку     type <текст>              ввести текст у клавіатуру на екрані
+  home                          головне меню         join <мережа>|<пароль>    під'єднати Wi-Fi
+  pm run <файл.hex> | pause | resume | stop          гра в чипі Pro Micro
+  bench  crash  power           швидкість диска, останні збої, живлення
+  raw <команда прошивки>        службові команди     exit                      вийти
+"""
 
 
 class Shell:
-    def __init__(self): self.d = usb.Dev(); self.cwd = "/"
+    def __init__(self): self.d = usb.Dev(); self.cwd = "/"; self.sync()
 
     def path(self, p):
         p = p if p.startswith("/") else self.cwd.rstrip("/") + "/" + p
@@ -67,11 +71,19 @@ class Shell:
             print(cyan(a) + " " * (w - len(a)) + (rows[k] if k < len(rows) else ""))
         print()
 
-    def ls(self, p):
-        r = [l.split(" ", 2) for l in self.d.cmd("ls " + p) if l[:2] in ("d ", "f ")]
-        if not r: print(dim("порожньо або немає такої теки")); return
-        for k, size, name in sorted(r, key=lambda x: (x[0] != "d", x[2].lower())):
-            print(f"  {size if k == 'f' else '-':>9}  " + (cyan(name + "/") if k == "d" else name))
+    def sync(self):
+        r = [x for x in self.d.cmd("sh pwd") if x.startswith("/")]; self.cwd = r[0].strip() if r else "/"
+        r = [x for x in self.d.cmd("sh-prompt") if x.rstrip()[-1:] in "$#" and x.strip()]; self.prompt = r[0].rstrip() + " " if r else f"voltix:{self.cwd}$ "
+
+    def sh(self, line):                              # рядок цілком — оболонці приставки
+        r = self.d.cmd("sh " + line, 90)
+        if r and r[-1].strip() == "PASSWORD":
+            import getpass
+            ok = self.d.cmd("sh-pass " + getpass.getpass("пароль sudo: "))
+            if not ok or "granted" not in ok[-1]: print("sudo: неправильний пароль"); return
+            r = self.d.cmd("sh " + line, 90)
+        print("\n".join(r))
+        if line.split()[0] in ("cd", "sudo", "su", "exit"): self.sync()
 
     def read(self, p):
         r = self.d.cmd("get " + p, 120)
@@ -99,61 +111,48 @@ class Shell:
             termios.tcsetattr(0, termios.TCSADRAIN, old); print("\x1b[?25h\x1b[?1049l", end="")
 
     def run(self, line):
-        try: a = shlex.split(line)
-        except ValueError as e: print(e); return True
-        if not a: return True
-        k, v = a[0], a[1:]; d = self.d
-        need = {"cat": 1, "cp": 2, "mv": 2, "rm": 1, "mkdir": 1, "put": 1, "get": 1, "open": 1, "key": 1, "type": 1, "shot": 1}
-        if len(v) < need.get(k, 0): print("бракує аргументів, дивись help"); return True
-        if k in ("exit", "quit", "logout"): return False
-        elif k == "help": print(HELP)
-        elif k in ("fetch", "neofetch", "fastfetch"): self.fetch()
-        elif k == "clear": print("\x1b[2J\x1b[H", end="")
-        elif k == "pwd": print(self.cwd)
-        elif k == "cd":
-            p = self.path(v[0] if v else "/")
-            if "not a folder" in d.cmd("ls " + p): print("немає такої теки:", p)
-            else: self.cwd = p
-        elif k == "ls": self.ls(self.path(v[0]) if v else self.cwd)
-        elif k == "cat":
-            b = self.read(self.path(v[0])); print("немає такого файлу" if b is None else b.decode("utf-8", "replace"))
-        elif k in ("cp", "mv"): print("\n".join(d.cmd(f"{k} {self.path(v[0])}|{self.path(v[1])}", 60)))
-        elif k == "rm":
-            for p in v: print("\n".join(d.cmd("rm " + self.path(p))))
-        elif k == "mkdir": print("\n".join(d.cmd("mkdir " + self.path(v[0]))))
-        elif k == "put":
-            if not os.path.isfile(v[0]): print("на ПК немає файлу", v[0]); return True
-            t = self.path(v[1]) if len(v) > 1 else self.path(os.path.basename(v[0]))
-            d.put(v[0], t + os.path.basename(v[0]) if len(v) > 1 and v[1].endswith("/") and t.endswith("/") else t + "/" + os.path.basename(v[0]) if len(v) > 1 and v[1].endswith("/") else t)
-        elif k == "get":
-            b = self.read(self.path(v[0])); out = v[1] if len(v) > 1 else os.path.basename(v[0])
-            if b is None: print("немає такого файлу")
-            elif os.path.exists(out): print("на ПК вже є", out, "— вкажи іншу назву")
-            else: open(out, "wb").write(b); print("збережено", out, len(b), "байт")
-        elif k in ("df", "free", "uptime"):
-            i = self.info(); print(i.get({"df": "Disk", "free": "Memory", "uptime": "Uptime"}[k], "?"))
-        elif k in ("ps", "top"): print("\n".join(d.cmd("mem")))
+        line = line.strip(); k, _, rest = line.partition(" ")
+        if not k: return True
+        d = self.d
+        if k in ("exit", "quit", "logout") and (k != "exit" or not self.prompt.startswith("root")): return False
+        if k == "help" and not rest: print(HELP); self.sh("help"); return True
+        if k in ("fetch", "neofetch", "fastfetch"): self.fetch(); return True
+        if k == "clear": print("\x1b[2J\x1b[H", end=""); return True
+        if k == "live": self.live(); return True
+        if k in ("cmatrix", "sl"): print("це мультфільм — він на екрані приставки: Other → Terminal → " + k); return True
+        if k in ("put", "get", "shot"):
+            try: v = shlex.split(rest)
+            except ValueError as e: print(e); return True
+            if k == "shot" and (not v or not v[0].endswith(".png")): self.sh(line); return True     # без назви файлу на ПК — знімок на диск приставки
+            if not v: print("бракує аргументів, дивись help"); return True
+            if k == "shot": d.shot(v[0]); print(v[0])
+            elif k == "put":
+                if not os.path.isfile(v[0]): print("на ПК немає файлу", v[0]); return True
+                to = v[1] if len(v) > 1 else "./"; t = self.path(to); d.put(v[0], t.rstrip("/") + "/" + os.path.basename(v[0]) if to.endswith("/") else t)
+            else:
+                b = self.read(self.path(v[0])); out = v[1] if len(v) > 1 else os.path.basename(v[0])
+                if b is None: print("немає такого файлу")
+                elif os.path.exists(out): print("на ПК вже є", out, "— вкажи іншу назву")
+                else: open(out, "wb").write(b); print("збережено", out, len(b), "байт")
+            return True
+        if k == "off" or re.fullmatch(r"(sudo )?(reboot|poweroff)", line) and self.prompt.startswith("root"):
+            d.s.write((("off" if k == "off" else "sh " + line) + "\n").encode()); print("готово; увімкнути знову — утримати A"); return False
+        if k == "raw": print("\n".join(d.cmd(rest, 60)))
+        elif k == "join": print("\n".join(d.cmd("wifi " + rest, 60)))
         elif k == "power": print("\n".join(d.cmd("pwr")))
-        elif k == "apps": print("  " + "\n  ".join(d.cmd("apps")))
-        elif k == "open": print("\n".join(d.cmd("mode " + " ".join(v))))
-        elif k == "live": self.live()
-        elif k == "shot": d.shot(v[0]); print(v[0])
-        elif k in ("off", "reboot"):
-            d.s.write((" ".join(a) + "\n").encode()); print("вимикається — увімкнути: утримати A" if k == "off" else "перезапускається"); return False
-        elif k == "raw": print("\n".join(d.cmd(" ".join(v), 60)))
-        elif k in ("key", "type", "home", "wifi", "bench", "crash", "pm"): print("\n".join(x for x in d.cmd(line.strip(), 60) if x))
-        else: print(f"{k}: немає такої команди, дивись help")
+        elif k in ("key", "type", "home", "bench", "crash", "pm"): print("\n".join(x for x in d.cmd(line, 60) if x))
+        else: self.sh(line)
         return True
 
 
 def main():
     sh = Shell()
-    if len(sys.argv) > 1: sh.run(shlex.join(sys.argv[1:])); return
+    if len(sys.argv) > 1: sh.run(" ".join(sys.argv[1:]) if len(sys.argv) == 2 else shlex.join(sys.argv[1:])); return
     try: import readline                            # noqa: F401  історія та редагування рядка
     except ImportError: pass
     sh.fetch(); print(dim("help — список команд, exit — вийти"))
     while True:
-        try: line = input(f"\x01\x1b[1;36m\x02voltix\x01\x1b[0m\x02:{sh.cwd}$ " if TTY else f"voltix:{sh.cwd}$ ")
+        try: line = input(f"\x01\x1b[1;{'31' if sh.prompt.startswith('root') else '36'}m\x02{sh.prompt}\x01\x1b[0m\x02" if TTY else sh.prompt)
         except (EOFError, KeyboardInterrupt): print(); break
         try:
             if not sh.run(line): break

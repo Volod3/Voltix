@@ -1,0 +1,75 @@
+--[[ GameOS app
+name = Meteor dodge
+icon =
+................
+..........##....
+.........####...
+........####....
+.......#........
+......#...##....
+.....#...####...
+.........###....
+........#.......
+.......#........
+................
+.......##.......
+......####......
+.....######.....
+....##.##.##....
+................
+]]
+
+-- ГРА: ухиляйся від метеорів. Приклад рекорду (save), спрайта, ефектів і складності, що росте.
+local ship = "...##...|..####..|.##..##.|########|#.#..#.#"
+local x, rocks, t, next_rock, score, over
+local best = tonumber(load_data() or "0") or 0      -- рекорд із минулого разу
+
+local function reset() x, rocks, t, next_rock, score, over = 60, {}, 0, 0.5, 0, false end
+
+function init() reset() end
+
+function update(dt)
+  if pressed("b") then exit() end
+  if over then
+    if pressed("a") then reset() end
+    return
+  end
+  t = t + dt
+  score = math.floor(t * 10)
+  if key("left")  then x = math.max(0, x - 85 * dt) end
+  if key("right") then x = math.min(W - 8, x + 85 * dt) end
+
+  next_rock = next_rock - dt
+  if next_rock <= 0 then                            -- новий метеор: що далі, то частіше
+    next_rock = math.max(0.16, 0.6 - t * 0.012)
+    rocks[#rocks + 1] = {x = math.random(3, 124), y = 8, v = math.random(28, 45) + t, r = math.random(2, 4)}
+  end
+  for i = #rocks, 1, -1 do                          -- з кінця, щоб можна було видаляти
+    local r = rocks[i]
+    r.y = r.y + r.v * dt
+    if r.y > 68 then table.remove(rocks, i)
+    elseif r.y + r.r > 55 and r.y - r.r < 60 and r.x + r.r > x + 1 and r.x - r.r < x + 7 then
+      over = true
+      burst(x + 4, 56, 40, 70); shake(6); tone(120, 400)
+      if score > best then best = score; save(tostring(best)); toast("New record!") end
+      return
+    end
+  end
+end
+
+function draw()
+  for _, r in ipairs(rocks) do
+    circle(r.x, r.y, r.r, true)
+    line(r.x, r.y - r.r - 1, r.x, r.y - r.r - 4)    -- хвіст
+  end
+  if not over then sprite(x, 55, ship) end
+  font("small")
+  text(1, 1, tostring(score))
+  local s = "best " .. best
+  text(127 - width(s), 1, s)
+  if over then
+    color(0); box(22, 18, 84, 28, 4); color(1); frame(22, 18, 84, 28, 4)
+    font("normal"); center(22, "Boom! " .. score)
+    font("small");  center(36, "A: again   B: exit")
+  end
+end
