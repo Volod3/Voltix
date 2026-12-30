@@ -231,6 +231,7 @@ void emu_key(int idx, int down, int delayMs) {
 uint32_t emu_frame(uint8_t* out) { memcpy(out, u8g2.lastFrame(), 1024); return u8g2.frameSeq(); }
 void emu_set(const char* what, int v) {
   if (!strcmp(what, "battery")) battery = v;
+  else if (!strcmp(what, "enter")) kbInputEnter();
   else if (!strcmp(what, "charge")) charge = v;
   else if (!strcmp(what, "ble")) emuBleConnected = v;
   else if (!strcmp(what, "ir")) irPending = v;

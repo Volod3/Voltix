@@ -130,9 +130,9 @@ void uiQr(const char* data, int x0, int y0, int maxPx, float reveal) {
 void appQrRun() {
   if (navJustEntered()) { qrAnim = 0; qrTyping = false; }
   if (qrTyping) { KbResult r = kbRun(); if (r != KB_RUNNING) { qrTyping = false; qrAnim = 0; } return; }
-  static const char* const TITLES[4] = {"Web menu", "Join hotspot", "My text", "GameOS on GitHub"};
-  if (keyPressed(BTN_RIGHT)) { qrMode = (qrMode + 1) % 4; qrAnim = 0; audioEvent(SND_NAV); }
-  if (keyPressed(BTN_LEFT)) { qrMode = (qrMode + 3) % 4; qrAnim = 0; audioEvent(SND_NAV); }
+  static const char* const TITLES[5] = {"Web menu", "Join hotspot", "My text", "GameOS on GitHub", "Free coins!"};
+  if (keyPressed(BTN_RIGHT)) { qrMode = (qrMode + 1) % 5; qrAnim = 0; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_LEFT)) { qrMode = (qrMode + 4) % 5; qrAnim = 0; audioEvent(SND_NAV); }
   if (keyPressed(BTN_A) && qrMode == 2) { kbOpen("Text for QR", qrText, sizeof qrText); qrTyping = true; return; }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); return; }
   animTo(qrAnim, 1.0f, 0.15f);
@@ -147,6 +147,7 @@ void appQrRun() {
       break;
     case 1: snprintf(data, sizeof data, "WIFI:T:%s;S:%s;P:%s;;", strlen(vs.apPass) ? "WPA" : "nopass", vs.apSsid, vs.apPass); l1 = vs.apSsid; l2 = netApOn() ? "hotspot is on" : "hotspot off"; break;
     case 2: strlcpy(data, qrText, sizeof data); l1 = "A: edit text"; l2 = ""; break;
+    case 4: strcpy(data, "https://youtu.be/dQw4w9WgXcQ"); l1 = (millis() / 700) & 1 ? "scan quickly" : "show a friend"; l2 = "100% real"; break;      // той самий кліп
     default: strcpy(data, "https://github.com/Volod3/Voltix"); l1 = "source code,"; l2 = "guide, updates"; break;
   }
   u8g2.clearBuffer();
@@ -156,7 +157,7 @@ void appQrRun() {
   uiTextFit(58, 28, l1, 68);
   uiTextFit(58, 36, l2, 68);
   // сторінки
-  for (int i = 0; i < 4; i++) { int x = 80 + i * 7; if (i == qrMode) u8g2.drawBox(x, 52, 4, 4); else u8g2.drawFrame(x, 52, 4, 4); }
+  for (int i = 0; i < 5; i++) { int x = 76 + i * 7; if (i == qrMode) u8g2.drawBox(x, 52, 4, 4); else u8g2.drawFrame(x, 52, 4, 4); }
   u8g2.drawStr(58, 63, "</> more");
   u8g2.sendBuffer();
 }

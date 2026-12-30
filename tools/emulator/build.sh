@@ -26,7 +26,7 @@ BOARD=${BOARD:-ultra}; SANF=""; OUT=build/libgameos_$BOARD.so; OBJD=build/obj_$B
 if [ "$SAN" = 1 ]; then SANF="-fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer"; OUT=build/libgameos_${BOARD}_san.so; OBJD=build/obj_${BOARD}_san; fi
 mkdir -p $OBJD
 QR=../../.pio/libdeps/esp32dev/QRCode/src
-FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU $DEFS -I../uisim/shim -I$U8 -I$U8/clib -I$SRC -I$QR"
+FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU $DEFS -I../uisim/shim -I$U8 -I$U8/clib -I$SRC -I$QR -I../../lib/lua/src"
 # спільні заголовки — один раз (PCH): файл збирається вчетверо швидше
 PCH=$OBJD/pch.h
 if [ ! -f "$PCH.gch" ] || [ ! -f "$OBJD/pch.d" ] || [ -n "$(sed 's/^[^:]*://; s/\\$//' "$OBJD/pch.d" | xargs -r ls -d 2>/dev/null | xargs -r -I{} find {} -newer "$PCH.gch" 2>/dev/null | head -1)" ]; then
@@ -41,8 +41,10 @@ for f in $FILES emu_main.cpp emu_hw.cpp textcheck.cpp "$U8/U8g2lib.cpp" "$U8/U8x
 done
 export FLAGS PCH   # .o отримує час ПОЧАТКУ збірки: правка, зроблена під час компіляції, не загубиться
 [ -n "$TODO" ] && printf %s "$TODO" | xargs -P "${JOBS:-8}" -n 2 sh -c 'echo "  $0"; I="-include $PCH"; case "$0" in *U8g2lib.cpp|*U8x8lib.cpp) I=;; esac; T="$1.t0"; touch "$T"; g++ $FLAGS $I -MMD -MP -c "$0" -o "$1" || exit 255; touch -r "$T" "$1"; rm -f "$T"'
+# Lua (C): власні програми
+mkdir -p $OBJD/lua; for f in ../../lib/lua/src/*.c; do o=$OBJD/lua/$(basename "$f" .c).o; [ -f "$o" ] && [ ! "$f" -nt "$o" ] || echo "$f $o"; done | xargs -r -P "${JOBS:-8}" -n 2 sh -c 'gcc '"$SANF"' -std=gnu11 -O1 -g -fPIC -w -DLUAI_MAXCCALLS=60 -c "$0" -o "$1" || exit 255'
 # бібліотека QR-кодів (C)
 qo=$OBJD/qrcode.o
 if [ ! -f "$qo" ] || [ "$QR/qrcode.c" -nt "$qo" ]; then gcc $SANF -std=gnu11 -O1 -g -fPIC -w -I$QR -c "$QR/qrcode.c" -o "$qo"; fi
-g++ $SANF -shared -o $OUT $OBJS $qo build/libu8g2.a -lpthread
+g++ $SANF -shared -o $OUT $OBJS $qo $OBJD/lua/*.o build/libu8g2.a -lpthread
 echo "Готово: tools/emulator/$OUT"

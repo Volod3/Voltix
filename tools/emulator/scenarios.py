@@ -27,6 +27,8 @@ def game(i):
     return H + [("key", "a"), ("wait", 300)] + [("key", "down", 150)] * i + [("key", "a"), ("wait", 1200)]
 
 
+ACCEPT = [("set", "enter", 1)]                 # «Enter» фізичної клавіатури: підтвердити набраний текст
+
 SCENARIOS = [
   ("menu", H + [("shot", "main"), ("key", "right", 90), ("shot", "moving"), ("wait", 60), ("shot", "moving2"), ("wait", 700), ("key", "left"), ("wait", 700), ("key", "right"), ("wait", 300), ("shot", "settings"), ("key", "right"), ("wait", 300), ("shot", "other"),
                 ("key", "up"), ("wait", 700), ("shot", "top"), ("key", "left"), ("wait", 400), ("shot", "top_bt")]),
@@ -50,6 +52,16 @@ SCENARIOS = [
   ("pause", [("file", "/arduboy/Demo.hex", ":00000001FF")] + game(0) + [("wait", 500), ("key", "a"), ("wait", 4000), ("shot", "play"), ("hold", "a+b", 1200), ("wait", 700), ("shot", "menu"),
              ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "shot"), ("key", "up"), ("key", "a"), ("wait", 700), ("shot", "list_asleep"), ("key", "a"), ("wait", 600), ("shot", "again"),
              ("hold", "a+b", 1200), ("wait", 600), ("key", "b"), ("wait", 700), ("shot", "resumed"), ("hold", "a+b", 1200), ("wait", 500), ("key", "up"), ("shot", "last_row"), ("key", "a"), ("wait", 700), ("shot", "quit")]),
+  ("myapps", [("file", "/apps/Loop.vap", "--[[ GameOS app\nname = Endless loop\n]]\nfunction update(dt) while true do end end\n"),
+              ("file", "/apps/Bad.vap", "--[[ GameOS app\nname = Bad code\n]]\nfunction draw()\n  text(1, 1, nothing.x)\nend\n"),
+              ("file", "/apps/Evil.vap", "--[[ GameOS app\nname = Greedy\n]]\nlocal t = {}\nsetmetatable(_G, {__index = function() error('gotcha') end})\nfunction update() for i = 1, 1e9 do t[#t + 1] = string.rep('x', 1000) .. i end end\n"),
+              ("file", "/apps/Pins.vap", "--[[ GameOS app\nname = No permission\n]]\nfunction update() pin_write(1, 1) end\n")]
+             + other("My apps") + [("shot", "list"), ("key", "a"), ("wait", 600), ("shot", "err_code"), ("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 5000), ("shot", "err_loop"), ("key", "b"), ("wait", 300),
+                ("key", "down"), ("key", "a"), ("wait", 5000), ("shot", "err_memory"), ("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "err_perm"), ("key", "b"), ("wait", 300)]),
+  ("newapp", sum([other("My apps") + [("key", "up"), ("key", "a"), ("wait", 400)] + [("key", "down")] * k + [("shot", "new"), ("key", "a"), ("wait", 500), ("shot", "name")] + ACCEPT + [("wait", 500), ("shot", "created"), ("key", "a"), ("wait", 700), ("shot", "ask" if k == 2 else "run")]
+                    + ([("key", "up"), ("key", "a"), ("wait", 900), ("shot", "run")] if k == 2 else [("key", "a"), ("key", "a"), ("hold", "right", 700), ("shot", "play"), ("wait", 1500), ("shot", "play2")]) + [("hold", "b", 1500), ("wait", 600), ("shot", "left")] for k in range(3)], [])),
+  ("snake2", game(1) + [("key", "right", 60), ("shot", "mode_slide"), ("wait", 400), ("key", "right"), ("wait", 300), ("shot", "title"), ("key", "a"), ("wait", 300), ("shot", "ready"), ("wait", 900), ("key", "down"), ("wait", 40), ("shot", "turn"), ("wait", 60), ("shot", "turn2"), ("key", "b"), ("wait", 400), ("shot", "pause"), ("key", "a"), ("wait", 3000), ("shot", "dead"), ("wait", 1800), ("shot", "over"), ("key", "b"), ("wait", 500),
+              ("key", "right"), ("wait", 300), ("shot", "robot"), ("key", "a"), ("wait", 1900), ("shot", "robot_play"), ("key", "down"), ("key", "left"), ("wait", 1500), ("shot", "robot_play2"), ("wait", 24000), ("shot", "robot_over"), ("key", "b"), ("wait", 400), ("key", "right"), ("wait", 300), ("key", "a"), ("wait", 1700), ("shot", "duel"), ("key", "a", 60), ("wait", 200), ("shot", "duel2"), ("hold", "a+b", 100), ("wait", 500), ("shot", "duel_pause")]),
   ("saver", [("wait", 300000), ("shot", "saver"), ("wait", 700), ("shot", "saver2"), ("wait", 5000), ("shot", "saver3"), ("key", "a", 120), ("shot", "wake"), ("wait", 600), ("shot", "awake")]),
   ("apps", other("Tools") + [("shot", "tools")] + other("Internet") + [("shot", "internet")] + other("Files") + [("shot", "files")]
            + other("Wi-Fi") + [("shot", "wifi")] + other("Bluetooth") + [("shot", "bt")] + other("Calculator") + [("shot", "calc")]

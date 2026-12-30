@@ -41,6 +41,8 @@ enum GameMode {
  , MODE_QR
  , MODE_DICE
  , MODE_MORSE
+ , MODE_APPS
+ , MODE_USBPC
 };
 
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────

@@ -1,0 +1,7 @@
+{
+  "name": "lua",
+  "version": "5.4.7",
+  "description": "Lua 5.4.7 (lua.org, MIT) for GameOS apps: core and base/string/table/math/utf8/coroutine libraries, 32-bit numbers",
+  "license": "MIT",
+  "build": { "flags": ["-Os", "-DLUAI_MAXCCALLS=60", "-w"] }
+}

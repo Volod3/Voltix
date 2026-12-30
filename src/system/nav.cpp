@@ -44,6 +44,7 @@ void navUpdate() {
   int8_t dir = dNew > dOld ? 1 : dNew < dOld ? -1 : 0;
   // між пунктами одного рівня (наприклад, із застосунку в застосунок) — розчинення
   u8g2.startTransition(dir);
+  uiMenuCancel();    // меню попереднього екрана на новому не доїжджає
   // стек «назад» синхронізуємо зі старим кодом, який змінює currentMode напряму
   if (dir < 0) { while (backTop > 0 && navDepth(backStack[backTop - 1]) >= dOld) backTop--; }
   if (currentMode == MODE_MENU) backTop = 0;

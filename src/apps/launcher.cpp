@@ -349,11 +349,15 @@ static const ListItem GAMES[] = {
 };
 static const ListItem APPS[] = {
   {"Tools", ICON_TOOLS, MODE_TOOLS, "IR, LED..."},
+  {"My apps", ICON_APPS, MODE_APPS, "your own"},
   {"AI chat", ICON_CHAT, MODE_AI, "ask anything"},
   {"Internet", ICON_GLOBE, MODE_INTERNET, "weather, $"},
   {"Files", ICON_FOLDER, MODE_FILES, "edit, create"},
   {"Wi-Fi", ICON_WIFI, MODE_WIFI, ""},
   {"Bluetooth", ICON_BT, MODE_BLUETOOTH, "mouse, keys"},
+#if defined(BOARD_ULTRA)
+  {"USB to PC", ICON_MOUSE, MODE_USBPC, "mouse, keys"},
+#endif
   {"Calculator", ICON_CALC, MODE_CALCULATOR, ""},
   {"Timer", ICON_TIMER, MODE_TIMER, ""},
   {"Stopwatch", ICON_STOPWATCH, MODE_STOPWATCH, ""},
@@ -380,7 +384,7 @@ static void drawListItem(int i, int y, bool sel, void* ctx) {
 }
 
 static void runList(UiList& l, const ListItem* items, int n, const char* title, const uint8_t* icon) {
-  l.count = n; l.rowH = 17; l.top = 12; l.visible = 3;   // 3 × 17 = до самого низу l.wrap = true;
+  l.count = n; l.rowH = 17; l.top = 12; l.visible = 3; l.wrap = true;   // 3 × 17 = до самого низу
   if (navJustEntered()) { l.cur = l.idx; l.vel = 0; }
   uiListInput(l);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { audioEvent(SND_SELECT); navGo(items[l.idx].mode); return; }
@@ -403,4 +407,4 @@ void launcherGamesRun() {
 void launcherAppsRun() { runList(appsL, APPS, sizeof(APPS) / sizeof(APPS[0]), "Other", ICON_APPS); }
 
 // Скинути позиції курсорів (емулятор перед кожним сценарієм)
-void launcherReset() { mIdx = 0; mPos = 0; topOpen = false; topY = 0; tIdx = 4; tPos = 4; gamesL = UiList(); appsL = UiList(); }
+void launcherReset() { extern void luaAppsReset(); luaAppsReset(); mIdx = 0; mPos = 0; topOpen = false; topY = 0; tIdx = 4; tPos = 4; gamesL = UiList(); appsL = UiList(); }

@@ -1500,7 +1500,7 @@ static void serialDiagnostics() {
 void usbConsoleBegin(); void usbConsoleLoop(); void usbFrameStat(float ms);
 static void diskAsk();
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
-SET_LOOP_TASK_STACK_SIZE(14 * 1024);   // запас стеку для програм: пам'яті тут досить, а переповнення стеку — це раптовий перезапуск
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // запас стеку для програм: пам'яті тут досить, а переповнення стеку — це раптовий перезапуск
 #endif
 void setup() {
  sleepBoot();
@@ -1957,7 +1957,7 @@ void loop() {
  systemLoop();
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
-{ extern void arduboyService(); arduboyService(); }
+{ extern void arduboyService(); arduboyService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); luaAppsService(); }
  timerService();     // таймер іде у фоні і сам відкриває сигнал
  batteryService();   // історія напруги для екрана батареї
  updateChipTemp(); // оновлює кеш температури раз на 10с, без delay()
@@ -2087,6 +2087,8 @@ void loop() {
  case MODE_NOTES: { extern void appNotesRun(); applyMenuLed(); appNotesRun(); break; }
  case MODE_QR: { extern void appQrRun(); applyMenuLed(); appQrRun(); break; }
  case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }
+ case MODE_USBPC: { extern void appUsbPcRun(); applyMenuLed(); appUsbPcRun(); break; }
+ case MODE_APPS: { extern void appLuaRun(); appLuaRun(); break; }
  case MODE_MORSE: { extern void appMorseRun(); appMorseRun(); break; }
 
  case MODE_INTERNET:
@@ -2113,5 +2115,5 @@ void loop() {
  applyBuiltinLed(); // D2 строго за builtinLedEnabled — завжди
  usbFrameStat((micros() - frameUs) / 1000.0f);
  // Ці ігри рахують рух «на кадр», тож крок задає обмежувач. Pong і Hopper мають власний фіксований крок
- frameLimiter(currentMode==MODE_SPACE || currentMode==MODE_FLAPPY || currentMode==MODE_SNAKE);   // Pong має власний фіксований крок
+ frameLimiter(currentMode==MODE_SPACE || currentMode==MODE_FLAPPY);   // Snake і Arkanoid рахують час самі, Pong має власний фіксований крок
 }

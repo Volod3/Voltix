@@ -8,6 +8,7 @@
 #include "../voltix.h"
 #include <mutex>
 #include "../system/blehost.h"
+#include "../system/usbdev.h"
 #include "wifi_art.h"
 #include "bt_art.h"
 #include <NimBLEDevice.h>
@@ -139,12 +140,15 @@ static void rememberPower(bool on) { if (vs.btOnBoot != on) { vs.btOnBoot = on; 
 void btSetEnabled(bool on) { if (on) hidStart(); else hidStop(); }
 void btUserSet(bool on) { btSetEnabled(on); rememberPower(on); }
 
+static bool linked() { return usbPcActive() ? usbPcReady() : connected; }     // хто слухає пульт: ПК по кабелю чи телефон по Bluetooth
 static void sendMouse(uint8_t btns, int dx, int dy, int wheel = 0) {
+  if (usbPcActive()) { usbPcMouse(btns, dx, dy, wheel); return; }
   if (!connected || !inMouse) return;
   uint8_t r[4] = {btns, (uint8_t)(int8_t)constrain(dx, -127, 127), (uint8_t)(int8_t)constrain(dy, -127, 127), (uint8_t)(int8_t)wheel};
   inMouse->setValue(r, 4); inMouse->notify();
 }
 static void sendKey(uint8_t mod, uint8_t key) {
+  if (usbPcActive()) { usbPcKey(mod, key); return; }
   if (!connected || !inKb) return;
   uint8_t r[8] = {mod, 0, key, 0, 0, 0, 0, 0};
   inKb->setValue(r, 8); inKb->notify();
@@ -152,6 +156,7 @@ static void sendKey(uint8_t mod, uint8_t key) {
   memset(r, 0, 8); inKb->setValue(r, 8); inKb->notify();
 }
 static void sendMedia(uint8_t bits) {
+  if (usbPcActive()) { static const uint16_t U[8] = {0xB5, 0xB6, 0xCD, 0xE2, 0xE9, 0xEA, 0xB7, 0x30}; for (int i = 0; i < 8; i++) if (bits >> i & 1) usbPcMedia(U[i]); return; }
   if (!connected || !inMedia) return;
   uint8_t r[1] = {bits}; inMedia->setValue(r, 1); inMedia->notify();
   delay(8);
@@ -209,7 +214,7 @@ static void drawWaiting(const char* what) {
   char d[16] = "connect"; int n = (millis() / 350) % 4; for (int i = 0; i < n; i++) strcat(d, ".");
   u8g2.drawUTF8(64, 47, d);
   u8g2.setFont(u8g2_font_4x6_tf);
-  u8g2.drawStr(64, 56, BT_NAME);
+  u8g2.drawStr(64, 56, usbPcActive() ? "USB cable" : BT_NAME);
   u8g2.drawStr(64, 63, what);
   u8g2.sendBuffer();
 }
@@ -223,7 +228,7 @@ static float curX = 0, curY = 0;
 static void runMouse() {
   if (!imuChecked) imuInit();
   if (keyDown(BTN_A) && keyDown(BTN_B)) { if (dragging) sendMouse(0, 0, 0); dragging = false; keyConsumeAll(); scr = BS_MENU; audioEvent(SND_BACK); return; }
-  if (!connected) { if (keyPressed(BTN_B)) { scr = BS_MENU; return; } drawWaiting("B: back"); return; }
+  if (!linked()) { if (keyPressed(BTN_B)) { scr = BS_MENU; return; } drawWaiting("B: back"); return; }
 
   int dx = 0, dy = 0;
   bool any = keyDown(BTN_UP) || keyDown(BTN_DOWN) || keyDown(BTN_LEFT) || keyDown(BTN_RIGHT);
@@ -262,7 +267,7 @@ static void runMouse() {
   u8g2.drawXBM(110 + (int)curX, 14 + (int)curY, BT_CURSOR_W, BT_CURSOR_H, BT_CURSOR);
   if (dragging) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(90, 34, "drag"); }
   u8g2.setFont(u8g2_font_4x6_tf);
-  char b[32]; snprintf(b, sizeof b, "linked ..%s", peer + (strlen(peer) > 8 ? strlen(peer) - 8 : 0));   // кінець адреси — щоб не налізало на «A+B: exit»
+  char b[32]; if (usbPcActive()) strcpy(b, "USB cable"); else snprintf(b, sizeof b, "linked ..%s", peer + (strlen(peer) > 8 ? strlen(peer) - 8 : 0));   // кінець адреси — щоб не налізало на «A+B: exit»
   u8g2.drawStr(2, 62, b);
   u8g2.drawStr(126 - u8g2.getStrWidth("A+B: exit"), 62, "A+B: exit");
   u8g2.sendBuffer();
@@ -273,7 +278,7 @@ static uint32_t mediaT = 0; static uint8_t mediaLast = 0;
 static void runMedia() {
   bool exitF; float h = uiHold(BTN_B, 600, exitF);
   if (exitF) { scr = BS_MENU; audioEvent(SND_BACK); return; }
-  if (!connected) { drawWaiting("hold B: back"); return; }
+  if (!linked()) { drawWaiting("hold B: back"); return; }
   uint8_t m = 0;
   if (keyRepeat(BTN_UP)) m = MEDIA_VOLUP; else if (keyRepeat(BTN_DOWN)) m = MEDIA_VOLDN;
   else if (keyPressed(BTN_LEFT)) m = MEDIA_PREV; else if (keyPressed(BTN_RIGHT)) m = MEDIA_NEXT;
@@ -304,7 +309,7 @@ static char typeBuf[96];
 static void runKeys() {
   bool exitF; float h = uiHold(BTN_B, 600, exitF);
   if (exitF) { scr = BS_MENU; audioEvent(SND_BACK); return; }
-  if (!connected) { drawWaiting("hold B: back"); return; }
+  if (!linked()) { drawWaiting("hold B: back"); return; }
   static uint8_t lastK = 0; static uint32_t kT = 0;
   uint8_t k = 0;
   if (keyRepeat(BTN_UP)) k = 82; else if (keyRepeat(BTN_DOWN)) k = 81;
@@ -494,6 +499,26 @@ static void menuItem(int i, int y, bool, void*) {
   u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, ITEMS[i]);
   u8g2.drawLine(116, y + 5, 119, y + 8); u8g2.drawLine(119, y + 8, 116, y + 11);
 }
+
+// ── Пульт по USB: ті самі екрани, але приставка для ПК — звичайна дротова миша й клавіатура ─────────────
+static void usbItem(int i, int y, bool, void*) {
+  static const uint8_t* const IC[] = {ICON_BT, ICON_MUSIC, ICON_KEYBOARD}; static const char* const N[] = {"Mouse", "Media remote", "Keyboard"};
+  u8g2.drawXBM(4, y, 16, 16, i ? IC[i] : ICON_MOUSE); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, N[i]);
+}
+void appUsbPcRun() {
+  static UiList ul;
+  if (navJustEntered()) {
+    scr = BS_MENU; ul = UiList();
+    if (!usbPcStart()) { uiMessage("USB to PC", "Port is busy: turn off", "Controls > USB keyboard", 1800); navBack(); return; }
+  }
+  switch (scr) { case BS_MOUSE: runMouse(); return; case BS_MEDIA: runMedia(); return; case BS_KEYS: runKeys(); return; case BS_TYPE: runType(); return; default: break; }
+  ul.count = 3; ul.top = 12; ul.rowH = 17; ul.visible = 3; uiListInput(ul);
+  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { static const BtScreen S[3] = {BS_MOUSE, BS_MEDIA, BS_KEYS}; scr = S[ul.idx]; audioEvent(SND_SELECT); keyConsumeAll(); return; }
+  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
+  u8g2.clearBuffer(); uiHeader("USB to PC"); uiListDraw(ul, usbItem); u8g2.sendBuffer();
+}
+uint32_t usbPcUntil = 0;                                        // перевірка з термінала: коли вийти самому
+void usbPcService() { if (usbPcUntil && (int32_t)(millis() - usbPcUntil) > 0) { usbPcUntil = 0; if (currentMode == MODE_USBPC) navBack(); } if (usbPcActive() && currentMode != MODE_USBPC) usbPcStop(); }          // екран покинули — роз'єм знову термінал
 
 void appBluetoothRun() {
   if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }

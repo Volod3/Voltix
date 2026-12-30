@@ -8,6 +8,7 @@
 //   ls <тека> | rm <файл> | mkdir <тека> | get <файл> | put <файл> <розмір>       файли
 //   wifi <мережа>|<пароль>               підключитись            reboot | crash | bench | xfscan | format-xdisk
 #include "sleep.h"
+#include "usbdev.h"
 #include "../voltix.h"
 #include "board.h"
 #include "net.h"
@@ -176,11 +177,11 @@ static void run(char* s) {
   } else if (!strcmp(s, "ap")) { if (atoi(arg)) netApStart(); else netApStop();
   } else if (!strcmp(s, "type")) { kbInputText(arg); }
   else if (!strcmp(s, "shot")) hexOut(u8g2.lastFrame(), 1024);
-  else if (!strcmp(s, "mode")) { if (*arg) { int m = atoi(arg); if (!isdigit(*arg)) { m = -1; for (int i = 0; i <= MODE_MORSE; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; } if (m >= 0 && m <= MODE_MORSE) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
+  else if (!strcmp(s, "mode")) { if (*arg) { int m = atoi(arg); if (!isdigit(*arg)) { m = -1; for (int i = 0; i <= MODE_USBPC; i++) if (!strcasecmp(modeName((GameMode)i), arg)) m = i; } if (m >= 0 && m <= MODE_USBPC) navGo((GameMode)m); } Serial.printf("%d %s\n", currentMode, modeName(currentMode)); }
   else if (!strcmp(s, "home")) { extern void launcherReset(), toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }
   else if (!strcmp(s, "mem")) mem();
   else if (!strcmp(s, "info")) info();
-  else if (!strcmp(s, "apps")) { for (int i = 0; i <= MODE_MORSE; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }
+  else if (!strcmp(s, "apps")) { for (int i = 0; i <= MODE_USBPC; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }
   else if (!strcmp(s, "cp") || !strcmp(s, "mv")) copyFile(arg, *s == 'm');
   else if (!strcmp(s, "pwr")) { const PowerInfo& p = powerInfo(); Serial.printf("meter %d, %.3f V, %.1f mA (avg %.1f), state %d, %d%%, %d min, cap %u mAh\n", p.meter, p.volts, p.mA, p.mAavg, p.state, p.percent, p.minutes, vs.batCap); }
   else if (!strcmp(s, "ls")) lsDir(*arg ? arg : "/");
@@ -198,6 +199,7 @@ static void run(char* s) {
   } else if (!strcmp(s, "format-xdisk")) Serial.println(boardDiskFormatExternal() ? "formatted" : "failed");
   else if (!strcmp(s, "pm")) usbPromicro(arg);
   else if (!strcmp(s, "off")) powerOff(atoi(arg));                       // off [с] — вимкнути; із числом сама увімкнеться
+  else if (!strcmp(s, "usbpc")) { extern uint32_t usbPcUntil; usbPcUntil = millis() + max(3, atoi(arg)) * 1000; navGo(MODE_USBPC); }   // usbpc <с> — пульт по USB на стільки секунд, далі знову термінал
   else if (!strcmp(s, "reboot")) { Serial.flush(); settingsFlush(); delay(50); ESP.restart(); }
   else Serial.println("?");
   Serial.println("ok");
@@ -205,7 +207,7 @@ static void run(char* s) {
 
 void usbConsoleBegin() { Serial.setRxBufferSize(2048); Serial.setTxBufferSize(2048); Serial.begin(115200); Serial.setTxTimeoutMs(60); }
 void usbConsoleLoop() {
-  if (vs.usbHost) return;
+  if (vs.usbHost || usbPcActive()) return;
   for (int n = 0; n < 256; n++) {
     int c = Serial.read(); if (c < 0) return;
     if (c == '\n' || c == '\r') { line[len] = 0; if (len) { len = 0; run(line); } len = 0; }

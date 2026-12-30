@@ -1,0 +1,47 @@
+--[[ GameOS app
+name = Euro rate
+needs = net
+icon =
+................
+......#####.....
+....##.....##...
+...#.........#..
+...#............
+.#######........
+..#.............
+.######.........
+..#.............
+...#............
+...#.........#..
+....##.....##...
+......#####.....
+................
+................
+................
+]]
+
+-- Курс євро НБУ; оновлюється кнопкою A
+local rate, note = nil, "loading..."
+
+local function ask()
+  if not online() then note = "Wi-Fi is off"; return end
+  if http_get("https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?valcode=EUR&json") then note = "loading..." end
+end
+
+function init() ask() end
+
+function update()
+  if pressed("a") then rate = nil; ask() end
+  if pressed("b") then exit() end
+  if not rate and note == "loading..." then
+    local s, why = http_answer()
+    if s then rate = s:match('"rate":([%d%.]+)'); note = s:match('"exchangedate":"([^"]+)"') or ""
+    elseif s == false then note = why end
+  end
+end
+
+function draw()
+  header("Euro, NBU")
+  font("big"); center(24, rate or "--")
+  font("small"); center(46, note); center(57, "A: refresh  B: exit")
+end

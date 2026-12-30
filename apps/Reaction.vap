@@ -1,0 +1,51 @@
+--[[ GameOS app
+name = Reaction duel
+icon =
+................
+..###......###..
+.#...#....#...#.
+.#.#.#....#.#.#.
+.#...#....#...#.
+..###......###..
+................
+.......##.......
+......##........
+.....#####......
+.......##.......
+......##........
+.....##.........
+.....#..........
+................
+................
+]]
+
+-- Двоє грають на одній приставці: лівий тисне LEFT, правий — A. Хто перший після спалаху — той і взяв очко
+local state, t, delay, a, b, msg = "wait", 0, 2, 0, 0, "get ready"
+
+local function win(left)
+  if left then a = a + 1; burst(20, 32, 20) else b = b + 1; burst(108, 32, 20) end
+  tone(left and 700 or 950, 90); state, t = "done", 0
+end
+
+function update(dt)
+  t = t + dt
+  local l, r = pressed("left"), pressed("a")
+  if state == "wait" then
+    msg = "wait..."
+    if l or r then msg = "too early!"; shake(4); tone(150, 200); if l then b = b + 1 else a = a + 1 end; state, t = "done", 0
+    elseif t > delay then state, t = "go", 0; tone(1500, 40) end
+  elseif state == "go" then
+    msg = "NOW!"
+    if l or r then msg = string.format("%d ms", t * 1000); win(l) end
+  elseif t > 1.4 then state, t, delay = "wait", 0, math.random(15, 50) / 10 end
+  if pressed("b") then exit() end
+end
+
+function draw()
+  if state == "go" then box(30, 14, 68, 36, 6); color(0) end
+  font("big"); center(24, state == "go" and "NOW!" or "")
+  color(1)
+  if state ~= "go" then font("normal"); center(27, msg) end
+  font("big"); text(6, 24, tostring(a)); text(110, 24, tostring(b))
+  font("small"); text(2, 57, "LEFT"); text(118, 57, "A"); center(2, "who is faster?")
+end

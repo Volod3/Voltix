@@ -94,6 +94,11 @@ static void openEntry(const Entry& e) {
     audioEvent(ok ? SND_SUCCESS : SND_ERROR);
     return;
   }
+  if (ext(e.name, ".vap")) {                              // власна програма: запускаємо, а якщо лежить деінде — спершу переносимо в /apps
+    extern void luaAppOpen(const char* path); char to[FS_PATH]; snprintf(to, sizeof to, "/apps/%s", e.name);
+    if (strcmp(p, to)) { if (!uiConfirm("Install app", e.name, "Move it to /apps?")) return; LittleFS.mkdir("/apps"); if (LittleFS.exists(to) || !LittleFS.rename(p, to)) { uiToast("Already installed"); return; } fsInvalidate(); }
+    audioEvent(SND_SELECT); luaAppOpen(to); return;
+  }
   if (ext(e.name, ".thm")) {
     char n[FS_NAME]; strlcpy(n, e.name, sizeof n); n[strlen(n) - 4] = 0;
     if (audioLoadTheme(n)) { strlcpy(vs.theme, n, sizeof vs.theme); settingsSave(); uiToast("Sound theme applied", ICON_PALETTE); audioEvent(SND_SUCCESS); }

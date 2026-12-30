@@ -119,6 +119,7 @@ void  uiHoldShow(float progress, const char* label);  // показати пан
 struct UiMenuItem { const char* name; const char* value; };
 void uiMenuOpen(int sel = 0, const char* title = "Menu");
 void uiMenuClose();
+void uiMenuCancel();                // прибрати одразу (екран змінився)
 bool uiMenuActive();                // відкрите або ще їде назад
 int  uiMenuRun(const UiMenuItem* it, int n);   // ≥0 — вибрали пункт (меню лишається), −1 — нічого, −2 — закрили
 

@@ -1,735 +1,199 @@
-// Voltix — гра SNAKE
-// Винесено з основного файлу; спільні функції системи — у voltix.h
-#include "../voltix.h"
+// GameOS — гра SNAKE (на спільному рушії games/engine)
+// Поле 31×13 клітин; логіка йде кроками, а малюється змійка між клітинами — тому рух плавний за будь-яких fps.
+// Режими: класика, без стін, лабіринти, проти робота, вдвох на одній приставці (хрестовина проти A/B).
+#include "engine.h"
+#include "snake_art.h"
 
 namespace Snake {
+static const int W = 31, H = 13, X0 = 3, Y0 = 11, N = W * H, HS_ADDR = 77; static const uint8_t HS_MAGIC = 0xA9;
+enum Mode : uint8_t { CLASSIC, LOOP, MAZE, ROBOT, DUEL, MODES };
+static const char* const MNAME[MODES] = {"Classic", "No walls", "Mazes", "vs Robot", "2 players"};
+static const char* const MHINT[MODES] = {"A play   B exit", "A play   B exit", "A play   B exit", "first to 3 wins", "D-pad / A,B turn"};
+static const int8_t DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};       // вгору, вправо, вниз, вліво
 
-// ============================================================
-//  MissSnake — буквальна копія коду з Arduboy MissSnake
-//  Адаптація: Arduboy2/ArduboyPlaytune → ESP32/U8g2/LEDC
-// ============================================================
+struct Sn { int16_t c[N + 1]; int head, len, grow; int16_t gone; uint8_t dir, q[2], nq; bool dead; int cell(int i) const { return c[(head - i + N + 1) % (N + 1)]; } };
+static Sn sn[2]; static uint8_t occ[N];                                 // 0 вільно, 1/2 змійка, 9 стіна; +16 — тут проковтнули їжу
+static int food, star, eaten, wins[2], level; static float foodT, starT, acc, deadT, readyT, titleT; static uint8_t mode = CLASSIC, shownMode = 0; static float slide;
+static uint32_t score, best[3]; static bool record, bestOk = false; static char msg[20];
+enum St : uint8_t { TITLE, READY, PLAY, DEAD, OVER } static st = TITLE;
 
-// ---- point (point.h) ----
-struct point {
-  uint8_t x;
-  uint8_t y;
-  point() : x(0), y(0) {}
-  point(int dx, int dy) : x((uint8_t)((dx+256)%256)), y((uint8_t)((dy+256)%256)) {}
-  point& operator=(const point& p) { x=p.x; y=p.y; return *this; }
-  point& operator+=(const point& p) { x=(x+p.x)%256; y=(y+p.y)%256; return *this; }
-  bool operator==(const point& p) const { return (x==p.x)&&(y==p.y); }
-  bool operator!=(const point& p) const { return (x!=p.x)||(y!=p.y); }
-  bool within(const point& p1, const point& p2) const {
-    return (x>p1.x)&&(x<p2.x)&&(y>p1.y)&&(y<p2.y);
-  }
-  void replace(const point& p1, const point& p2) {
-    x = random(p1.x+1, p2.x);
-    y = random(p1.y+1, p2.y);
-  }
+// Лабіринти: прямокутники x, y, ширина, висота (клітини); рядок 6 зліва завжди вільний — там старт
+struct R4 { int8_t x, y, w, h; };
+static const R4 MZ[6][6] = {
+  {{8, 3, 15, 1}, {8, 9, 15, 1}},
+  {{4, 2, 6, 1}, {21, 2, 6, 1}, {4, 10, 6, 1}, {21, 10, 6, 1}, {15, 4, 1, 5}},
+  {{15, 0, 1, 5}, {15, 8, 1, 5}, {20, 6, 8, 1}, {3, 3, 7, 1}, {3, 9, 7, 1}},
+  {{6, 0, 1, 5}, {12, 8, 1, 5}, {18, 0, 1, 5}, {24, 8, 1, 5}, {17, 8, 4, 1}},
+  {{4, 3, 1, 2}, {4, 8, 1, 2}, {26, 3, 1, 7}, {10, 2, 11, 1}, {10, 10, 11, 1}, {15, 5, 1, 3}},
+  {{0, 3, 11, 1}, {20, 3, 11, 1}, {0, 9, 11, 1}, {20, 9, 11, 1}, {14, 5, 3, 1}, {14, 7, 3, 1}},
 };
-
-// ---- queue (queue.h) ----
-struct queue {
-  point items[256];
-  uint8_t first;
-  uint8_t size;
-  queue() : first(0), size(0) {}
-  bool full()  const { return (size==255); }
-  bool empty() const { return (size==0); }
-  bool contains(const point& v) const {
-    for (auto i=0; i<size; i++)
-      if (items[(first+i)%256]==v) return true;
-    return false;
-  }
-  void reset() { first=0; size=0; }
-  const point& operator[](uint8_t index) { return items[(first+index)%256]; }
-  void insert(const point& v) {
-    if (!full()) { items[(first+size)%256]=v; size++; }
-  }
-  const point& remove() {
-    const point& v=items[first];
-    if (!empty()) { first=(first+1)%256; size--; }
-    return v;
-  }
-};
-
-// ---- Snake struct (snake.h) ----
-struct SnakeObj {
-  point head;
-  queue body;
-  point direction;
-  uint8_t grow;
-  void init();
-  void move();
-  bool checkFood(const point& food) const;
-  bool checkBody() const;
-  bool checkBorder(const point& p1, const point& p2) const;
-  bool checkOverlap(const point& p) const;
-};
-
-void SnakeObj::init() {
-  direction = point(1, 0); // DIR_RIGHT
-  grow = 3;
-  head = point(18, 8);    // SNAKE_START
-  body.reset();
+static bool two() { return mode >= ROBOT; }
+static float stepT() { return max(0.065f, 0.135f * powf(0.985f, two() ? eaten / 2 : eaten + level * 4)); }
+static int px(int c) { return X0 + (c % W) * 4; }
+static int py(int c) { return Y0 + (c / W) * 4; }
+static int go(int c, int d) {                                           // сусідня клітина або -1 за стіною
+  int x = c % W + DX[d], y = c / W + DY[d];
+  if (mode == LOOP) { x = (x + W) % W; y = (y + H) % H; } else if (x < 0 || y < 0 || x >= W || y >= H) return -1;
+  return y * W + x;
 }
-void SnakeObj::move() {
-  body.insert(head);
-  head += direction;
-  if (grow>0) grow--;
-  else body.remove();
+static int freeCell() { int n = 0, r = -1; for (int i = 0; i < N; i++) if (!occ[i] && i != food && i != star && random(++n) == 0) r = i; return r; }
+static void saveBest() { if (two() || score <= best[mode]) return; best[mode] = score; record = true; gBestSave(HS_ADDR + mode * 5, HS_MAGIC, score); }
+
+static void place(int k, int x, int y, int dir) {
+  Sn& s = sn[k]; s = Sn(); s.head = 2; s.len = 3; s.dir = dir; for (int i = 0; i < 3; i++) { s.c[2 - i] = y * W + x - DX[dir] * i; occ[s.c[2 - i]] = k + 1; } s.gone = s.c[0];
 }
-bool SnakeObj::checkFood(const point& food) const { return (head==food); }
-bool SnakeObj::checkBorder(const point& p1, const point& p2) const { return !head.within(p1,p2); }
-bool SnakeObj::checkBody() const { return body.contains(head); }
-bool SnakeObj::checkOverlap(const point& p) const { return body.contains(p); }
+static void startRound() {
+  memset(occ, 0, sizeof occ); food = star = -1; acc = deadT = readyT = 0; gFxClear();
+  if (mode == MAZE) for (const R4& r : MZ[level % 6]) for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) occ[(r.y + y) * W + r.x + x] = 9;
+  sn[1] = Sn(); sn[1].dead = true;
+  if (two()) { place(0, 5, 4, 1); place(1, W - 6, 8, 3); } else place(0, 5, 6, 1);
+  food = freeCell(); foodT = 0; st = READY;
+}
+static void newGame() { score = 0; eaten = level = wins[0] = wins[1] = 0; record = false; startRound(); sndSnakeStart(); }
 
-// ---- constants (constants.h) ----
-static const point DIR_UP    = point( 0,-1);
-static const point DIR_DOWN  = point( 0, 1);
-static const point DIR_RIGHT = point( 1, 0);
-static const point DIR_LEFT  = point(-1, 0);
-static const point P1 = point(0, 0);
-static const point P2 = point(31,15);
-static const point SNAKE_START = point(18,8);
-static const uint8_t GAME_FRAME_RATE = 60;
-static const uint8_t SNAKE_SPEED_START = 7;
-static const uint8_t SNAKE_SPEED_END   = 4;
-static const uint16_t SNAKE_SPEED_INCR_COUNTER = 60 * GAME_FRAME_RATE;
-static const uint8_t STATE_MAIN_INTRO = 0;
-static const uint8_t STATE_GAME_LOOP  = 1;
-static const uint8_t STATE_GAME_OVER  = 2;
-static const uint8_t SPRITE_SIZE = 4;
-static const uint8_t MS_EEPROM_ADDR = 22;
+static void turn(Sn& s, int d) {                                        // черга на два повороти: швидка «змійка» пальцями не губиться
+  uint8_t last = s.nq ? s.q[s.nq - 1] : s.dir; if (s.nq >= 2 || d == last || ((d + 2) & 3) == last) return;
+  s.q[s.nq++] = d; sndSnakeTurn();
+}
+// Робот: найкоротший шлях до їжі, а якщо його немає — туди, де більше місця
+static void robot(Sn& s) {
+  static int16_t dist[N], qu[N]; int best = -1, bd = 9999, broom = -1;
+  auto flood = [&](int from) { int a = 0, b = 0; for (int i = 0; i < N; i++) dist[i] = -1; dist[from] = 0; qu[b++] = from; while (a < b) { int c = qu[a++]; for (int d = 0; d < 4; d++) { int n = go(c, d); if (n >= 0 && dist[n] < 0 && !occ[n]) { dist[n] = dist[c] + 1; qu[b++] = n; } } } return b; };
+  for (int d = 0; d < 4; d++) {
+    if (((d + 2) & 3) == s.dir) continue; int n = go(s.cell(0), d); if (n < 0 || (occ[n] && n != s.cell(s.len - 1))) continue;
+    int room = flood(n), f = dist[food] >= 0 && room > s.len ? dist[food] + (random(100) < 6 ? 8 : 0) : 5000 - room;
+    if (f < bd || (f == bd && room > broom)) { bd = f; best = d; broom = room; }
+  }
+  if (best >= 0 && best != s.dir) { s.q[0] = best; s.nq = 1; }
+}
 
-// ---- sprites (sprites.h) ----
-// foodSprite: 4 bytes, Arduboy column format (LSB=top row)
-// col0=0x06 bits1,2; col1=0x0F bits0-3; col2=0x0F bits0-3; col3=0x06 bits1,2
-PROGMEM static const uint8_t msFoodSprite[] = {
-  0b00000110,
-  0b00001111,
-  0b00001111,
-  0b00000110
-};
-// snakeSprite: суцільний 4x4
-PROGMEM static const uint8_t msSnakeSprite[] = {
-  0b00001111,
-  0b00001111,
-  0b00001111,
-  0b00001111
-};
-// titleSprite (56x40)
-PROGMEM static const uint8_t msTitleSprite[] = {
-  0x00,0x00,0x00,0xc0,0xfc,0xfc,0xf0,0x00,0x00,0x00,0x00,0xf0,0xfc,0x1e,0x00,0x00,
-  0xf0,0xf0,0x60,0x00,0x00,0x80,0xe0,0x60,0x60,0x60,0xe0,0x00,0x00,0x80,0x80,0x80,
-  0x80,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0xff,0xff,0xff,0x07,0x0e,0x1c,0x9c,0x8e,0xbf,0xff,0xfe,0x00,0x3f,
-  0xff,0xff,0xf0,0x00,0x07,0x0f,0x1f,0xfc,0xf8,0xe0,0x00,0x1c,0x3e,0x7f,0xf1,0xe1,
-  0x81,0x03,0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x3c,0x1f,0x0f,0x03,0xf8,0xfe,0xff,0xe7,0xc1,0x81,0x03,0x03,0x00,0x0c,
-  0x0f,0x07,0x00,0x00,0x0c,0x1c,0x0e,0x0f,0x07,0x80,0x90,0x30,0x30,0x98,0x9f,0x0f,
-  0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xf0,0xf0,0x00,0x00,0x80,0xc0,0x40,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x80,0x81,0x81,0xc3,0xe3,0xff,0x7f,0x3e,0x18,0x00,
-  0x80,0xf0,0x3f,0xcf,0xfc,0x00,0x80,0xfc,0x7f,0x07,0x03,0x80,0xfc,0xff,0xc1,0xe7,
-  0x6e,0x7c,0xf0,0xc0,0x00,0x00,0x00,0xf8,0xff,0x1f,0xf8,0xec,0x86,0x03,0x01,0xf0,
-  0xf8,0x3c,0x3c,0x1c,0x0c,0x04,0x00,0x00,
-  0x00,0xc0,0x60,0x70,0x3e,0x1f,0x07,0x07,0x07,0x03,0x01,0x00,0x00,0x00,0x3c,0x3e,
-  0x1f,0x0f,0x00,0x0f,0x1f,0x1e,0x07,0x01,0x00,0x00,0x3c,0x3f,0x1f,0x01,0x01,0x00,
-  0x00,0x00,0x07,0x07,0x00,0x38,0x1f,0x07,0x00,0x00,0x00,0x03,0x1f,0x3e,0x70,0x07,
-  0x7f,0x7f,0x73,0x71,0x30,0x20,0x00,0x00,
-};
-// titleSprite1 (52x64)
-PROGMEM static const uint8_t msTitleSprite1[] = {
-  0x00,0x00,0x00,0x00,0x00,0x80,0xc0,0xc0,0xe0,0xf0,0xf0,0xf0,0xf0,0xe0,0xe0,0xc0,
-  0xc0,0x80,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x80,0xc0,0xf0,0xf8,0xfc,
-  0xfc,0xfc,0xfe,0xfe,0xfe,0xfe,0xfe,0x3c,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x07,0x1f,0x1f,0x7f,0xff,0xff,0xfe,0xfc,0xf9,0xfb,0xf7,
-  0xe7,0xcf,0xdf,0x1f,0x1f,0x9e,0xc8,0xe0,0xf8,0x38,0xc4,0xcf,0xef,0xff,0xff,0xff,
-  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xf8,0xf0,0xc0,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x0f,0x1f,0xff,0xdf,0x9f,0x3f,0xdf,0xdf,0xdf,0xff,0xe0,
-  0xee,0xee,0xff,0xff,0xff,0xfc,0x63,0x0f,0xdf,0xef,0xe7,0xf7,0xf7,0xf7,0xf7,0xe7,
-  0xef,0xef,0xff,0xdf,0xbf,0x7f,0xff,0xcf,0x00,0x80,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x40,0x40,0x80,0x00,0x00,0x00,0x5f,0xbf,0xff,0xdf,0xdf,0x3e,0xf0,0xff,0xff,
-  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xfc,0xff,0x1f,0xc7,0xfb,0x7d,0x3f,0xbf,
-  0xbf,0xfe,0xde,0xdf,0xcd,0xe3,0xe9,0xcc,0x07,0xe9,0xe7,0xe5,0x86,0x86,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x7e,0x7e,0xfc,0xfd,0xff,0x3b,0x13,0x37,0x61,
-  0x0f,0xff,0xff,0xff,0xff,0xff,0x7f,0x7f,0x7f,0xff,0xff,0xff,0xf0,0x03,0xfd,0xfe,
-  0xff,0x87,0x87,0x03,0x01,0x01,0x01,0x03,0x83,0xcf,0x50,0x6f,0xef,0xef,0xdf,0xdf,
-  0xe0,0xc0,0x00,0x00,
-  0x00,0x00,0x00,0x18,0x3c,0xfc,0xfc,0xdf,0xcb,0xe7,0xe8,0xe8,0xf0,0xf8,0xe8,0xef,
-  0xed,0xec,0xee,0xee,0xce,0x9f,0x3e,0x7e,0xfe,0xfc,0xfd,0xff,0xf8,0xff,0x7f,0x37,
-  0x37,0x97,0xcc,0xe0,0x34,0x1b,0x09,0x0d,0x07,0x06,0x06,0x07,0x03,0x03,0x01,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x7f,0xff,0xff,0xff,0x7f,0x7c,0x3c,0x9f,0xdf,0xdf,0xdf,0x9f,
-  0x3f,0x7f,0x7c,0xfc,0xfc,0xff,0xff,0xff,0x60,0x67,0x3f,0x9f,0x47,0x21,0x98,0xe6,
-  0xf1,0xf1,0xfd,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x38,0x4e,0x3f,0x01,0x00,0x00,0x06,0x0c,0x08,0xc8,0x09,
-  0x09,0xe9,0xe5,0xf4,0xf6,0xfa,0xf9,0xfd,0xfe,0xff,0x01,0xff,0xff,0xff,0xff,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-};
-// titleSprite2 (52x64)
-PROGMEM static const uint8_t msTitleSprite2[] = {
-  0x00,0x00,0x00,0x00,0x00,0x80,0xc0,0xc0,0xe0,0xf0,0xf0,0xf0,0xf0,0xe0,0xe0,0xc0,
-  0xc0,0x80,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x80,0xc0,0xf0,0xf8,0xfc,
-  0xfc,0xfc,0xfe,0xfe,0xfe,0xfe,0xfe,0x3c,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x07,0x1f,0x1f,0x7f,0xff,0xff,0xfe,0xfc,0xf9,0xfb,0xf7,
-  0xe7,0xcf,0xdf,0x1f,0x1f,0x9e,0xc8,0xe0,0xf8,0x38,0xc4,0xcf,0xef,0xff,0xff,0xff,
-  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xf8,0xf0,0xc0,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x0f,0x1f,0xff,0xdf,0x9f,0x3f,0xdf,0xdf,0xdf,0xff,0xe0,
-  0xee,0xee,0xff,0xff,0xff,0xfc,0x63,0x0f,0xdf,0xef,0xe7,0xf7,0xf7,0xf7,0xf7,0xe7,
-  0xef,0xef,0xff,0xdf,0xbf,0x7f,0xff,0x0f,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x1f,0xbf,0xff,0xdf,0xdf,0x3e,0xf0,0xff,0xff,0xff,
-  0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xfc,0xff,0x1f,0xc7,0xfb,0xfd,0xff,0xff,0xff,
-  0xfe,0xfe,0xff,0xfd,0xfb,0xef,0xdc,0x3f,0x78,0xa0,0x20,0x80,0x80,0x20,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x20,0x20,0x40,0x10,0x20,0x5c,0x5c,0x3e,0x7f,0xff,0xff,0x7f,0xff,0x61,0x0f,
-  0xff,0xff,0xff,0xff,0xff,0x7f,0x7f,0x7f,0xff,0xff,0xff,0xf0,0x0f,0xdf,0xdf,0xdf,
-  0xbf,0xbf,0x3f,0x1f,0x1f,0x2f,0x2f,0xa7,0xd7,0x51,0x69,0xe2,0xe8,0xdf,0xdf,0xe0,
-  0xc0,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x18,0x3c,0xfc,0xfc,0xdf,0xcb,0xe6,0xe8,0xe8,0xf0,0xf8,0xe8,0xef,
-  0xed,0xec,0xee,0xee,0xce,0x9f,0x3e,0x7e,0xfe,0xfc,0xfd,0xff,0xf8,0xff,0x7f,0x37,
-  0x37,0x97,0xcc,0x60,0x34,0x1b,0x09,0x0d,0x07,0x06,0x06,0x07,0x03,0x03,0x01,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x7f,0xff,0xff,0xff,0x7f,0x7c,0x3c,0x9f,0xdf,0xdf,0xdf,0x9f,
-  0x3f,0x7f,0x7c,0xfc,0xfc,0xff,0xff,0xff,0x60,0x67,0xbf,0xdf,0xe7,0xe1,0x04,0xf2,
-  0xf9,0xf9,0xfc,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x01,0x01,0x01,0x01,0x01,0x01,0x01,0xfe,0x00,
-  0x00,0xff,0xff,0xfe,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0xff,0xff,0xff,0xff,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,
-};
-// gameoverSprite (116x16)
-PROGMEM static const uint8_t msGameoverSprite[] = {
-  0xf0,0xf0,0xfc,0xfc,0x0f,0x0f,0xcf,0xcf,0xcf,0xcf,0xcf,0xcf,0x00,0x00,0x00,0xf0,
-  0xf0,0xfc,0xfc,0x0f,0x0f,0x0f,0x0f,0x0f,0x0f,0xfc,0xfc,0xf0,0xf0,0x00,0xfc,0xfc,
-  0xff,0xff,0x3c,0x3c,0xf0,0xf0,0x3c,0x3c,0xff,0xff,0xfc,0xfc,0x00,0xfc,0xfc,0xff,
-  0xff,0xcf,0xcf,0xcf,0xcf,0xcf,0xcf,0x0f,0x0f,0x00,0x00,0x00,0x00,0xf0,0xf0,0xfc,
-  0xfc,0x1f,0x0f,0x0f,0x0f,0x0f,0x1f,0xfc,0xfc,0xf0,0xf0,0x00,0xff,0xff,0xfc,0xfc,
-  0x00,0x00,0x00,0x00,0x00,0x00,0xfc,0xfc,0xff,0xff,0x00,0xfc,0xfc,0xff,0xff,0xcf,
-  0xcf,0xcf,0xcf,0xcf,0xcf,0x0f,0x0f,0x00,0xfc,0xfc,0xff,0xff,0x0f,0x0f,0x0f,0x0f,
-  0xff,0xff,0xfc,0xfc,0x0f,0x0f,0x3f,0x3f,0xf0,0xf0,0xf3,0xf3,0xf3,0xf3,0xff,0xff,
-  0x3f,0x3f,
-  0x00,0xff,0xff,0xff,0xff,0x0f,0x0f,0x0f,0x0f,0x0f,0x0f,0xff,0xff,0xff,0xff,0x00,
-  0xff,0xff,0xff,0xff,0x00,0x00,0x03,0x03,0x00,0x00,0xff,0xff,0xff,0xff,0x00,0x3f,
-  0x3f,0xff,0xff,0xf3,0xf3,0xf3,0xf3,0xf3,0xf3,0xf0,0xf0,0x00,0x00,0x00,0x00,0x0f,
-  0x0f,0x3f,0x3f,0xf8,0xf0,0xf0,0xf0,0xf0,0xf8,0x3f,0x3f,0x0f,0x0f,0x00,0x03,0x03,
-  0x0f,0x0f,0x3f,0x3f,0xfc,0xfc,0x3f,0x3f,0x0f,0x0f,0x03,0x03,0x00,0x3f,0x3f,0xff,
-  0xff,0xf3,0xf3,0xf3,0xf3,0xf3,0xf3,0xf0,0xf0,0x00,0xff,0xff,0xff,0xff,0x0f,0x0f,
-  0x0f,0x0f,0xff,0xf8,0xf8,0xf8,
-};
-// highscoreSprite (40x6)
-PROGMEM static const uint8_t msHighscoreSprite[] = {
-  0x3f,0x04,0x04,0x3f,0x00,0x3e,0x00,0x1c,0x22,0x2a,0x3a,0x00,0x3e,0x08,0x08,0x3e,
-  0x00,0x00,0x26,0x29,0x29,0x10,0x00,0x1c,0x22,0x22,0x00,0x1c,0x22,0x22,0x1c,0x00,
-  0x3e,0x0a,0x0a,0x34,0x00,0x3e,0x2a,0x22,
-};
-// newhighscoreSprite (61x6)
-PROGMEM static const uint8_t msNewhighscoreSprite[] = {
-  0x3f,0x02,0x04,0x3f,0x00,0x3e,0x2a,0x22,0x00,0x0e,0x30,0x08,0x30,0x0e,0x00,0x00,
-  0x3f,0x04,0x04,0x3f,0x00,0x3e,0x00,0x1c,0x22,0x2a,0x3a,0x00,0x3e,0x08,0x08,0x3e,
-  0x00,0x00,0x26,0x29,0x29,0x10,0x00,0x1c,0x22,0x22,0x00,0x1c,0x22,0x22,0x1c,0x00,
-  0x3e,0x0a,0x0a,0x34,0x00,0x3e,0x2a,0x22,0x00,0x00,0x2f,0x00,0x2f,
-};
-// muteSprite (11x7)
-PROGMEM static const uint8_t msMuteSprite[] = {
-  0x1c,0x1c,0x22,0x41,0x7f,0x00,0x22,0x14,0x08,0x14,0x22,
-};
-
-// ---- drawBitmap (Arduboy column-format → U8g2) ----
-// Arduboy drawBitmap: ширина w пікселів, висота h пікселів
-// Дані: w байтів на кожні 8 рядків (pages), LSB = верхній рядок
-static void msDrawBitmap(int16_t x, int16_t y, const uint8_t* bmp, uint8_t w, uint8_t h, uint8_t color) {
-  uint8_t pages = (h + 7) / 8;
-  for (uint8_t page = 0; page < pages; page++) {
-    for (uint8_t col = 0; col < w; col++) {
-      uint8_t b = pgm_read_byte(bmp + page * w + col);
-      uint8_t rows = (page == pages-1 && h%8 != 0) ? h%8 : 8;
-      for (uint8_t bit = 0; bit < rows; bit++) {
-        if (b & (1 << bit)) {
-          int16_t px = x + col, py = y + page*8 + bit;
-          if (px>=0 && px<128 && py>=0 && py<64)
-            u8g2.drawPixel(px, py);
-        }
-      }
-    }
+static void die(int who) {                                              // who: 0/1 — хто врізався, 2 — обоє
+  st = DEAD; deadT = 0; gShake(4); vibroGame(120); ledFlash(200, 0, 0, 800); sndSnakeDie(); saveBest();
+  for (int k = 0; k < 2; k++) if (who == 2 || who == k) sn[k].dead = true;
+  if (two() && who < 2) wins[1 - who]++;
+}
+static void eat(Sn& s, int k, int c) {
+  char b[8];
+  if (c == food) {
+    s.grow++; eaten++; int add = k ? 0 : 1; score += add; food = -1; food = freeCell(); foodT = 0; sndSnakeEat(); vibroGame(20); occ[c] |= 16;
+    gBurst(px(c), py(c), 8, 35, 0.4f); gPop(px(c), py(c) - 3, "+1");
+    if (!two() && eaten % 5 == 0 && star < 0) { star = freeCell(); starT = 7; }
+    if (mode == MAZE && eaten % 10 == 0) { level++; score += 5; saveBest(); sndSnakeWin(); startRound(); }
+  } else if (c == star) {
+    int v = 2 + (int)starT; score += v; star = -1; occ[c] |= 16; snprintf(b, sizeof b, "+%d", v); gPop(px(c), py(c) - 3, b); gBurst(px(c), py(c), 16, 55, 0.6f); sndSnakeWin(); vibroGame(40);
   }
 }
-
-// ---- beeps (beeps.h) ----
-// ── Snake uses global snd* functions defined above ───────────────────────────
-static inline void playPressTune() { sndSnakeStart(); }
-static inline void playEatTune()   { sndSnakeEat(); }
-static inline void playDeadTune()  { sndSnakeDie(); }
-static inline void playWinTune()   { sndSnakeWin(); }
-
-// ---- util (util.h) ----
-static void printScore(uint8_t x, uint8_t y, uint8_t sc, uint8_t sz) {
-  char text[4];
-  sprintf(text, "%03u", sc);
-  if (sz == 2) u8g2.setFont(u8g2_font_ncenB14_tf);
-  else         u8g2.setFont(u8g2_font_5x7_tr);
-  u8g2.drawStr(x, y, text);
-}
-
-// ---- globals (globals.h) ----
-static uint8_t  msHighscore  = 0;
-static uint8_t  msScore      = 0;
-static uint8_t  msGameState  = STATE_MAIN_INTRO;
-static bool     msToBeInit   = true;
-static uint8_t  msAnimCounter= 0;
-static SnakeObj msSnake;
-static point    msFood;
-
-// Їжа не спавниться у score-зоні (top-left 7x3 кліток) і поблизу
-static void msFoodRespawn() {
-  do {
-    msFood.replace(P1, P2);
-  } while (msSnake.checkOverlap(msFood) || (msFood.x < 7 && msFood.y < 3));
-}
-static bool     msNewHighscoreFlag = false;
-
-// game_loop.h statics
-static uint16_t msCounter = SNAKE_SPEED_INCR_COUNTER;
-static uint8_t  msSpeed   = SNAKE_SPEED_START;
-
-// run() state
-bool            msBooted  = false;
-static uint32_t msLastFrame = 0;
-static uint32_t msFrameCount = 0;
-
-// пауза
-static bool     msPaused  = false;
-
-// EEPROM
-static void msSave() { EEPROM.write(MS_EEPROM_ADDR, msHighscore); EEPROM.commit(); }
-static void msLoad() { uint8_t v=EEPROM.read(MS_EEPROM_ADDR); msHighscore=(v==255)?0:v; }
-
-// everyXFrames (Arduboy еквівалент)
-static bool msEveryXFrames(uint8_t n) { return n>0 && (msFrameCount % n)==0; }
-
-// justPressed — edge detection зі статичними масками
-static uint8_t msBtnState = 0;
-static uint8_t msBtnPrev  = 0;
-static void msPollButtons() {
-  msBtnPrev  = msBtnState;
-  msBtnState = 0;
-  if (keyDown(BTN_UP)) msBtnState |= 0x01;
-  if (keyDown(BTN_DOWN)) msBtnState |= 0x02;
-  if (keyDown(BTN_LEFT)) msBtnState |= 0x04;
-  if (keyDown(BTN_RIGHT)) msBtnState |= 0x08;
-  if (keyDown(BTN_A)) msBtnState |= 0x10;
-  if (keyDown(BTN_B)) msBtnState |= 0x20;
-}
-#define MS_UP    0x01
-#define MS_DOWN  0x02
-#define MS_LEFT  0x04
-#define MS_RIGHT 0x08
-#define MS_A     0x10
-#define MS_B     0x20
-static bool msPressed(uint8_t mask)      { return (msBtnState & mask) != 0; }
-static bool msJustPressed(uint8_t mask)  { return (msBtnState & mask) && !(msBtnPrev & mask); }
-
-// ============================================================
-//  stateMainIntro (main_intro.h) — буквально
-// ============================================================
-static void stateMainIntro() {
-  // draw title animation
-  msDrawBitmap(52, 0, msTitleSprite, 56, 40, 1);
-
-  if (msEveryXFrames(GAME_FRAME_RATE)) msAnimCounter++;
-
-  if (msAnimCounter%4 == 0) msDrawBitmap(0, 0, msTitleSprite2, 52, 64, 1);
-  else                      msDrawBitmap(0, 0, msTitleSprite1, 52, 64, 1);
-
-  // draw highscore — label і цифри без перекриття
-  msDrawBitmap(60, 43, msHighscoreSprite, 40, 6, 1);  // label спрайт (6px висота)
-  u8g2.setFont(u8g2_font_5x7_tr);
-  char hsBuf[4]; sprintf(hsBuf, "%03u", msHighscore);
-  int hsw = u8g2.getStrWidth(hsBuf);
-  u8g2.drawStr(60 + (40 - hsw)/2, 56, hsBuf);         // відцентровано під спрайтом, y=56 (baseline)
-
-  // draw mute icon, if needed
-  if (buzVol == 0) msDrawBitmap(116, 0, msMuteSprite, 11, 7, 1);
-
-  // start game: A
-  if (msJustPressed(MS_A) && !msPressed(MS_B)) {
-    playPressTune();
-    msGameState = STATE_GAME_LOOP;
-  // reset highscore: B+DOWN (обидві одночасно)
-  } else if ((msBtnState & (MS_B|MS_DOWN)) == (MS_B|MS_DOWN)) {
-    if (msHighscore > 0) {
-      playPressTune();
-      msHighscore = 0;
-      msSave();
-    }
+static void step() {
+  int nx[2] = {-1, -1}; bool hit[2] = {false, false}; int cnt = two() ? 2 : 1;
+  if (mode == ROBOT) robot(sn[1]);
+  for (int k = 0; k < cnt; k++) { Sn& s = sn[k]; if (s.nq) { s.dir = s.q[0]; s.q[0] = s.q[1]; s.nq--; } nx[k] = go(s.cell(0), s.dir); }
+  for (int k = 0; k < cnt; k++) { Sn& s = sn[k]; if (!s.grow) occ[s.cell(s.len - 1)] = 0; }                      // хвости звільняють клітини першими
+  for (int k = 0; k < cnt; k++) hit[k] = nx[k] < 0 || occ[nx[k]];
+  if (cnt == 2 && nx[0] == nx[1]) hit[0] = hit[1] = true;
+  if (hit[0] || hit[1]) { for (int k = 0; k < cnt; k++) if (!sn[k].grow) occ[sn[k].cell(sn[k].len - 1)] = k + 1; die(hit[0] && hit[1] ? 2 : hit[0] ? 0 : 1); return; }
+  for (int k = 0; k < cnt; k++) {
+    Sn& s = sn[k]; s.gone = s.cell(s.len - 1); s.head = (s.head + 1) % (N + 1); s.c[s.head] = nx[k]; occ[nx[k]] = k + 1;
+    if (s.grow) { s.grow--; s.len++; }
   }
+  for (int k = 0; k < cnt && st == PLAY; k++) if (nx[k] == food || nx[k] == star) eat(sn[k], k, nx[k]);
+  if (food < 0 && st == PLAY) food = freeCell();
 }
 
-// ============================================================
-//  Snake ефекти — трейл, очі, пульс їжі, вибух
-// ============================================================
-
-// Трейл за головою — зберігаємо 3 попередніх позиції голови
-static const uint8_t MS_TRAIL = 3;
-static point msTrail[MS_TRAIL];
-static uint8_t msTrailHead = 0;
-
-static void msTrailAdd() {
-  msTrail[msTrailHead % MS_TRAIL] = msSnake.head;
-  msTrailHead++;
+// ── Малювання ───────────────────────────────────────────────────────────────
+// Відрізок «труби» від центра клітини a до b, пройдений від k0 до k1; на переході крізь край — дві половинки
+static void tube(int a, int b, float k0, float k1, int r) {
+  int dx = b % W - a % W, dy = b / W - a / W; bool wrap = abs(dx) > 1 || abs(dy) > 1; if (wrap) { if (abs(dx) > 1) dx = dx > 0 ? -1 : 1; if (abs(dy) > 1) dy = dy > 0 ? -1 : 1; }
+  auto seg = [&](int x, int y) { int x0 = x + (int)roundf(dx * 4 * k0), x1 = x + (int)roundf(dx * 4 * k1), y0 = y + (int)roundf(dy * 4 * k0), y1 = y + (int)roundf(dy * 4 * k1);
+    u8g2.drawBox(min(x0, x1) - r, min(y0, y1) - r, abs(x1 - x0) + 2 * r + 1, abs(y1 - y0) + 2 * r + 1); };
+  seg(px(a), py(a)); if (wrap) seg(px(b) - dx * 4, py(b) - dy * 4);
 }
-
-// Вибух при смерті
-static bool msExploding = false;
-static uint8_t msExplodeFrame = 0;
-struct ExplPt { int8_t dx, dy; uint8_t life; };
-static const uint8_t EXPL_PTS = 12;
-static ExplPt msExplPts[EXPL_PTS];
-
-static void msStartExplosion() {
-  msExploding = true;
-  msExplodeFrame = 0;
-  for (uint8_t i = 0; i < EXPL_PTS; i++) {
-    msExplPts[i].dx = (int8_t)(random(7) - 3);
-    msExplPts[i].dy = (int8_t)(random(7) - 3);
-    msExplPts[i].life = 8 + random(8);
+static void drawSnake(int k, float f, int from) {
+  const Sn& s = sn[k]; if (!s.len) return;
+  for (int pass = 0; pass < (k ? 2 : 1); pass++) {                      // друга змійка — порожниста, щоб не сплутати
+    u8g2.setDrawColor(pass ? 0 : 1); int r = pass ? 0 : 1;
+    if (from == 0) tube(s.cell(1), s.cell(0), 0, f, r);
+    for (int i = max(1, from); i + 1 < s.len; i++) tube(s.cell(i), s.cell(i + 1), 0, 1, r);
+    if (s.gone != s.cell(s.len - 1) && from < s.len) tube(s.cell(s.len - 1), s.gone, 0, 1 - f, r);
   }
+  u8g2.setDrawColor(1);
+  for (int i = max(1, from); i < s.len; i++) { int c = s.cell(i); if (occ[c] & 16) u8g2.drawRBox(px(c) - 2, py(c) - 2, 5, 5, 1); }        // проковтнуте їде до хвоста
+  if (from) return;
+  int a = s.cell(1), b = s.cell(0), d = s.dir; if (go(a, d) != b) for (int i = 0; i < 4; i++) if (go(a, i) == b) d = i;
+  float back = (1 - f) * 4; int x = (int)roundf(px(b) - DX[d] * back), y = (int)roundf(py(b) - DY[d] * back);
+  u8g2.drawBox(x - 2, y - 1, 5, 3); u8g2.drawBox(x - 1, y - 2, 3, 5);
+  bool closed = s.dead || millis() % 2600 < 110; u8g2.setDrawColor(0);
+  if (!closed) { if (DX[d]) { u8g2.drawPixel(x + DX[d], y - 1); u8g2.drawPixel(x + DX[d], y + 1); } else { u8g2.drawPixel(x - 1, y + DY[d]); u8g2.drawPixel(x + 1, y + DY[d]); } }
+  u8g2.setDrawColor(1);
+  if (!s.dead && millis() % 900 < 160) for (int i = 3; i < 5; i++) u8g2.drawPixel(x + DX[d] * i, y + DY[d] * i);                         // язик
+}
+static void draw(float dt) {
+  float f = st == PLAY ? constrain(acc / stepT(), 0.0f, 1.0f) : 1; char b[24];
+  u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); u8g2.setFont(u8g2_font_4x6_tf);
+  if (two()) { snprintf(b, sizeof b, "YOU %d", wins[0]); if (mode == DUEL) b[0] = 'P', b[1] = '1', memmove(b + 2, b + 3, strlen(b + 3) + 1); u8g2.drawStr(1, 6, b); snprintf(b, sizeof b, mode == DUEL ? "%d P2" : "%d BOT", wins[1]); u8g2.drawStr(127 - u8g2.getStrWidth(b), 6, b); uiCenterStr(6, "first to 3"); }
+  else {
+    snprintf(b, sizeof b, "%lu", (unsigned long)score); u8g2.drawStr(1, 6, b); snprintf(b, sizeof b, "best %lu", (unsigned long)max(best[mode], score)); u8g2.drawStr(127 - u8g2.getStrWidth(b), 6, b);
+    if (star >= 0) { u8g2.drawFrame(44, 1, 40, 5); u8g2.drawBox(45, 2, max(1, (int)(38 * starT / 7)), 3); }
+    else if (mode == MAZE) { snprintf(b, sizeof b, "maze %d  %d/10", level + 1, eaten % 10); uiCenterStr(6, b); }
+  }
+  if (mode == LOOP) { for (int x = (int)(millis() / 90) % 4; x < 128; x += 4) { u8g2.drawHLine(x, 8, 2); u8g2.drawHLine(126 - x, 63, 2); } for (int y = 10; y < 62; y += 4) { u8g2.drawVLine(0, y, 2); u8g2.drawVLine(127, y, 2); } }
+  else u8g2.drawFrame(0, 8, 128, 56);
+  u8g2.setClipWindow(1, 9, 127, 63);
+  for (int i = 0; i < N; i++) if (occ[i] == 9) { u8g2.drawBox(px(i) - 1, py(i) - 1, i % W + 1 < W && occ[i + 1] == 9 ? 4 : 3, i + W < N && occ[i + W] == 9 ? 4 : 3); }
+  foodT += dt;
+  if (food >= 0) { int x = px(food), y = py(food); if (foodT < 0.12f) u8g2.drawPixel(x, y); else { bool big = (millis() / 350) & 1; u8g2.drawBox(x - 1, y - 1, 3, 3); if (big || foodT < 0.3f) { u8g2.drawHLine(x - 2, y, 5); u8g2.drawVLine(x, y - 2, 5); } else u8g2.drawPixel(x + 1, y - 2); } }
+  if (star >= 0 && (starT > 2 || (millis() / 100) & 1)) { int x = px(star), y = py(star), r = 2 + ((millis() / 160) & 1); u8g2.drawLine(x - r, y, x + r, y); u8g2.drawLine(x, y - r, x, y + r); u8g2.drawPixel(x - 1, y - 1); u8g2.drawPixel(x + 1, y - 1); u8g2.drawPixel(x - 1, y + 1); u8g2.drawPixel(x + 1, y + 1); }
+  for (int k = 0; k < (two() ? 2 : 1); k++) {
+    int from = 0; if (st == DEAD && sn[k].dead) { static int last = 0; from = (int)(max(0.0f, deadT - 0.35f) / 0.6f * sn[k].len); if (from > last && from <= sn[k].len) { int c = sn[k].cell(from - 1); gBurst(px(c), py(c), 4, 30, 0.45f); } last = from; }
+    if (from < sn[k].len) drawSnake(k, f, from);
+  }
+  u8g2.setMaxClipWindow(); gFxDraw(dt);
 }
 
-// Анімація +1 при їжі
-static int8_t msPlusX = -1, msPlusY = -1;
-static uint8_t msPlusLife = 0;
-
-// Flash рамки при їжі
-static uint8_t msBorderFlash = 0;
-
-// ============================================================
-//  drawGameField — з score, трейлом, очима, ефектами
-// ============================================================
-static void drawGameField() {
-  // Рамка — 2px товщина для кращої видимості (в інверт режимі теж добре видно)
-  u8g2.drawFrame(0, 0, 128, 64);
-  u8g2.drawFrame(1, 1, 126, 62);
-
-  // Score — лівий верхній кут
+static void blit(int x, int y, const uint8_t* s, int w, int h) { for (int c = 0; c < w; c++) for (int r = 0; r < h; r++) if (s[(r >> 3) * w + c] >> (r & 7) & 1) { int X = x + c, Y = y + r; if (X >= 0 && X < 128 && Y >= 0 && Y < 64) u8g2.drawPixel(X, Y); } }
+static void title() {
+  if (navJustEntered()) { titleT = 0; gFxClear(); } float dt = min(uiDt(), 0.05f); titleT += dt; char b[20];
+  u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1);
+  int gx = (int)roundf(-60 * (1 - easeOutCubic(min(1.0f, titleT * 2.5f)))), ty = (int)roundf(-44 * (1 - easeOutBack(constrain(titleT * 2 - 0.3f, 0.0f, 1.0f))));
+  blit(gx, 0, millis() % 3400 < 160 ? msTitleSprite2 : msTitleSprite1, 52, 64); blit(62, ty, msTitleSprite, 56, 40);
+  if (keyPressed(BTN_RIGHT) || keyPressed(BTN_DOWN)) { mode = (mode + 1) % MODES; slide = 1; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_LEFT) || keyPressed(BTN_UP)) { mode = (mode + MODES - 1) % MODES; slide = -1; audioEvent(SND_NAV); }
+  animTo(slide, 0, 0.3f); int cy = 41; u8g2.setFont(u8g2_font_5x7_tr);
+  u8g2.setClipWindow(66, cy, 121, cy + 9); int w = u8g2.getStrWidth(MNAME[mode]); u8g2.drawStr(94 - w / 2 + (int)(slide * 56), cy + 8, MNAME[mode]); u8g2.setMaxClipWindow();
+  int nd = (millis() / 400) & 1; u8g2.drawTriangle(62 - nd, cy + 4, 65 - nd, cy + 1, 65 - nd, cy + 7); u8g2.drawTriangle(125 + nd, cy + 4, 122 + nd, cy + 1, 122 + nd, cy + 7);
   u8g2.setFont(u8g2_font_4x6_tf);
-  char sc[4]; sprintf(sc, "%02u", msScore);
-  u8g2.drawStr(2, 7, sc);
-
-  if (msBorderFlash > 0) msBorderFlash--;
-
-  // Трейл — малюємо одиночні пікселі (центр клітинки) перед тілом
-  for (uint8_t i = 0; i < MS_TRAIL && i < msSnake.body.size + 1; i++) {
-    uint8_t idx = (msTrailHead - 1 - i + MS_TRAIL * 4) % MS_TRAIL;
-    int tx = msTrail[idx].x * SPRITE_SIZE + SPRITE_SIZE/2;
-    int ty = msTrail[idx].y * SPRITE_SIZE + SPRITE_SIZE/2;
-    if (i == 0) {
-      u8g2.drawPixel(tx-1, ty); u8g2.drawPixel(tx+1, ty);
-      u8g2.drawPixel(tx, ty-1); u8g2.drawPixel(tx, ty+1);
-    } else if (i == 1) {
-      u8g2.drawPixel(tx, ty);
-    }
-  }
-
-  // Тіло змійки
-  for (auto i = 0; i < msSnake.body.size; i++) {
-    const point& p = msSnake.body[i];
-    msDrawBitmap(p.x*SPRITE_SIZE, p.y*SPRITE_SIZE, msSnakeSprite, SPRITE_SIZE, SPRITE_SIZE, 1);
-  }
-
-  // Голова — проста, без очей
-  int hx = msSnake.head.x * SPRITE_SIZE;
-  int hy = msSnake.head.y * SPRITE_SIZE;
-  msDrawBitmap(hx, hy, msSnakeSprite, SPRITE_SIZE, SPRITE_SIZE, 1);
-
-  // Їжа — пульсує (більша кожен парний кадр animCounter)
-  int fx = msFood.x * SPRITE_SIZE;
-  int fy = msFood.y * SPRITE_SIZE;
-  if (msAnimCounter % 2 == 0) {
-    msDrawBitmap(fx, fy, msFoodSprite, SPRITE_SIZE, SPRITE_SIZE, 1);
-  } else {
-    // трохи менша їжа — лише центральний disc
-    u8g2.drawDisc(fx + SPRITE_SIZE/2, fy + SPRITE_SIZE/2, 1);
-  }
-
-  // +1 анімація над їжею
-  if (msPlusLife > 0) {
-    u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(msPlusX, msPlusY - (8 - msPlusLife), "+1");
-    msPlusLife--;
-  }
+  if (!two() && best[mode]) { snprintf(b, sizeof b, "best %lu", (unsigned long)best[mode]); uiCenterFit(94, 56, b, 66); } else if (two()) uiCenterFit(94, 56, mode == ROBOT ? "beat the robot" : "one console", 66);
+  uiCenterFit(94, 63, MHINT[mode], 66); u8g2.sendBuffer();
+  if (keyPressed(BTN_A)) { keyConsumeAll(); newGame(); } else if (keyPressed(BTN_B)) { audioEvent(SND_BACK); currentMode = MODE_GAMES; }
 }
+static void leave() { saveBest(); st = TITLE; titleT = 0; currentMode = MODE_GAMES; }
 
-static void drawExplosion() {
-  // draw border dim
-  u8g2.drawFrame(2, 2, 124, 60);
-  // Score
-  u8g2.setFont(u8g2_font_4x6_tf);
-  char sc[4]; sprintf(sc, "%02u", msScore);
-  u8g2.drawStr(4, 9, sc);
-
-  // Розліт точок від голови
-  int cx = msSnake.head.x * SPRITE_SIZE + SPRITE_SIZE/2;
-  int cy = msSnake.head.y * SPRITE_SIZE + SPRITE_SIZE/2;
-  for (uint8_t i = 0; i < EXPL_PTS; i++) {
-    if (msExplPts[i].life > 0) {
-      int px = cx + msExplPts[i].dx * msExplodeFrame / 2;
-      int py = cy + msExplPts[i].dy * msExplodeFrame / 2;
-      if (msExplPts[i].life > 4) u8g2.drawDisc(px, py, 1);
-      else u8g2.drawPixel(px, py);
-      msExplPts[i].life--;
-    }
-  }
-}
-
-// ============================================================
-//  stateGameLoop
-// ============================================================
-static void stateGameLoop() {
-  if (msToBeInit) {
-    msSnake.init();
-    msFoodRespawn();
-    msScore   = 0;
-    msCounter = SNAKE_SPEED_INCR_COUNTER;
-    msSpeed   = SNAKE_SPEED_START;
-    msPaused  = false;
-    msToBeInit = false;
-    msTrailHead = 0;
-    msExploding = false;
-    msPlusLife = 0;
-    msBorderFlash = 0;
-    for (uint8_t i = 0; i < MS_TRAIL; i++) msTrail[i] = msSnake.head;
-  }
-
-  // Вибух — показуємо анімацію перед game over
-  if (msExploding) {
-    u8g2.clearBuffer();
-    drawExplosion();
-    u8g2.sendBuffer();
-    msExplodeFrame++;
-    if (msExplodeFrame >= 14) {
-      msExploding = false;
-      msToBeInit  = true;
-      msGameState = STATE_GAME_OVER;
-    }
-    return;
-  }
-
-  // ── Пауза: B → toggle (дебаунс 350ms, JustPressed щоб не спрацьовувало кілька разів) ──
-  static unsigned long _msPauseDebounce = 0;
-  static bool _msBPrev = false;
-  bool _msBCur = (keyDown(BTN_B));
-  bool _msBJust = (_msBCur && !_msBPrev);
-  _msBPrev = _msBCur;
-
-  if (_msBJust && millis() - _msPauseDebounce > 350) {
-    msPaused = !msPaused;
-    _msPauseDebounce = millis();
-  }
-
-  if (msPaused) {
-    // Малюємо екран паузи — кожен кадр (скрінсейвер НЕ активується бо в грі)
-    u8g2.clearBuffer();
-    drawGameField();
-    // Шаховий overlay для затемнення
-    for (int y = 0; y < 64; y += 2)
-      for (int x = 0; x < 128; x += 2)
-        { u8g2.setDrawColor(0); u8g2.drawPixel(x + (y%4==0?0:1), y); u8g2.setDrawColor(1); }
-    u8g2.setDrawColor(0); u8g2.drawBox(22, 19, 84, 28); u8g2.setDrawColor(1);
-    u8g2.drawRFrame(22, 19, 84, 28, 3);
-    u8g2.setFont(u8g2_font_7x14B_tf);
-    int pw = u8g2.getStrWidth("PAUSE");
-    u8g2.drawStr((128-pw)/2, 33, "PAUSE");
-    u8g2.setFont(u8g2_font_4x6_tf);
-    const char* hint = "B:resume  A+B:exit";
-    u8g2.drawStr((128 - u8g2.getStrWidth(hint))/2, 43, hint);
-    u8g2.sendBuffer();
-
-    // A+B = вихід до меню ігор
-    bool _msA = (keyDown(BTN_A)), _msB2 = (keyDown(BTN_B));
-    if (_msA && _msB2) {
-      msBooted = false; msPaused = false; _msBPrev = false;
-      currentMode = MODE_GAMES;
-      keyConsumeAll();
-      exitLockUntil = millis() + 400;
-    }
-    return;
-  }
-
-  if (msJustPressed(MS_UP))    { if (msSnake.direction != DIR_DOWN)  { msSnake.direction = DIR_UP;    sndSnakeTurn(); } }
-  if (msJustPressed(MS_DOWN))  { if (msSnake.direction != DIR_UP)    { msSnake.direction = DIR_DOWN;  sndSnakeTurn(); } }
-  if (msJustPressed(MS_LEFT))  { if (msSnake.direction != DIR_RIGHT) { msSnake.direction = DIR_LEFT;  sndSnakeTurn(); } }
-  if (msJustPressed(MS_RIGHT)) { if (msSnake.direction != DIR_LEFT)  { msSnake.direction = DIR_RIGHT; sndSnakeTurn(); } }
-
-  if (msEveryXFrames(msSpeed)) {
-    msTrailAdd();
-    msSnake.move();
-    if (msSnake.checkFood(msFood)) {
-      msSnake.grow++;
-      msScore++;
-      do { msFoodRespawn(); } while (false);
-      playEatTune();
-      msPlusX = msSnake.head.x * SPRITE_SIZE;
-      msPlusY = msSnake.head.y * SPRITE_SIZE + SPRITE_SIZE;
-      msPlusLife = 8;
-    }
-  }
-
-  if (msSnake.checkBody() || msSnake.checkBorder(P1, P2)) {
-    ledFlash(200, 0, 0, 800); // плавний червоний fade при смерті
-    msStartExplosion();
-  } else {
-    if (!ledFlashUpdate()) {
-      if (ledEnabled) {
-        unsigned long now = millis();
-        uint8_t len = msSnake.body.size;
-        float t = (float)len / 25.0f;
-        if (t > 1.0f) t = 1.0f;
-        uint16_t hue = (uint16_t)(21845 - t * 21845);
-        uint8_t sat = (uint8_t)(180 + t * 75);
-        uint8_t br  = (uint8_t)(120 + 100 * (0.5f + 0.5f * sinf(now / (1200.0f - t * 600.0f))));
-        strip.setBrightness(ledBrightness);
-        strip.setPixelColor(0, strip.gamma32(strip.ColorHSV(hue, sat, br)));
-        strip.show();
-      }
-    }
-    drawGameField();
-  }
-
-  msCounter--;
-  if (msCounter == 0) {
-    if (msSpeed > SNAKE_SPEED_END) msSpeed--;
-    msCounter = SNAKE_SPEED_INCR_COUNTER;
-  }
-}
-
-
-// ============================================================
-//  stateGameOver (game_over.h) — буквально
-// ============================================================
-static void stateGameOver() {
-  if (msToBeInit) {
-    if (msScore > msHighscore) {
-      msHighscore = msScore;
-      msSave();
-      msNewHighscoreFlag = true;
-      playWinTune();
-    } else {
-      msNewHighscoreFlag = false;
-      playDeadTune();
-    }
-    msToBeInit = false;
-  }
-
-  if (msEveryXFrames(GAME_FRAME_RATE/2)) msAnimCounter++;
-
-  // GAME OVER спрайт зверху
-  msDrawBitmap((128-116)/2, 2, msGameoverSprite, 116, 16, 1);
-
-  // бали — великий шрифт, по центру екрану
-  {
-    char buf[4]; sprintf(buf, "%03u", msScore);
-    u8g2.setFont(u8g2_font_ncenB14_tf);
-    int sw = u8g2.getStrWidth(buf);
-    u8g2.drawStr((128-sw)/2, 42, buf);
-  }
-
-  // NEW HIGHSCORE — завжди видно, без мигання
-  if (msNewHighscoreFlag) {
-    u8g2.setFont(u8g2_font_6x10_tf);
-    const char* nhs = "* NEW RECORD *";
-    int nw = u8g2.getStrWidth(nhs);
-    u8g2.drawStr((128-nw)/2, 62, nhs);
-    ledEffectRainbow();
-  } else {
-    ledEffectPulse(0); // плавний червоний пульс
-  }
-
-  // A або B → назад до intro
-  if (msJustPressed(MS_A|MS_B)) {
-    msToBeInit  = true;
-    msGameState = STATE_MAIN_INTRO;
-  }
-}
-
-// ============================================================
-//  run() — точка входу з loop()
-// ============================================================
 void run() {
-  if (!msBooted) {
-    msLoad();
-    msGameState  = STATE_MAIN_INTRO;
-    msToBeInit   = true;
-    msAnimCounter = 0;
-    msFrameCount  = 0;
-    msLastFrame   = millis();
-    msBooted      = true;
-    // Чекаємо відпускання всіх кнопок (після вибору в меню ігор кнопка ще затиснута)
-    keyConsumeAll();
-    // скидаємо стан кнопок щоб не було фантомного "justPressed"
-    msBtnState = 0;
-    msBtnPrev  = 0;
+  if (!bestOk) { for (int i = 0; i < 3; i++) best[i] = gBestLoad(HS_ADDR + i * 5, HS_MAGIC); uint8_t old = EEPROM.read(22); if (!best[0] && old != 255) best[0] = old; bestOk = true; }   // рекорд зі старих версій
+  float dt = gDt();
+  if (gPaused()) { GAct a = gPauseRun(); if (a == G_RESTART) newGame(); else if (a == G_EXIT) leave(); return; }
+  if (st == TITLE) { title(); return; }
+  if (st == OVER) { GAct a = gOver(msg, two() ? wins[0] : score, two() ? 0 : best[mode], record, two() ? "rounds won" : nullptr); if (a == G_RESTART) newGame(); else if (a == G_EXIT) { st = TITLE; titleT = 0; keyConsumeAll(); } ledFlashUpdate(); return; }
+  if (st == READY || st == PLAY) {
+    static const uint8_t K[4] = {BTN_UP, BTN_RIGHT, BTN_DOWN, BTN_LEFT}; for (int d = 0; d < 4; d++) if (keyPressed(K[d])) turn(sn[0], d);
+    bool pause = keyPressed(BTN_B);
+    if (mode == DUEL) { pause = keyDown(BTN_A) && keyDown(BTN_B); Sn& s = sn[1]; int cur = s.nq ? s.q[s.nq - 1] : s.dir; if (!pause) { if (keyPressed(BTN_A)) turn(s, (cur + 3) & 3); else if (keyPressed(BTN_B)) turn(s, (cur + 1) & 3); } }
+    if (pause) { draw(0); saveBest(); gPauseOpen(); return; }
   }
-
-  // ~60 fps
-  uint32_t now = millis();
-  msLastFrame = now;
-  msFrameCount++;
-
-  msPollButtons();
-
-  // A+B → вихід до ігор з будь-якого екрану (обидві кнопки одночасно)
-  if ((msBtnState & (MS_A|MS_B)) == (MS_A|MS_B)) {
-    // Зберігаємо рекорд при виході
-    if (msScore > msHighscore) { msHighscore = msScore; }
-    msSave();
-    msBooted    = false;
-    msPaused    = false;
-    currentMode = MODE_GAMES;
-    keyConsumeAll();
-    exitLockUntil = millis() + 400;
-    return;
+  if (st == READY) { readyT += dt; if (readyT > (two() ? 1.2f : 0.7f)) { st = PLAY; acc = stepT(); } }
+  else if (st == PLAY) { if (star >= 0 && (starT -= dt) <= 0) star = -1; acc += dt; float t = stepT(); if (acc >= t) { acc -= t; step(); } }
+  else if (st == DEAD) {
+    deadT += dt;
+    if (deadT > 1.35f) {
+      if (two() && wins[0] < 3 && wins[1] < 3) { eaten = 0; startRound(); }
+      else { strlcpy(msg, !two() ? "GAME OVER" : mode == DUEL ? (wins[0] > wins[1] ? "PLAYER 1 WINS" : "PLAYER 2 WINS") : wins[0] > wins[1] ? "YOU WIN!" : "ROBOT WINS", sizeof msg); if (record || (two() && wins[0] > wins[1])) sndSnakeWin(); draw(dt); st = OVER; }
+    }
   }
-
-  u8g2.clearBuffer();
-
-  uint8_t prevState = msGameState;
-  bool msSkipSendBuffer = false;
-  switch (msGameState) {
-    case STATE_MAIN_INTRO: stateMainIntro(); break;
-    case STATE_GAME_LOOP:  msSkipSendBuffer = (msExploding || msPaused); stateGameLoop(); break;
-    case STATE_GAME_OVER:  stateGameOver();  break;
-  }
-
-  // B в intro → вихід до games, але тільки якщо стейт НЕ змінився на GAME_LOOP цей фрейм
-  if (prevState == STATE_MAIN_INTRO && msGameState == STATE_MAIN_INTRO
-      && msJustPressed(MS_B) && !msPressed(MS_DOWN)) {
-    msBooted    = false;
-    currentMode = MODE_GAMES;
-    keyConsumeAll();
-    exitLockUntil = millis() + 400;
-    return;
-  }
-
-  ledFlashUpdate(); // плавне згасання LED після спалаху
-  if (!msSkipSendBuffer) u8g2.sendBuffer();
+  draw(dt);
+  if (st == READY) { float k = easeOutBack(min(1.0f, readyT * 4)); int h = (int)(15 * k); u8g2.setDrawColor(0); u8g2.drawBox(34, 36 - h / 2, 60, h); u8g2.setDrawColor(1); u8g2.drawRFrame(34, 36 - h / 2, 60, max(3, h), 1); if (h > 11) { char b[16]; if (mode == MAZE) snprintf(b, sizeof b, "Maze %d", level + 1); else if (two()) snprintf(b, sizeof b, "Round %d", wins[0] + wins[1] + 1); else strcpy(b, "Ready?"); u8g2.setFont(UI_FONT); uiCenterStr(40, b); } }
+  gPresent(dt); ledFlashUpdate();
 }
-
 } // namespace Snake
 
 // ── Точки входу для системи ─────────────────────────────────
-void gameSnakeReset() { Snake::msBooted = false; }
+void gameSnakeReset() { Snake::st = Snake::TITLE; Snake::titleT = 0; }
 void gameSnakeRun() { Snake::run(); }

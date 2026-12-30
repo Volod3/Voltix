@@ -753,6 +753,7 @@ void uiMessage(const char* title, const char* l1, const char* l2, uint16_t ms) {
 static struct { bool on; UiList l; float x, vx; int n; const char* title; } mn;
 void uiMenuOpen(int sel, const char* title) { mn.on = true; mn.title = title; mn.l = UiList(); mn.l.idx = sel; mn.l.cur = sel; mn.x = 0; mn.vx = 0; mn.n = 0; audioEvent(SND_SELECT); keyConsumeAll(); }
 void uiMenuClose() { mn.on = false; }
+void uiMenuCancel() { mn.on = false; mn.x = mn.vx = 0; }
 bool uiMenuActive() { return mn.on || mn.x > 0.02f; }
 static void menuRow(int i, int y, bool, void* c) {
   const UiMenuItem& it = ((const UiMenuItem*)c)[i];
@@ -764,7 +765,9 @@ static void menuRow(int i, int y, bool, void* c) {
 int uiMenuRun(const UiMenuItem* it, int n) {
   if (!uiMenuActive()) return -1;
   springTo(mn.x, mn.vx, mn.on ? 1.0f : 0.0f, 300, 30);
-  int r = -1; mn.n = n;
+  int r = -1; mn.n = n; mn.l.count = n;                    // і під час заїзду: рядків рівно стільки, скільки дали
+  if (n <= 0) { uiMenuCancel(); return -1; }
+  if (mn.l.idx >= n) { mn.l.idx = n - 1; mn.l.cur = n - 1; }
   if (mn.on) {
     mn.l.count = n; mn.l.top = 13; mn.l.rowH = 12; mn.l.visible = 4; mn.l.wrap = true;
     uiListInput(mn.l);

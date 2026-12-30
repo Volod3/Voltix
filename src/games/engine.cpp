@@ -83,6 +83,7 @@ GAct gPauseRun() {
   static char vol[8]; snprintf(vol, sizeof vol, buzVol ? "%d/5" : "off", buzVol);
   const UiMenuItem M[5] = {{"Resume", nullptr}, {"Sound", vol}, {"Screenshot", nullptr}, {"Restart", nullptr}, {"Exit", nullptr}};
   memcpy(u8g2.getBufferPtr(), held, 1024); u8g2.setFontMode(1);
+  if (pauseAct == G_NONE && !uiMenuActive()) uiMenuOpen(0, "Paused");      // повернулись у гру з іншого екрана
   int r = uiMenuRun(M, 5);
   if (pauseAct == G_NONE) switch (r) {
     case 0: case -2: pauseAct = G_PLAY; uiMenuClose(); break;
@@ -97,7 +98,7 @@ GAct gPauseRun() {
 }
 
 // ── Кінець гри ──────────────────────────────────────────────────────────────
-GAct gOver(const char* title, uint32_t score, uint32_t best, bool record) {
+GAct gOver(const char* title, uint32_t score, uint32_t best, bool record, const char* note) {
   static uint8_t back[1024]; static uint32_t t0 = 0, last = 0; static float shown = 0;
   uint32_t now = millis();
   if (!t0 || now - last > 400) { t0 = now; shown = 0; memcpy(back, u8g2.getBufferPtr(), 1024); keyConsumeAll(); }
@@ -105,11 +106,12 @@ GAct gOver(const char* title, uint32_t score, uint32_t best, bool record) {
   uint8_t* b = u8g2.getBufferPtr(); for (int i = 0; i < 1024; i++) b[i] = back[i] & ((i & 1) ? 0x55 : 0xAA);
   int y = (int)roundf(-54 + 60 * easeOutBack(min(1.0f, t * 2.2f)));
   u8g2.setDrawColor(0); u8g2.drawRBox(11, y - 1, 106, 54, 6); u8g2.setDrawColor(1); u8g2.drawRFrame(12, y, 104, 52, 5);
-  u8g2.setFont(u8g2_font_ncenB10_tf); uiCenterFit(64, y + 14, title, 98);
+  u8g2.setFont(u8g2_font_ncenB10_tf); if (u8g2.getStrWidth(title) > 98) u8g2.setFont(u8g2_font_helvB08_tr); uiCenterFit(64, y + 14, title, 98);
   animTo(shown, (float)score, 0.12f); if (score - shown < 1) shown = score;                                // очки «накручуються»
   char s[24]; snprintf(s, sizeof s, "%lu", (unsigned long)shown); u8g2.setFont(u8g2_font_7x13B_tf); uiCenterStr(y + 29, s);
   u8g2.setFont(u8g2_font_4x6_tf);
-  if (record && score) { if ((now / 300) & 1) uiCenterStr(y + 38, "* new record *"); if (random(9) == 0) gBurst(random(20, 108), random(10, 40), 7, 35); }
+  if (note) uiCenterFit(64, y + 38, note, 98);
+  else if (record && score) { if ((now / 300) & 1) uiCenterStr(y + 38, "* new record *"); if (random(9) == 0) gBurst(random(20, 108), random(10, 40), 7, 35); }
   else { snprintf(s, sizeof s, "best %lu", (unsigned long)best); uiCenterStr(y + 38, s); }
   uiCenterStr(y + 48, "A again      B menu");
   gFxDraw(dt); u8g2.sendBuffer();

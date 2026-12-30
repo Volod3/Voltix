@@ -139,4 +139,7 @@ InetStatus inetStatus(InetJob j) {
   }
   return ist[j];
 }
+bool inetFetch(const char*) { inetRequest(IJ_APP); return true; }
+const char* inetBody() { return "{\"demo\": 1}"; }
+size_t inetBodyLen() { return strlen(inetBody()); }
 const char* inetError(InetJob) { return "Wi-Fi not connected"; }

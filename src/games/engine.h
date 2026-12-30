@@ -19,7 +19,7 @@ void gPresent(float dt);                                      // трясінн�
 // Готові екрани
 enum GAct : int8_t { G_NONE, G_PLAY, G_EXIT, G_RESTART };
 GAct gTitle(const char* name, const char* hint, uint32_t best, void (*back)(float t, float dt));  // back малює тло (може бути nullptr)
-GAct gOver(const char* title, uint32_t score, uint32_t best, bool record);                        // поверх останнього кадру
+GAct gOver(const char* title, uint32_t score, uint32_t best, bool record, const char* note = nullptr);   // поверх останнього кадру; note — напис замість рекорду
 void gPauseOpen();
 bool gPaused();
 GAct gPauseRun();                                             // меню поверх застиглого кадру: G_PLAY / G_RESTART / G_EXIT

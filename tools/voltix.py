@@ -10,7 +10,7 @@ try:
     import serial                                   # noqa: F401
 except ImportError:                                 # pyserial є в PlatformIO — перезапускаємось його Python-ом
     alt = os.path.expanduser("~/.platformio/penv/bin/python")
-    if os.path.exists(alt) and os.path.realpath(sys.executable) != os.path.realpath(alt) and not os.environ.get("VOLTIX_ALT"):
+    if os.path.exists(alt) and not os.environ.get("VOLTIX_ALT"):
         os.environ["VOLTIX_ALT"] = "1"; os.execv(alt, [alt] + sys.argv)
     sys.exit("Потрібен pyserial: pip install pyserial")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

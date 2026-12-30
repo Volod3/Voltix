@@ -6,7 +6,7 @@
 #pragma once
 #include <Arduino.h>
 
-enum InetJob : uint8_t { IJ_WEATHER = 0, IJ_RATES, IJ_IPINFO, IJ_PING, IJ_COUNT };
+enum InetJob : uint8_t { IJ_WEATHER = 0, IJ_RATES, IJ_IPINFO, IJ_PING, IJ_APP, IJ_COUNT };
 enum InetStatus : uint8_t { IS_IDLE, IS_BUSY, IS_OK, IS_ERROR };
 
 struct WeatherDay { char wd[4]; int8_t code; int8_t tmax, tmin; uint8_t pop; };
@@ -36,6 +36,10 @@ extern PingData inetPing;
 void inetRequest(InetJob j);       // поставити в чергу (повторний виклик під час роботи ігнорується)
 InetStatus inetStatus(InetJob j);
 const char* inetError(InetJob j);
+
+// Запит власної програми (IJ_APP): відповідь до 48 КБ
+bool inetFetch(const char* url);   // false — попередній ще йде
+const char* inetBody(); size_t inetBodyLen();
 
 // Опис погоди і значок 16×16 за кодом WMO
 const char* weatherText(int code);
