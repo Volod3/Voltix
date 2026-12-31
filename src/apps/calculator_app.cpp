@@ -124,7 +124,8 @@ void appCalculatorRun() {
   bool exitFired;
   float hold = uiHold(BTN_B, 600, exitFired);
   if (exitFired) { audioEvent(SND_BACK); navBack(); return; }
-  if (keyTapped(BTN_B, 250)) { press("<"); }
+  static uint32_t delT = 0;                              // стирати вже нічого — B виходить; але не тоді, коли щойно швидко стирали
+  if (keyTapped(BTN_B, 250)) { if (!expr[0] && millis() - delT > 700) { audioEvent(SND_BACK); navBack(); return; } delT = millis(); press("<"); }
 
   springTo(cx, vx, (float)kc, 420, 28);
   springTo(cy, vy, (float)kr, 420, 28);
