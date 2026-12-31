@@ -59,9 +59,9 @@ struct Wp { V3 p; float cum; uint8_t act; int8_t box; };
 struct Coin { V3 p; bool got; };
 struct Tip { float x, z; uint8_t i; bool on; };
 struct Gs { int16_t x, y, z; uint8_t yaw, an; };              // точка привида: 1/32 м
-static const int NB = 118, NW = 120, NC = 56, NT = 6, NG = 620; static const float GHZ = 6;
-struct Track { uint16_t n, cs; Gs s[NG]; };
-struct World { Bx b[NB]; Wp w[NW]; Coin c[NC]; Tip t[NT]; uint8_t sky[256]; Track rec, gh; };
+static const int NB = 118, NW = 120, NC = 56, NT = 6, NG = HAS_PSRAM ? 620 : 310; static const float GHZ = HAS_PSRAM ? 6 : 3;      // легка плата пише привид удвічі рідше: пам'яті обмаль
+struct Track { uint16_t n, cs; Gs s[NG]; }; struct Puff { V3 p, v; float t; uint8_t tone, size; };
+struct World { Bx b[NB]; Wp w[NW]; Coin c[NC]; Tip t[NT]; uint8_t sky[256]; Track rec, gh; Puff puff[40]; };
 static World* W = nullptr; static int nb, nw, nc, nt, lvl, theme; static float wt, total, lowY;
 static bool night() { return theme == 3 || theme == 5; }
 static float rnd(float a, float b) { return a + (b - a) * (random(10000) / 10000.0f); }
@@ -220,7 +220,7 @@ static void step(Run& r, Inp& i, float h) {
     case HURT: { r.v.x *= 1 - min(1.0f, h * 4); r.v.z *= 1 - min(1.0f, h * 4); r.spd = 0; V3 n; slideX(r, h, n); r.v.y -= h * 25; r.p.y += r.v.y * h; const float g = groundAt(r, r.p.x, r.p.z, r.p.y + .6f, .3f); if (r.p.y <= g) { r.p.y = g; r.v.y = 0; } if (r.t > r.dur) { setSt(r, g > r.p.y - .1f ? GROUND : AIR); r.box = -1; r.noG = 0; } break; }
     case WON: r.v = r.v * (1 - min(1.0f, h * 5)); { V3 n; slideX(r, h, n); } r.p.y = max(r.p.y + min(0.0f, r.v.y) * h, groundAt(r, r.p.x, r.p.z, r.p.y + .5f)); break;
   }
-  if (r.st == GROUND || r.st == AIR) NEAR(r, b) if (b->k == SWEEPER && over(*b, r.p.x, r.p.z, RAD) && b->y0 < r.p.y + TALL && b->y1 > r.p.y) { if (r.inv > 0) continue; r.inv = 1; r.flow = 0; r.ev |= E_HIT; if (r.st == AIR) { r.v.y = min(r.v.y, -1.0f); r.spd *= .7f; } else { setSt(r, HURT, 1.0f); r.v = {0, 0, -4}; } }
+  if (r.st == GROUND || r.st == AIR) NEAR(r, b) if (b->k == SWEEPER && wt > .5f && over(*b, r.p.x, r.p.z, RAD) && b->y0 < r.p.y + TALL && b->y1 > r.p.y) { if (r.inv > 0) continue; r.inv = 1; r.flow = 0; r.ev |= E_HIT; if (r.st == AIR) { r.v.y = min(r.v.y, -1.0f); r.spd *= .7f; } else { setSt(r, HURT, 1.0f); r.v = {0, 0, -4}; } }
 }
 static bool advance(Run& r) {                                 // де ми на маршруті; true — нова контрольна точка
   bool cp = false; for (int i = min(r.wp + 3, nw - 1); i > r.wp; i--) { const V3 d = r.p - wpAt(i); if (d.x * d.x + d.z * d.z > 10 || fabsf(d.y) > 2.6f || (i > r.wp + 1 && r.st == AIR)) continue; for (int k = r.wp + 1; k <= i; k++) if (W->w[k].act & W_CP && k > r.cp) { r.cp = k; cp = true; } r.wp = i; break; }
@@ -393,14 +393,14 @@ static void flag(const V3& p, const V3& along, bool up, float t) {      // пр�
 static void gate(const V3& p, const V3& along, float t) {     // фініш: арка з шаховим полотном
   const V3 s = {along.z, 0, -along.x}; for (int k = -1; k <= 1; k += 2) r3::limb(p + s * (k * 2.1f), p + s * (k * 2.1f) + V3{0, 3.2f, 0}, .11f, .11f, L5, 5); for (int i = 0; i < 8; i++) for (int j = 0; j < 2; j++) { auto q = [&](int a, int b) { const float u = a / 4.0f - 1; return p + s * (u * 2.1f) + V3{0, 3.25f - b * .5f, 0} + along * (gSin(t * 4 + a) * .10f * b); }; quadU(q(i, j), q(i + 1, j), q(i + 1, j + 1), q(i, j + 1), (i + j) & 1 ? L5 : L0, 6); }
 }
-struct Puff { V3 p, v; float t; uint8_t tone, size; }; static Puff puff[40]; static uint8_t puffN = 0;
-static void dust(const V3& p, int n, float sp, float up, int tone = -1) { while (n--) { Puff& q = puff[puffN++ % 40]; q = {p + V3{rnd(-.15f, .15f), .05f, rnd(-.15f, .15f)}, {rnd(-sp, sp), rnd(.2f, 1) * up, rnd(-sp, sp)}, rnd(.25f, .55f), (uint8_t)(tone >= 0 ? tone : night() ? L5 : L0), (uint8_t)(random(3) ? 1 : 2)}; } }
+static uint8_t puffN = 0;
+static void dust(const V3& p, int n, float sp, float up, int tone = -1) { while (n--) { Puff& q = W->puff[puffN++ % 40]; q = {p + V3{rnd(-.15f, .15f), .05f, rnd(-.15f, .15f)}, {rnd(-sp, sp), rnd(.2f, 1) * up, rnd(-sp, sp)}, rnd(.25f, .55f), (uint8_t)(tone >= 0 ? tone : night() ? L5 : L0), (uint8_t)(random(3) ? 1 : 2)}; } }
 static bool noGate = false;
 static void drawWorld(const Run& r, float dt) {              // без фігур: їх додає той, хто кличе
   for (int i = 0; i < nb; i++) block(W->b[i]); for (int i = 0; i < nc; i++) { const Coin& c = W->c[i]; const V3 d = c.p - cam; if (c.got || dot(d, d) > 1100) continue; const float a = wt * 3.4f + i * .5f; const V3 u = {gCos(a) * .24f, 0, gSin(a) * .24f}, p = c.p + V3{0, .05f * gSin(wt * 3 + i), 0}, y = {0, .3f, 0}; quadU(p - u, p + y, p + u, p - y, L5, 5); if (dot(d, d) < 150) quadU(p - u * .4f, p + y * .4f, p + u * .4f, p - y * .4f, L0, 0); }
   for (int i = max(1, r.wp - 2); i < min(nw, r.wp + 14); i++) { const Wp& w = W->w[i]; const V3 q = W->w[min(i + 1, nw - 1)].p - W->w[i - (i == nw - 1)].p; const bool ax = fabsf(q.x) > fabsf(q.z); const V3 al = ax ? V3{q.x > 0 ? 1.0f : -1.0f, 0, 0} : V3{0, 0, q.z > 0 ? 1.0f : -1.0f}; if (w.act & W_CP) flag(w.p, al, i <= r.cp, wt); if (w.act & W_FIN && !noGate) gate(w.p, al, wt);
     if (w.act & (W_JUMP | W_WALL) && i > r.wp && i < r.wp + 6) { const V3 c = wpAt(i) + V3{0, .02f, 0} - al * .2f, s = {al.z, 0, -al.x}; for (int k = 0; k < 2; k++) { const V3 o = c - al * (.55f * k); for (int m = -1; m <= 1; m += 2) quadU(o + al * .25f, o + al * -.05f, o + s * (m * .6f) - al * .55f, o + s * (m * .6f) - al * .25f, night() ? L5 : L0, 0); } } }      // стрілки на підлозі там, де час стрибати
-  for (auto& p : puff) if (p.t > 0) { p.t -= dt; p.v.y -= dt * 5; p.p = p.p + p.v * dt; r3::dot(p.p, p.size, p.tone); }
+  for (auto& p : W->puff) if (p.t > 0) { p.t -= dt; p.v.y -= dt * 5; p.p = p.p + p.v * dt; r3::dot(p.p, p.size, p.tone); }
   if (theme == 3) { for (int i = 0; i < 4; i++) { const float z = cam.z + 70 - fmodf(wt * 17 + i * 20 + cam.z, 80); r3::limb({-6.5f, -3.7f, z}, {-6.5f, 3.6f, z}, .12f, .10f, L5, 5); r3::limb({-6.5f, 3.2f, z}, {-3.6f, 3.4f, z}, .07f, .05f, L5, 5); } for (int k = 0; k < 2; k++) r3::line({-3.7f, 4.4f - k * .8f, cam.z - 2}, {-3.7f, 4.4f - k * .8f, cam.z + 60}, L4); }      // стовпи вздовж колії
   if (theme == 2 || theme == 0) for (int i = 0; i < 3; i++) { const float a = wt * .22f + i * 2.1f; const V3 c = {r.p.x + gSin(a) * 15, 6.5f + i + r.p.y * .5f, r.p.z + 16 + gCos(a) * 9}; const float f = gSin(wt * 8 + i) * .45f; r3::line(c, c + V3{-.8f, f, 0}, L0); r3::line(c, c + V3{.8f, f, 0}, L0); r3::line(c + V3{0, .06f, 0}, c + V3{-.8f, f + .06f, 0}, L0); r3::line(c + V3{0, .06f, 0}, c + V3{.8f, f + .06f, 0}, L0); }      // птахи
 }
@@ -426,7 +426,7 @@ static void go(St n) { st = n; stT = 0; }
 static void talk(const char* t, float time = 1.8f) { say = t; sayT = time; }
 static void label(int x, int y, const char* t, int al = 0) { u8g2.setFont(u8g2_font_4x6_tf); const int w = u8g2.getStrWidth(t); x -= al == 2 ? w : al == 1 ? w / 2 : 0; u8g2.setDrawColor(0); u8g2.drawBox(x - 1, y - 6, w + 2, 7); u8g2.setDrawColor(1); u8g2.drawStr(x, y, t); }
 static void clock_(char* b, size_t n, float t) { const int c = (int)(max(0.0f, t) * 100 + .5f); snprintf(b, n, "%d:%02d.%d", c / 6000, c / 100 % 60, c / 10 % 10); }
-static bool world() { if (!W) W = (World*)bigAlloc(sizeof(World)); if (W && r3::open()) return true; r3::close(); free(W); W = nullptr; uiToast("Not enough memory"); audioEvent(SND_ERROR); return false; }
+static bool world() { if (!W && (W = (World*)bigAlloc(sizeof(World)))) memset(W, 0, sizeof(World)); if (W && r3::open()) return true; r3::close(); free(W); W = nullptr; uiToast("Not enough memory"); audioEvent(SND_ERROR); return false; }
 static void ghostName(char* b, size_t n) { snprintf(b, n, "parkour_g%d", lvl); }
 
 struct Net { uint8_t kind, lvl, round, look, an, yaw, prog, ph, coins; int8_t vx, vy, vz; int16_t x, y, z, clk; uint16_t fin; }; static Net you; static bool online = false, host = false, youOk = false, youNew; static float netT, youAge, endT; static V3 youP; static float youYaw; static uint8_t myAn, winsMe, winsYou;      // kind: 0 обирає рівень, 1 біжить
@@ -441,7 +441,7 @@ static bool netStep(float dt) {                               // false — др�
   if (mpLinked()) return true; gPauseDrop(); uiToast("Friend left", nullptr, 1500); online = false; mpEnd(); go(MENU); sel = 7; build(0); respawn(coach); u8g2.startTransition(-1); return false;
 }
 static void start(int n, float from) {
-  build(n); wt = from; memset(&me, 0, sizeof me); respawn(me); memset(&coach, 0, sizeof coach); respawn(coach); coach.p = coach.p + V3{0, 0, 2.6f}; if (online) me.p.x += host ? -.8f : .8f; got = runFalls = 0; dead = 0; myFin = 0; endT = 0; tip = say = nullptr; tipT = 0; for (auto& p : puff) p.t = 0; figMe.chain = figYou.chain = 0; youP = W->w[0].p + V3{host ? .8f : -.8f, 0, 0}; youYaw = 0; you.fin = 0; you.kind = 0; W->rec.n = 0;
+  build(n); wt = from; memset(&me, 0, sizeof me); respawn(me); memset(&coach, 0, sizeof coach); respawn(coach); coach.p = coach.p + V3{0, 0, 2.6f}; if (online) me.p.x += host ? -.8f : .8f; got = runFalls = 0; dead = 0; myFin = 0; endT = 0; tip = say = nullptr; tipT = 0; for (auto& p : W->puff) p.t = 0; figMe.chain = figYou.chain = 0; youP = W->w[0].p + V3{host ? .8f : -.8f, 0, 0}; youYaw = 0; you.fin = 0; you.kind = 0; W->rec.n = 0;
   if (!online) { char b[16]; ghostName(b, sizeof b); if (!s.best[n] || !gLoad(b, &W->gh, sizeof(Track)) || W->gh.n > NG) W->gh.n = 0; } coachOn = !online && !s.best[n]; go(PLAY); follow(me, -1, SIDE_, 4.5f); keyConsumeAll(); u8g2.startTransition(0, 300);
 }
 static uint8_t rollTip = 0;                                  // підказка про перекид: тричі й лише доки не навчились
