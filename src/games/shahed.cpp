@@ -1,4 +1,5 @@
 // Voltix — SHAHED: тривимірна жартівлива аркада про шахеди
+#pragma GCC optimize("O2")
 // ──────────────────────────────────────────────────────────────────────────────
 // Оборона: пікап у полі, кулемет, прожектор, а навколо — лелека, гуси, пес, бабуся з помідорами, трактор і дядько Василь на мопеді. Хвилі, боси, гараж.
 // Політ: РЕБ перехопив дрон, і тепер його треба повернути на власну пускову. Дерева, дроти, гуси, кулі, млини, прожектори — усе проти.
@@ -521,8 +522,8 @@ static void zoo(int k, float dt) {                             // перегля
   switch (k) { case 20: tree({-3, 0, 0}, 4, false); tree({3, 0, 0}, 4, true); break; case 21: mill({0, 0, 6}, .3f, y, 1); break; case 22: pylon({0, 0, 3}, 6); break; case 23: bird({-2.5f, 2.6f, 0}, y, T * 6, 1, true); bird({3, 2.6f, 0}, y, T * 6, 1, false); break; case 24: granny({-2, .8f, -2}, 3.4f + gSin(T), gSin(T * 3), true); hay({4, 0, 2}, 1); break; case 25: moped({0, 1, -3}, y); break; case 26: tractor({0, .5f, 0}, y, 1); break; case 27: pickup({0, .5f, -1}, y, y * 2, .4f, 0); break; case 28: carrier({0, .5f, 4}, y, 0, false); break; case 29: if (fmodf(T, 2) < dt) boom({0, 2, 2}, 1); break; default: drone(q, true); } bitsRun(dt); bitsDraw(); stars(); r3::show(); u8g2.sendBuffer();
 }
 #endif
-static bool world() {
-  if (!m && (m = (Mem*)bigCalloc(sizeof(Mem)))) for (int i = 0; i < NS; i++) { const float a = r3::hash(i, 1) * 6.2832f, e = .12f + .95f * r3::hash(i, 2) * r3::hash(i, 3) + .25f * r3::hash(i, 7); m->star[i] = {sinf(a) * cosf(e), sinf(e), cosf(a) * cosf(e)}; } if (m && r3::open()) return true; uiToast("Not enough memory"); audioEvent(SND_ERROR); return false;
+static bool world(bool loud) {                                // пам'ять під гру; loud — сказати, якщо її не вистачило
+  if (!m && (m = (Mem*)bigCalloc(sizeof(Mem)))) for (int i = 0; i < NS; i++) { const float a = r3::hash(i, 1) * 6.2832f, e = .12f + .95f * r3::hash(i, 2) * r3::hash(i, 3) + .25f * r3::hash(i, 7); m->star[i] = {sinf(a) * cosf(e), sinf(e), cosf(a) * cosf(e)}; } if (m && r3::open()) return true; if (loud) { uiToast("Not enough memory"); audioEvent(SND_ERROR); } return false;
 }
 static void leave() { if (online) { online = false; mpEnd(); } if (st == LOBBY) mpEnd(); shift = false; if (imu) { imuEnd(); imu = false; } if (loaded && m) save(); r3::close(); free(m); m = nullptr; st = TITLE; }
 static void stop() { shift = false; if (online) { online = false; mpEnd(); } if (imu) { imuEnd(); imu = false; } save(); st = TITLE; }
@@ -536,8 +537,8 @@ void run() {
 #endif
   switch (st) {
     case TITLE: {
-      world(); const int d = keyPressed(BTN_RIGHT) - keyPressed(BTN_LEFT); if (d) { mode = (mode + d + MODES) % MODES; audioEvent(SND_NAV); } static const char* const HINT[MODES] = {"< air defence >", "< fly it back home >", "< duel with a friend >"}; const GAct a = gTitle("SHAHED", HINT[mode], mode == M_DEF ? s.bestDef : mode == M_FLY ? s.bestFly : 0, titleBack);
-      if (a == G_EXIT) { leave(); currentMode = MODE_GAMES; } else if (a == G_PLAY && world()) { keyConsumeAll(); int from = 0;
+      world(false); const int d = keyPressed(BTN_RIGHT) - keyPressed(BTN_LEFT); if (d) { mode = (mode + d + MODES) % MODES; audioEvent(SND_NAV); } static const char* const HINT[MODES] = {"< air defence >", "< fly it back home >", "< duel with a friend >"}; const GAct a = gTitle("SHAHED", HINT[mode], mode == M_DEF ? s.bestDef : mode == M_FLY ? s.bestFly : 0, titleBack);
+      if (a == G_EXIT) { leave(); currentMode = MODE_GAMES; } else if (a == G_PLAY && world(true)) { keyConsumeAll(); int from = 0;
 #if defined(GAMEOS_EMU)
         if (const char* e = getenv("SHAHED_STAGE")) from = atoi(e); bot = getenv("SHAHED_BOT"); if (const char* e = getenv("SHAHED_UP")) memset(s.up, atoi(e), sizeof s.up);
 #endif
