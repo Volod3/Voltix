@@ -180,24 +180,46 @@ static void loadLast() {
 }
 bool bhHasLast(char* name, size_t cap) { loadLast(); if (lastOk && name) strlcpy(name, lastName, cap); return lastOk; }
 
-class HostScanCb : public NimBLEAdvertisedDeviceCallbacks {
-  NimBLEAddress lastOtherA; bool lastOther = false;
-  void onResult(NimBLEAdvertisedDevice* d) override {
-    if (lastOk && d->getAddress() == lastAddr) lastSeen = true;  // знайомий пристрій прокинувся
-    bool hid = d->isAdvertisingService(HID_SVC) || (d->getAppearance() >= 0x3C0 && d->getAppearance() <= 0x3C4);
-    if (!hid && !d->haveName()) { if (!lastOther || !(d->getAddress() == lastOtherA)) { nOther = nOther + 1; lastOtherA = d->getAddress(); lastOther = true; } return; }      // без імені — телефони й датчики: лише рахуємо
-    int n = nDevs;
-    for (int i = 0; i < n; i++) if (addrs[i] == d->getAddress()) {
-      devs[i].rssi = d->getRSSI(); if (hid && devs[i].kind == 9) devs[i].kind = kindOf(d->getAppearance()); if (d->haveName()) strlcpy(devs[i].name, d->getName().c_str(), sizeof devs[0].name);
-      return;
-    }
-    if (n >= MAXD) { if (!hid) return; n = -1; for (int i = 0; i < MAXD; i++) if (devs[i].kind == 9) n = i; if (n < 0) return; }      // місця немає — миша важливіша за чужі навушники
-    strlcpy(devs[n].name, d->haveName() ? d->getName().c_str() : d->getAddress().toString().c_str(), sizeof devs[0].name);
-    devs[n].rssi = d->getRSSI(); devs[n].kind = hid ? kindOf(d->getAppearance()) : 9;
-    addrs[n] = d->getAddress(); if (n >= nDevs) nDevs = n + 1;
+// ── Власний пошук ────────────────────────────────────────────────────────────
+// Бібліотека показує пристрій лише тоді, коли він відповів ще й на окремий запит («scan response»). Багато ігрових мишок (Attack Shark теж)
+// на нього не відповідають або відповідь губиться поруч із Wi-Fi — і їх не було видно зовсім. Тут пристрій видно з першого ж почутого пакета.
+static AirCb airCb = nullptr; static void (*airEnd)() = nullptr;
+static bool has(const char* s, const char* w) { const size_t n = strlen(w); for (; *s; s++) if (!strncasecmp(s, w, n)) return true; return false; }
+static int airEvent(ble_gap_event* e, void*) {
+  if (e->type == BLE_GAP_EVENT_DISC_COMPLETE) { if (airEnd) airEnd(); return 0; }
+  if (e->type != BLE_GAP_EVENT_DISC || !airCb) return 0;
+  const ble_gap_disc_desc& d = e->disc; Air a = {}; a.rssi = d.rssi; a.direct = d.event_type == BLE_HCI_ADV_RPT_EVTYPE_DIR_IND; bool full = false;
+  for (int i = 0; i + 1 < d.length_data;) {
+    const int l = d.data[i]; if (!l || i + 1 + l > d.length_data) break; const uint8_t t = d.data[i + 1]; const uint8_t* v = d.data + i + 2; const int n = l - 1; i += l + 1;
+    if (t == 0x02 || t == 0x03 || t == 0x14) { for (int k = 0; k + 1 < n; k += 2) if (v[k] == 0x12 && v[k + 1] == 0x18) a.hid = true; }      // служба «клавіатура, миша»
+    else if (t == 0x19 && n >= 2) a.look = v[0] | v[1] << 8;                                                                                  // як пристрій просить себе малювати
+    else if ((t == 0x09 || (t == 0x08 && !full)) && n) { const int m = min(n, (int)sizeof a.name - 1); memcpy(a.name, v, m); a.name[m] = 0; full = t == 0x09; }
   }
-};
-static HostScanCb scanCb;
+  if (a.look >= 0x3C0 && a.look < 0x400) a.hid = true;
+  airCb(NimBLEAddress(d.addr), a); return 0;
+}
+bool airStart(AirCb cb, bool active, uint32_t ms, void (*end)()) {
+  if (!NimBLEDevice::getInitialized()) return false; airStop(); airCb = cb; airEnd = end; uint8_t own; if (ble_hs_id_infer_auto(0, &own)) return false;
+  ble_gap_disc_params p = {}; p.passive = !active; p.itvl = active ? 96 : 960; p.window = active ? 96 : 48; p.filter_duplicates = 0;      // шукаємо — слухаємо весь час, чекаємо на знайому мишку — 5 % часу
+  esp_coex_preference_set(active ? ESP_COEX_PREFER_BT : ESP_COEX_PREFER_BALANCE);
+  return ble_gap_disc(own, ms ? (int32_t)ms : BLE_HS_FOREVER, &p, airEvent, nullptr) == 0;
+}
+void airStop() { if (NimBLEDevice::getInitialized() && ble_gap_disc_active()) ble_gap_disc_cancel(); airCb = nullptr; esp_coex_preference_set(ESP_COEX_PREFER_BALANCE); }
+
+static uint8_t kindBy(const Air& a) { if (uint8_t k = kindOf(a.look)) return k; if (has(a.name, "mouse") || has(a.name, "shark")) return 2; if (has(a.name, "keyboard") || has(a.name, "kbd")) return 1; return a.hid ? 0 : a.name[0] ? 9 : 8; }
+static uint32_t airT0 = 0;
+static void onAir(const NimBLEAddress& ad, const Air& a) {
+  if (lastOk && ad == lastAddr) lastSeen = true;                  // знайомий пристрій прокинувся
+  if (state != BH_SCANNING) return; const int n = nDevs; const uint8_t k = kindBy(a);
+  for (int i = 0; i < n; i++) if (addrs[i] == ad) {
+    BhDevice& d = devs[i]; d.rssi = (d.rssi * 3 + a.rssi) / 4; if (a.name[0]) strlcpy(d.name, a.name, sizeof d.name); if (k < 8 && (d.kind >= 8 || k)) d.kind = k; else if (d.kind == 8 && k == 9) d.kind = 9; return;
+  }
+  // без імені — здебільшого телефони й датчики: їх лише рахуємо. Але мишка може й не назватись, тож зовсім близькі (до півметра) за кілька секунд теж показуємо
+  if (k == 8) { static NimBLEAddress lastA; if (!(ad == lastA)) { lastA = ad; nOther = nOther + 1; } int near = 0; for (int i = 0; i < n; i++) near += devs[i].kind == 8; if (a.rssi < -58 || millis() - airT0 < 6000 || near >= 3) return; }
+  int at = n; if (n >= MAXD) { if (k >= 8) return; at = -1; for (int i = 0; i < MAXD; i++) if (devs[i].kind >= 8) at = i; if (at < 0) return; }      // місця немає — миша важливіша за чужі навушники
+  if (a.name[0]) strlcpy(devs[at].name, a.name, sizeof devs[0].name); else snprintf(devs[at].name, sizeof devs[0].name, "%s %s", k == 2 ? "Mouse" : k == 1 ? "Keyboard" : k == 8 ? "No name" : "Device", ad.toString().c_str() + 12);
+  devs[at].rssi = a.rssi; devs[at].kind = k; addrs[at] = ad; if (at >= nDevs) nDevs = at + 1;
+}
 
 class HostClientCb : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient*) override { if (state == BH_CONNECTED) state = BH_IDLE; releaseKeys(); }
@@ -206,20 +228,15 @@ class HostClientCb : public NimBLEClientCallbacks {
 };
 static HostClientCb clientCb;
 
-static void scanDoneCb(NimBLEScanResults) { if (state == BH_SCANNING) state = BH_IDLE; }
+static void airOver() { if (state == BH_SCANNING) state = BH_IDLE; }
 void bhScanStart() {
   if (!NimBLEDevice::getInitialized() || connBusy) return;
-  nDevs = 0; nOther = 0; state = BH_SCANNING; watching = false;
-  NimBLEScan* s = NimBLEDevice::getScan();
-  s->stop();
-  s->setAdvertisedDeviceCallbacks(&scanCb, true);
-  s->setActiveScan(true); s->setInterval(100); s->setWindow(80); s->setMaxResults(0);
-  s->start(25, scanDoneCb, false);
+  airStop(); nDevs = 0; nOther = 0; watching = false; airT0 = millis(); state = BH_SCANNING; if (!airStart(onAir, true, 180000, airOver)) state = BH_IDLE;      // мишку ще треба ввести в режим пари, тож шукаємо, доки відкритий екран
 }
-void bhScanStop() { watching = false; if (NimBLEDevice::getInitialized()) NimBLEDevice::getScan()->stop(); if (state == BH_SCANNING) state = BH_IDLE; }
+void bhScanStop() { watching = false; airStop(); if (state == BH_SCANNING) state = BH_IDLE; }
 int bhCount() { return nDevs; }
 int bhOthers() { return nOther; }
-static int ordered(int i) { const int n = nDevs; for (int pass = 0; pass < 2; pass++) for (int k = 0; k < n; k++) if ((devs[k].kind == 9) == (pass == 1) && !i--) return k; return -1; }      // миші й клавіатури — першими
+static int ordered(int i) { const int n = nDevs; for (int pass = 0; pass < 3; pass++) for (int k = 0; k < n; k++) if ((devs[k].kind >= 8 ? devs[k].kind == 9 ? 1 : 2 : 0) == pass && !i--) return k; return -1; }      // миші й клавіатури — першими, безіменні — останніми
 const BhDevice* bhDevice(int i) { i = i < 0 ? -1 : ordered(i); return i >= 0 ? &devs[i] : nullptr; }
 
 static void onReport(NimBLERemoteCharacteristic* c, uint8_t* d, size_t len, bool) {
@@ -247,7 +264,7 @@ static bool doConnect() {
     if (c->subscribe(true, onReport)) subs++;
   }
   failWhy = "Unknown device format"; if (!subs) return false;
-  if (cKind == 9) cKind = 0; if (hmapOk && !cKind) cKind = hmap.x.ok ? 2 : 1;
+  if (cKind >= 8) cKind = 0; if (hmapOk && !cKind) cKind = hmap.x.ok ? 2 : 1;
   strlcpy(connName, cName, sizeof connName); connKind = cKind;
   memset(prevKeys, 0, 6); prevBtns = 0;
   lastAddr = cAddr; strlcpy(lastName, cName, sizeof lastName); lastKind = cKind; lastOk = true;
@@ -257,7 +274,7 @@ static bool doConnect() {
 }
 uint32_t bhConnStackLeft = 0;                                    // видно в «usb.py mem»
 static void connTask(void*) {
-  NimBLEDevice::getScan()->stop();
+  airStop();
   bool ok = doConnect();
   if (!ok && client && client->isConnected()) client->disconnect();
   state = ok ? BH_CONNECTED : cQuiet || connAbort ? BH_IDLE : BH_FAILED;
@@ -287,18 +304,14 @@ static void hostWatch() {
   if (!btEnabled() || !NimBLEDevice::getInitialized() || connBusy || state != BH_IDLE) return;
   loadLast(); if (!lastOk) return;
   if (lastSeen) { lastSeen = false; startConnect(lastAddr, lastName, lastKind, true); return; }
-  NimBLEScan* s = NimBLEDevice::getScan();
-  if (s->isScanning()) return;
-  watching = true;
-  s->setAdvertisedDeviceCallbacks(&scanCb, true);
-  s->setActiveScan(false); s->setInterval(600); s->setWindow(30); s->setMaxResults(0);
-  s->start(0, nullptr, false);
+  if (ble_gap_disc_active()) return;
+  watching = airStart(onAir, false, 0, nullptr);
 }
 
 #else
 // ═══════════════════════ Емулятор: уявна клавіатура ═════════════════════════
 #include <NimBLEDevice.h>
-static BhDevice devs[3] = {{"K380 Keyboard", -55, 1}, {"MX Anywhere", -70, 2}, {"Galaxy Buds2", -62, 9}};
+static BhDevice devs[3] = {{"Attack Shark X6", -52, 2}, {"K380 Keyboard", -66, 1}, {"Galaxy Buds2", -72, 9}};
 static uint32_t scanT = 0;
 void bhScanStart() { state = BH_SCANNING; scanT = millis(); }
 int bhCount() { if (state == BH_SCANNING && millis() - scanT > 1500) state = BH_IDLE; return getenv("EMU_NOBLE") ? 0 : millis() - scanT > 600 ? 3 : 0; }
@@ -316,4 +329,6 @@ void bhDisconnect() { state = BH_IDLE; }
 void bhEmuReport(const uint8_t* d, int len) { pushReport(d, len); }
 bool bleStackUp() { return false; }
 void bleCoexSync() {}
+bool airStart(AirCb cb, bool, uint32_t, void (*end)()) { Air a = {}; strcpy(a.name, "Galaxy Buds"); a.rssi = -60; cb(NimBLEAddress(), a); if (end) end(); return false; }
+void airStop() {}
 #endif

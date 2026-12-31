@@ -6,7 +6,7 @@
 #pragma once
 #include <Arduino.h>
 
-struct BhDevice { char name[24]; int8_t rssi; uint8_t kind; };   // kind: 0 — невідомо яке з двох, 1 — клавіатура, 2 — миша, 9 — щось інше з іменем
+struct BhDevice { char name[24]; int8_t rssi; uint8_t kind; };   // kind: 0 — невідомо яке з двох, 1 — клавіатура, 2 — миша, 9 — щось інше з іменем, 8 — зовсім поруч, але без імені
 enum BhState : uint8_t { BH_IDLE, BH_SCANNING, BH_CONNECTING, BH_CONNECTED, BH_FAILED };
 
 void bhScanStart();
@@ -25,6 +25,11 @@ uint8_t bhConnectedKind();
 bool bleStackUp();               // NimBLE запущено або саме запускається (Wi-Fi тоді не можна без енергозбереження)
 void bleInit();                  // запустити стек (≈0,5 с, з фонової задачі)
 void bleShutdown();              // вимкнути: Ultra — усе зупинити, стек лишити; WROOM — звільнити пам'ять
+// Слухати ефір самим (бібліотека мовчить про пристрої, що не відповіли на запит): колбек — з задачі Bluetooth, на кожен почутий пакет
+struct Air { char name[24]; int8_t rssi; bool hid, direct; uint16_t look; };
+class NimBLEAddress; typedef void (*AirCb)(const NimBLEAddress& a, const Air& d);
+bool airStart(AirCb cb, bool active, uint32_t ms, void (*end)());      // ms = 0 — без кінця
+void airStop();
 void bleCoexSync();              // підігнати режим живлення Wi-Fi під стан Bluetooth
 void bhLoop();                   // у loop(): переводить натискання в кнопки приставки
 void bhDrawCursor();             // курсор миші поверх екрана (з uiOverlay)

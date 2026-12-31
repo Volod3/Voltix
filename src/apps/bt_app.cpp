@@ -8,6 +8,7 @@
 #include "../voltix.h"
 #include <mutex>
 #include "../system/blehost.h"
+#include "../system/net.h"
 #include "../system/usbdev.h"
 #include "../system/expmod.h"
 #include "../system/clip.h"
@@ -118,11 +119,20 @@ static void applyPower() {
   if (xTaskCreatePinnedToCore(powerWorker, "btpower", 4608, nullptr, 2, nullptr, 0) != pdPASS) powerRun();
 }
 #endif
-static void hidStart() {
-  if (wantOn) return;
-#if !defined(GAMEOS_EMU)
-  if (ESP.getMaxAllocHeap() < 45000 && !bleStackUp()) { uiToast("Low memory", ICON_BT); return; }   // не запускаємо стек, якщо він не влізе
+// Лайт-приставці Bluetooth і Wi-Fi разом бувають завеликі. Замість «Low memory» вона сама відпускає Wi-Fi, а коли Bluetooth вимкнуть — вмикає його назад
+static bool wifiParked = false;
+static bool roomForBt() {
+#if defined(GAMEOS_EMU)
+  return true;
+#else
+  if (bleStackUp() || ESP.getMaxAllocHeap() >= 45000) return true;
+  if (netRadioOn()) { netSetRadio(false); for (int i = 0; i < 100 && ESP.getMaxAllocHeap() < 45000; i++) delay(20); if (ESP.getMaxAllocHeap() >= 45000) { wifiParked = true; uiToast("Wi-Fi off for Bluetooth", ICON_BT, 2600); return true; } netSetRadio(true); }
+  if (uiConfirm("Restart?", "Bluetooth will be on", "right after it")) { vs.btOnBoot = true; settingsSave(); settingsFlush(); delay(60); ESP.restart(); }      // пам'ять у клаптиках: після перезапуску місця вистачить
+  return false;
 #endif
+}
+static void hidStart() {
+  if (wantOn || !roomForBt()) return;
   wantOn = true; applyPower();
 }
 static void hidStop() { if (wantOn) { wantOn = false; applyPower(); } }
@@ -382,42 +392,19 @@ static BleDev devs[24]; static volatile int nDevs = 0; static volatile bool scan
 static UiList scanL;
 static std::mutex devMu;                 // колбек Bluetooth пише з іншої задачі — без замка список «б'ється»
 
-class ScanCb : public NimBLEAdvertisedDeviceCallbacks {
-  void onResult(NimBLEAdvertisedDevice* d) override {
-    std::string a = d->getAddress().toString();
-    std::lock_guard<std::mutex> l(devMu);
-    for (int i = 0; i < nDevs; i++) if (!strcmp(devs[i].addr, a.c_str())) {
-      devs[i].rssi = (devs[i].rssi * 3 + d->getRSSI()) / 4;                     // згладжений сигнал
-      if (!devs[i].named && d->haveName()) { strlcpy(devs[i].name, d->getName().c_str(), sizeof devs[i].name); devs[i].named = true; }   // ім'я часто приходить пізніше
-      return;
-    }
-    if (nDevs >= 24) return;
-    BleDev& b = devs[nDevs];
-    strlcpy(b.addr, a.c_str(), sizeof b.addr);
-    b.named = d->haveName() && d->getName().length();
-    if (b.named) strlcpy(b.name, d->getName().c_str(), sizeof b.name);
-    else snprintf(b.name, sizeof b.name, "%s", a.c_str() + 9);           // без імені — кінець адреси
-    b.rssi = d->getRSSI();
-    nDevs = nDevs + 1;
+static void onNear(const NimBLEAddress& ad, const Air& d) {
+  const std::string a = ad.toString(); std::lock_guard<std::mutex> l(devMu);
+  for (int i = 0; i < nDevs; i++) if (!strcmp(devs[i].addr, a.c_str())) {
+    devs[i].rssi = (devs[i].rssi * 3 + d.rssi) / 4;                             // згладжений сигнал
+    if (!devs[i].named && d.name[0]) { strlcpy(devs[i].name, d.name, sizeof devs[i].name); devs[i].named = true; }   // ім'я часто приходить пізніше
+    return;
   }
-};
-static ScanCb scanCb;                  // один на весь час (раніше — new на кожне сканування)
-static void scanDone(NimBLEScanResults) { scanning = false; }
-static void startNearbyScan();
-
-// Пошук поруч: свій обробник щоразу (екран «Connect keyboard» ставить інший), безперервне
-// слухання (вікно = інтервалу), повтори пакетів — для імен і сили сигналу, 10 секунд
-static void startNearbyScan() {
-  { std::lock_guard<std::mutex> l(devMu); nDevs = 0; }
-  NimBLEScan* sc = NimBLEDevice::getScan();
-  sc->stop();
-  sc->setAdvertisedDeviceCallbacks(&scanCb, true);
-  sc->setActiveScan(true);
-  sc->setInterval(100); sc->setWindow(99);
-  sc->setMaxResults(0);                    // результати тримаємо самі — бібліотека не з'їдає пам'ять
-  scanning = true;
-  sc->start(10, scanDone, false);
+  if (nDevs >= 24) return;
+  BleDev& b = devs[nDevs]; strlcpy(b.addr, a.c_str(), sizeof b.addr); b.named = d.name[0];
+  strlcpy(b.name, b.named ? d.name : a.c_str() + 9, sizeof b.name);              // без імені — кінець адреси
+  b.rssi = d.rssi; nDevs = nDevs + 1;
 }
+static void startNearbyScan() { { std::lock_guard<std::mutex> l(devMu); nDevs = 0; } scanning = airStart(onNear, true, 10000, [] { scanning = false; }); }
 
 static void scanItem(int i, int y, bool, void*) {
   uiSignal(4, y + 2, devs[i].rssi);                     // 4 стовпчики, 11 px
@@ -430,7 +417,7 @@ static void scanItem(int i, int y, bool, void*) {
 
 static void runScan() {
   if (!NimBLEDevice::getInitialized()) { scanning = false; scr = BS_MENU; return; }   // стек вимкнули під час пошуку
-  if (keyPressed(BTN_B)) { if (NimBLEDevice::getInitialized()) NimBLEDevice::getScan()->stop(); scr = BS_MENU; audioEvent(SND_BACK); return; }
+  if (keyPressed(BTN_B)) { airStop(); scanning = false; scr = BS_MENU; audioEvent(SND_BACK); return; }
   if (keyPressed(BTN_A) && !scanning) { startNearbyScan(); audioEvent(SND_SELECT); }
   // сильніші зверху (під замком — колбек може дописувати в цей момент)
   { std::lock_guard<std::mutex> l(devMu);
@@ -453,19 +440,19 @@ static const int HAS_USB_HOST = 1;
 #else
 static const int HAS_USB_HOST = 0;
 #endif
-static const uint8_t* kindIcon(uint8_t k) { return k == 2 ? ICON_MOUSE : k == 9 ? ICON_BT : ICON_KEYBOARD; }
+static const uint8_t* kindIcon(uint8_t k) { return k == 2 ? ICON_MOUSE : k >= 8 ? ICON_BT : ICON_KEYBOARD; }
 static void hostItem(int i, int y, bool sel, void*) {
   if (i == bhCount()) { uiIconLive(4, y, ICON_USB, sel); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, "By USB cable"); return; }
   const BhDevice* d = bhDevice(i); if (!d) return;
   uiIconLive(4, y, kindIcon(d->kind), sel);
-  u8g2.setFont(UI_FONT); uiTextFit(26, y + (d->kind == 9 ? 8 : 11), d->name, 78);
-  if (d->kind == 9) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(26, y + 15, "other device"); }
+  u8g2.setFont(UI_FONT); uiTextFit(26, y + (d->kind >= 8 ? 8 : 11), d->name, 78);
+  if (d->kind >= 8) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(26, y + 15, d->kind == 8 ? "very close: try it" : "other device"); }
   uiSignal(108, y + 4, d->rssi);
 }
 // Порожньо — не «нічого немає», а підказка, що зробити: вони змінюються самі
 static uint32_t tipT = 0;
 static void hostTips(bool scanning) {
-  static const struct { const char *a, *b; } T[] = {{"Hold its pair button", "until the light blinks fast"}, {"Turn it off on the PC", "a mouse talks to one device"}, {"Bluetooth 4.0 or newer", "older ones use another radio"}, {"Has a USB stick?", "that is not Bluetooth"}};
+  static const struct { const char *a, *b; } T[] = {{"Hold its BT button 5 s", "until the light blinks fast"}, {"Switch it to BT, not 2.4G", "the switch is on its bottom"}, {"Turn it off on the PC", "a mouse talks to one device"}, {"Only a USB stick?", "then use it by USB: press >"}};
   const uint32_t now = millis() - tipT; const int k = now / 3500 % (sizeof T / sizeof *T), f = now % 3500; const int slide = f < 260 ? (int)(10 * (1 - easeOutCubic(f / 260.0f))) : 0;
   const int cx = 64, cy = 25; const bool lit = now / 160 & 1;            // мишка з лампочкою, що блимає, і хвилі від неї
   u8g2.drawRFrame(cx - 7, cy - 9, 15, 20, 6); u8g2.drawHLine(cx - 6, cy - 1, 13); u8g2.drawVLine(cx, cy - 8, 7); if (lit) u8g2.drawBox(cx - 1, cy + 4, 3, 3); else u8g2.drawPixel(cx, cy + 5);
@@ -505,7 +492,7 @@ static void connectingScreen() {                          // приставка 
 }
 static BhState hostPrev = BH_IDLE;
 static void runHost() {
-  BhState s = bhState();
+  BhState s = bhState(); if (s == BH_SCANNING || s == BH_CONNECTING) { extern void sysWake(); sysWake(); }      // руки зайняті мишкою, а не приставкою: заставка не заважає
   if (s != hostPrev) {
     if (s == BH_CONNECTED) { audioEvent(SND_SUCCESS); uiToast(bhConnectedKind() == 2 ? "Mouse connected" : "Keyboard connected", ICON_KEYBOARD); keyConsumeAll(); }
     else if (s == BH_FAILED) { audioEvent(SND_ERROR); uiToast(bhWhy()[0] ? bhWhy() : "Could not connect", ICON_BT, 2600); }
@@ -552,7 +539,7 @@ static void runHost() {
 }
 
 // Перший рядок — перемикач Bluetooth (як у телефоні), далі — режими
-static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Phrases", "Nearby devices", "Connect keyboard"};
+static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Phrases", "Nearby devices", "Mouse, keyboard"};
 static float btKnob = -1;
 static void menuItem(int i, int y, bool sel, void*) {
   static const uint8_t* const IC[] = {ICON_BT, ICON_CURSOR, ICON_MUSIC, ICON_KEYBOARD, ICON_PHRASE, ICON_RADIO, ICON_KEYBOARD};
@@ -654,6 +641,6 @@ void appBluetoothRun() {
 }
 // Після перезапуску — як було; якщо попередній запуск упав, Bluetooth сам не вмикається
 // Екран миші закрили — гіроскоп спить, піни EXP вільні
-void btGyroService() { if (imuChecked && ((currentMode != MODE_BLUETOOTH && currentMode != MODE_USBPC) || scr != BS_MOUSE)) { imuEnd(); imu = imuChecked = false; } }
+void btGyroService() { if (wifiParked && !wantOn && power == BT_OFF) { wifiParked = false; if (!netRadioOn()) netSetRadio(true); } if (imuChecked && ((currentMode != MODE_BLUETOOTH && currentMode != MODE_USBPC) || scr != BS_MOUSE)) { imuEnd(); imu = imuChecked = false; } }
 void btBoot() { extern bool crashedLastTime(); if (vs.btOnBoot && !crashedLastTime()) hidStart(); }
 void btReset() { menuL = UiList(); scr = BS_MENU; }
