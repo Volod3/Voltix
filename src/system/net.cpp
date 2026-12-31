@@ -190,23 +190,25 @@ void netLoop() {
 #endif
   if (busy()) return;
   if (looking) {
-    const int n = airDone(); if (n >= 0) lookDone(n); else if (n == WIFI_SCAN_FAILED && millis() - lookT > 900) { lookT = millis(); if (++lookTry < 3) post(OP_LOOK); else lookDone(0); } else if (millis() - lookT > 14000) lookDone(0);
+    const int n = airDone(); const bool cut = !n && millis() - lookT < 1200;      // порожньо надто швидко — пошук обірвали, а не «мереж немає»
+    if (n >= 0 && !cut) lookDone(n); else if (n != WIFI_SCAN_RUNNING && millis() - lookT > 900) { lookT = millis(); if (++lookTry < 3) post(OP_LOOK); else lookDone(0); } else if (millis() - lookT > 14000) lookDone(0);
     if (looking || busy()) return;
   }
   if (scanning) {
-    int n = airDone();
+    int n = airDone(); if (!n && millis() - scanGoT < 1200) n = WIFI_SCAN_FAILED;      // обірваний пошук: повторити, список не стирати
     if (n >= 0) {
       // кожен прохід доповнює список: слабкі мережі, що не встигли відповісти в першому, з'являються в другому
-      int k = scanPass == 0 ? 0 : max(0, scanCount);
+      // Щойно бачені мережі з попереднього пошуку теж лишаються: інакше список щоразу коротшав і ріс наново
+      const uint32_t now = millis(); int k = 0; for (int i = 0; i < max(0, scanCount); i++) if (now - aps[i].seen < 40000) { if (k != i) aps[k] = aps[i]; if (!scanPass) { SavedNet sn; aps[k].saved = netSavedFind(aps[k].ssid, sn); } k++; }
       for (int i = 0; i < n && k < 32; i++) {
         String s = WiFi.SSID(i);
         if (!s.length()) continue;                       // приховані мережі не показуємо
         bool dup = false;                                // одна назва — один рядок (найсильніший)
-        for (int j = 0; j < k; j++) if (!strcmp(aps[j].ssid, s.c_str())) { dup = true; if (WiFi.RSSI(i) > aps[j].rssi) aps[j].rssi = WiFi.RSSI(i); }
+        for (int j = 0; j < k; j++) if (!strcmp(aps[j].ssid, s.c_str())) { dup = true; NetAP& o = aps[j]; if ((!scanPass && now != o.seen) || WiFi.RSSI(i) > o.rssi) { o.rssi = WiFi.RSSI(i); o.channel = WiFi.channel(i); memcpy(o.bssid, WiFi.BSSID(i), 6); } o.seen = now; }
         if (dup) continue;
         NetAP& a = aps[k++];
         strlcpy(a.ssid, s.c_str(), sizeof a.ssid);
-        a.rssi = WiFi.RSSI(i); a.channel = WiFi.channel(i); a.enc = WiFi.encryptionType(i);
+        a.rssi = WiFi.RSSI(i); a.channel = WiFi.channel(i); a.enc = WiFi.encryptionType(i); a.seen = now;
         memcpy(a.bssid, WiFi.BSSID(i), 6);
         SavedNet sn; a.saved = netSavedFind(a.ssid, sn);
       }

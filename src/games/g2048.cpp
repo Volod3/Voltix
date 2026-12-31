@@ -38,7 +38,7 @@ static void tile(float fx, float fy, int v, float k) {                  // k —
   u8g2.setDrawColor(0); u8g2.drawRBox(x, y, w, h, 3); u8g2.setDrawColor(1); if (inv) u8g2.drawRBox(x, y, w, h, 3); else u8g2.drawRFrame(x, y, w, h, 3);
   if (v > 7) { u8g2.setDrawColor(0); u8g2.drawRFrame(x + 1, y + 1, w - 2, h - 2, 2); u8g2.setDrawColor(1); }                              // 256 і більше — з подвійним краєм
   char b[8]; snprintf(b, sizeof b, "%d", 1 << v); const int n = strlen(b); u8g2.setFont(n < 3 && v < 8 ? u8g2_font_7x13B_tf : n < 4 && v < 8 ? u8g2_font_6x10_tf : n < 4 ? u8g2_font_5x7_tf : u8g2_font_4x6_tf); const int asc = n < 3 ? 9 : n < 4 && v < 8 ? 7 : n < 4 ? 6 : 5;
-  if (w >= u8g2.getStrWidth(b) && k > 0.7f) { u8g2.setDrawColor(!inv); u8g2.drawStr(cx - (u8g2.getStrWidth(b) - 1) / 2, cy + (asc + 1) / 2, b); u8g2.setDrawColor(1); }
+  if (w >= u8g2.getStrWidth(b) + (k < 1 ? 3 : 0) && k > 0.7f) { u8g2.setDrawColor(!inv); u8g2.drawStr(cx - (u8g2.getStrWidth(b) - 1) / 2, cy + (asc + 1) / 2, b); u8g2.setDrawColor(1); }
 }
 static void draw(float dt) {
   u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); char b[12]; lean = max(0.0f, lean - dt * 6); static const int8_t LX[4] = {0, 1, 0, -1}, LY[4] = {-1, 0, 1, 0}; const float s = sinf(lean * 3.14159f) * 0.09f, ox = LX[leanD] * s, oy = max(0.0f, LY[leanD] * s);

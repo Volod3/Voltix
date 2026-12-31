@@ -15,6 +15,7 @@ struct NetAP {
   uint8_t enc;        // wifi_auth_mode_t
   uint8_t bssid[6];
   bool saved;         // є збережений пароль
+  uint32_t seen;      // коли чули востаннє (millis)
 };
 
 void netBegin();                    // у setup(): автопідключення, точка доступу за налаштуваннями

@@ -1,6 +1,6 @@
 Hopper.vgm|Hopper|3D hop|10354|Hop from tile to tile above the void. The road turns, sinks and speeds up.
 Blocks.vgm|Blocks|falling pieces|6388|The classic: turn the falling pieces, fill whole lines, do not reach the top.
-2048.vgm|2048|slide and add|5806|Slide all tiles at once, equal ones join. Get to 2048 and further. One step back is allowed.
+2048.vgm|2048|slide and add|5826|Slide all tiles at once, equal ones join. Get to 2048 and further. One step back is allowed.
 Bunker.vgm|Bunker|3D, online|27867|A 3D shooter in a bunker full of robots: doors, keys, three guns and a boss on every fourth floor. A duel with a friend.
 Shahed.vgm|Shahed|3D, online|65756|Guard the field with a gun, a searchlight, a dog and a granny, or fly the hacked drone back to its own launch truck. A duel with a friend: one flies, the other defends, then swap.
 Fishing.vgm|Fishing|3D, online|43020|Cast, wait, strike and fight 13 kinds of fish in five places. Shop, gear that wears out, levels, records and a match with a friend.

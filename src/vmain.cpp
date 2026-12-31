@@ -2087,7 +2087,7 @@ void loop() {
  case MODE_RECORDER: { extern void appRecorderRun(); appRecorderRun(); break; }
  case MODE_NOTES: { extern void appNotesRun(); appNotesRun(); break; }
  case MODE_QR: { extern void appQrRun(); appQrRun(); break; }
- case MODE_NATIVE: { extern void vgmRun(); vgmRun(); break; }
+ case MODE_NATIVE: { extern void vgmRun(); gNeedReset = false; vgmRun(); break; }      // скидає гру сам vgmRun; прапорець, що лишився, щокадру закривав би меню паузи
 #if HAS_PSRAM
  case MODE_FISHING: { extern void gameFishingReset(), gameFishingRun(); if (gNeedReset) { gameFishingReset(); gNeedReset = false; } gameFishingRun(); break; }
  case MODE_PARKOUR: { extern void gameParkourReset(), gameParkourRun(); if (gNeedReset) { gameParkourReset(); gNeedReset = false; } gameParkourRun(); break; }

@@ -1,3 +1,3 @@
 Hopper.vgm|Hopper|3D hop|10354|Hop from tile to tile above the void. The road turns, sinks and speeds up.
 Blocks.vgm|Blocks|falling pieces|6388|The classic: turn the falling pieces, fill whole lines, do not reach the top.
-2048.vgm|2048|slide and add|5806|Slide all tiles at once, equal ones join. Get to 2048 and further. One step back is allowed.
+2048.vgm|2048|slide and add|5810|Slide all tiles at once, equal ones join. Get to 2048 and further. One step back is allowed.
