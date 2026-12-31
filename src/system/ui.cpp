@@ -1,5 +1,6 @@
 // Voltix — бібліотека інтерфейсу (див. ui.h)
 #include "../voltix.h"
+#include "vgm.h"
 #include "sleep.h"
 #include "ui.h"
 #include "icons.h"
@@ -168,10 +169,10 @@ uint32_t gameTickMs(uint32_t base) {
 }
 
 bool arduboyRunning();
-// Утримати ВГОРУ + ВНИЗ — знімок будь-якого екрана. У грі Arduboy обидві кнопки потрібні їй самій
+// Утримати ВГОРУ + ВНИЗ — знімок будь-якого екрана. У грі Arduboy і в Паркурі (біг + підкат) обидві кнопки потрібні грі
 static void screenshotKeys() {
   static uint32_t t = 0; static bool done = false;
-  if (arduboyRunning() || !keyRawDown(BTN_UP) || !keyRawDown(BTN_DOWN)) { t = 0; done = false; return; }
+  if (arduboyRunning() || currentMode == MODE_PARKOUR || (currentMode == MODE_NATIVE && strstr(vgmPath(), "arkour")) || !keyRawDown(BTN_UP) || !keyRawDown(BTN_DOWN)) { t = 0; done = false; return; }
   if (!t) t = millis();
   if (!done && millis() - t > 600) { done = true; keyConsume(BTN_UP); keyConsume(BTN_DOWN); uiScreenshot(nullptr); }
 }
