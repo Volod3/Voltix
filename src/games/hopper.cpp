@@ -790,7 +790,7 @@ void run(void) {
         switch (hopModule) {
             case HOP_MOD_LOGO:  if (hopUpdateLogo())  { hopModule = HOP_MOD_TITLE; hopInitTitle(); } break;
             case HOP_MOD_TITLE: if (hopUpdateTitle()) { hopModule = HOP_MOD_GAME;  hopInitGame(); u8g2.startTransition(0, 300); }  break;
-            case HOP_MOD_GAME:  if (hopUpdateGame())  { hopModule = HOP_MOD_TITLE; hopInitTitle(); u8g2.startTransition(0, 300); } break;
+            case HOP_MOD_GAME:  if (hopUpdateGame())  { hopModule = HOP_MOD_TITLE; hopInitTitle(); u8g2.startTransition(-1); } break;
         }
         hopEdge = 0;
     }

@@ -700,30 +700,37 @@ static bool saveArt(char kind, const char* name, const char* body, char* path, s
   for (int k = 0; ok && k < n; k++) { uint8_t r[1027] = {0, 0, 4}; const uint8_t* s = fb + k * 1024; for (int y = 0; y < 64; y++) for (int x = 0; x < 128; x++) if (s[(y >> 3) * 128 + x] >> (y & 7) & 1) r[3 + y * 16 + (x >> 3)] |= 1 << (x & 7); const int o = n > 1 ? 0 : 3; ok = f.write(r + o, 1027 - o) == (size_t)(1027 - o); }
   if (f) f.close(); free(fb); fsInvalidate(); if (!ok) strlcpy(e, "no space", en); return ok;
 }
-static bool runActions() {                                // true — відкрився інший екран
-  if (!actionsDue || reveal || aiTermBusy()) return false; actionsDue = false;
+// Те, що ШІ робить сам, без людини: дописує обірване, лагодить правку, перевіряє програму. Однаково в чаті й у фоні (quiet).
+// 0 — ще працює, 1 — ШІ отримав наступне завдання, 2 — далі потрібна людина (або все готово), 3 — не вийшло
+static char am[640]; int luaTestQuiet(const char* code, char* err, size_t n, uint8_t* shots, char* warn, size_t wn);
+static int selfWork(bool quiet) {
+  char* const m = am; const size_t mn = sizeof am;
   if (offerLater && !aiPendingApp() && !(aiEditError()[0] && rounds < ROUNDS)) { aiReoffer(); aiEditDone(); }      // ШІ відповів «усе гаразд» (або не відповів): пропонуємо перевірене
-  else if (aiState() == AI_ERROR) return false;            // відповіді не було: кнопка «ще раз» продовжить з того самого місця
-  static char m[640];
+  else if (aiState() == AI_ERROR) return 3;                // відповіді не було: кнопка «ще раз» продовжить з того самого місця
   if (aiEditError()[0]) {                                 // це не помилка людини, тож і не турбуємо: ШІ сам дописує обірване або надсилає програму цілком
-    if (!strncmp(aiEditError(), "your answer was cut off", 23)) strcpy(m, "CUT OFF: your answer stopped in the middle of the code. Continue exactly from the place where it stopped: only the rest of the code, nothing that was already sent, no explanations."); else snprintf(m, sizeof m, "EDIT FAILED: %s", aiEditError());
-    aiEditDone(); if (rounds < ROUNDS) { if (goOn(m)) return true; } else { aiNote("This change did not work out, the app is as it was. Say it in other words or choose another assistant: menu, Bot."); return false; }
+    if (!strncmp(aiEditError(), "your answer was cut off", 23)) strcpy(m, "CUT OFF: your answer stopped in the middle of the code. Continue exactly from the place where it stopped: only the rest of the code, nothing that was already sent, no explanations."); else snprintf(m, mn, "EDIT FAILED: %s", aiEditError());
+    aiEditDone(); if (rounds < ROUNDS) { if (goOn(m)) return 1; } else { aiNote("This change did not work out, the app is as it was. Say it in other words or choose another assistant: menu, Bot."); return 3; }
   }
   if (aiPendingAppNew()) tested = failed = false;
-  if (failed && !aiPendingApp() && rounds < ROUNDS) { if (goOn("There was no code in your answer. Send the edit blocks that fix the error.")) return true; }
+  if (failed && !aiPendingApp() && rounds < ROUNDS) { if (goOn("There was no code in your answer. Send the edit blocks that fix the error.")) return 1; }
+  const char* code = aiPendingApp(); if (!code || tested) return 2;
+  static uint8_t* sh = nullptr; if (!sh) sh = (uint8_t*)bigAlloc(2048); static char e[256], w[128]; bool ok = true; if (!sh) e[0] = w[0] = 0;
+  if (sh && quiet) { const int r = luaTestQuiet(code, e, sizeof e, sh, w, sizeof w); if (!r) return 0; ok = r == 1; }      // програма працює кілька секунд у «пісочниці»
+  else if (sh) { ok = luaAppTest(code, e, sizeof e, sh, w, sizeof w); keyConsumeAll(); }
+  if (!ok && rounds < ROUNDS) { failed = true; failText(m, mn, code, e); if (!quiet) audioEvent(SND_ERROR); if (goOn(m)) return 1; }
+  tested = true; failed = !ok;
+  if (ok && !looked && rounds < ROUNDS && (w[0] || (sh && aiSees()))) {
+    looked = true;
+    if (w[0]) snprintf(m, mn, "LOOKS WRONG: the app works, but %s. The screen is 128x64, move or shorten it.", w);
+    else strcpy(m, "The console tested it: 16 seconds, no errors. The picture shows two moments of the test. If text overlaps, is cut off or the picture looks wrong, fix it with edit blocks. If all is fine, answer with one short sentence and no code.");
+    if (goOn(m, aiSees() ? sh : nullptr)) { offerLater = true; return 1; }
+  }
+  return 2;
+}
+static bool runActions() {                                // true — відкрився інший екран
+  if (!actionsDue || reveal || aiTermBusy()) return false; actionsDue = false;
+  const int sw = selfWork(false); if (sw == 1) return true; if (sw == 3) return false; char* const m = am;
   if (const char* code = aiPendingApp()) {
-    if (!tested) {                                        // спершу перевірка: програма працює кілька секунд у «пісочниці»
-      static uint8_t* sh = nullptr; if (!sh) sh = (uint8_t*)bigAlloc(2048); static char e[256], w[128]; e[0] = w[0] = 0;
-      bool ok = !sh || luaAppTest(code, e, sizeof e, sh, w, sizeof w); keyConsumeAll();
-      if (!ok && rounds < ROUNDS) { failed = true; failText(m, sizeof m, code, e); audioEvent(SND_ERROR); if (goOn(m)) return true; }
-      tested = true; failed = !ok;
-      if (ok && !looked && rounds < ROUNDS && (w[0] || (sh && aiSees()))) {
-        looked = true;
-        if (w[0]) snprintf(m, sizeof m, "LOOKS WRONG: the app works, but %s. The screen is 128x64, move or shorten it.", w);
-        else strcpy(m, "The console tested it: 16 seconds, no errors. The picture shows two moments of the test. If text overlaps, is cut off or the picture looks wrong, fix it with edit blocks. If all is fine, answer with one short sentence and no code.");
-        if (goOn(m, aiSees() ? sh : nullptr)) { offerLater = true; return true; }
-      }
-    }
     offerLater = false;
     if (failed) aiNote("The test still fails, but you can install it and look.");
     static char p[FS_PATH]; strlcpy(p, aiPendingAppPath(), sizeof p); bool was = LittleFS.exists(p);
@@ -736,7 +743,7 @@ static bool runActions() {                                // true — відкр
     aiPendingAppDone(); failed = false;
   }
   const char *an, *ab; if (char k = aiPendingArt(&an, &ab)) {
-    static char p[FS_PATH], e[200]; e[0] = 0; bool ok = saveArt(k, an, ab, p, sizeof p, e, sizeof e); if (!ok) { failText(m, sizeof m, ab, e); memcpy(m, "DRAW", 4); }      // «TEST FAILED» → «DRAW FAILED»
+    static char p[FS_PATH], e[200]; e[0] = 0; bool ok = saveArt(k, an, ab, p, sizeof p, e, sizeof e); if (!ok) { failText(m, sizeof am, ab, e); memcpy(m, "DRAW", 4); }      // «TEST FAILED» → «DRAW FAILED»
     aiPendingArtDone(); keyConsumeAll();
     if (!ok) { audioEvent(SND_ERROR); if (rounds < ROUNDS && goOn(m)) return true; aiNote(e); }
     else if (viewerOpen(p)) { viewing = true; audioEvent(SND_SUCCESS); u8g2.startTransition(1); uiToast(k == 'M' ? "Saved to /music" : "Saved to /images", k == 'M' ? ICON_MUSIC : ICON_IMAGE); return true; }
@@ -753,8 +760,17 @@ static bool runActions() {                                // true — відкр
   if (results.length()) { if (rounds < ROUNDS) { if (goOn(results.c_str())) return true; } else aiNote(results.c_str()); }       // побачивши вивід, ШІ продовжує сам
   return false;
 }
+// Людина пішла з чату, а ШІ працює далі: перевіряє, лагодить, допитує — і кличе, коли готово
+static bool called = false;
+static void backWork() {
+  extern bool webBusy(); if (!actionsDue || called || currentMode == MODE_AI || currentMode == MODE_TERMINAL || aiState() == AI_BUSY || aiTermBusy() || webBusy()) return;
+  const int r = selfWork(true); if (r < 2) { if (r) actionsDue = false; return; }
+  called = true; const char *a, *b; const char k = aiPendingArt(&a, &b); audioEvent(SND_NOTIFY);
+  uiNotify(r == 3 ? "AI needs your help" : aiPendingApp() ? "AI: the app is ready" : k == 'M' ? "AI: the melody is ready" : k ? "AI: the picture is ready" : "AI has answered", ICON_CHAT, r == 3 ? 0xFF2000 : 0x8040FF, [] { navGo(MODE_AI); }, 3000);
+}
 #else
 static bool runActions() { return false; }
+static void backWork() {}
 #endif
 
 // ═══════════════════════════ Вхід ═══════════════════════════════════════════
@@ -764,12 +780,15 @@ static void send(const char* t) { shownN = 0; reveal = false; stick = true; roun
 void aiChatSend(const char* t) { if (currentMode != MODE_AI) navGo(MODE_AI); send(t); }                                  // питання з веб-меню
 // Відповідь прийшла, коли на екрані вже щось інше: сповіщення, A відкриває чат
 void aiNotice() {
-  extern bool webBusy(); static AiState was = AI_IDLE; const AiState s = aiState(); if (s == was) return; const bool done = was == AI_BUSY && s != AI_BUSY; was = s;
+  extern bool webBusy(); static AiState was = AI_IDLE; const AiState s = aiState(); if (s == was) { backWork(); return; } const bool done = was == AI_BUSY && s != AI_BUSY; was = s;
+#if HAS_PSRAM
+  if (done && !webBusy()) { called = false; if (currentMode != MODE_AI && (s != AI_ERROR || offerLater)) { actionsDue = true; return; } }      // далі — backWork()
+#endif
   if (done && currentMode != MODE_AI && currentMode != MODE_TERMINAL && !aiTermBusy() && !webBusy()) { audioEvent(SND_NOTIFY); uiNotify(s == AI_ERROR ? "AI could not answer" : "AI has answered", ICON_CHAT, s == AI_ERROR ? 0xFF2000 : 0x8040FF, [] { navGo(MODE_AI); }, 3000); }
 }
 void appAiRun() {
   if (aiState() == AI_BUSY) { const uint8_t h = millis() >> 4; mood(h, h + 60, 7); }      // думає — кольори біжать по колу
-  if (navJustEntered()) { typing = editing = false; actionsDue = fromTerm; fromTerm = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose();
+  if (navJustEntered()) { typing = editing = false; actionsDue = actionsDue || fromTerm; fromTerm = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose();
 #if HAS_PSRAM
     viewing = false; if (aiAttCount() && aiState() != AI_BUSY) ask("Ask about it");      // Files → Ask AI
     extern const char* aiAboutApp(); extern void aiAboutDone(); if (aiAboutApp()[0]) { aiAboutDone(); if (aiState() != AI_BUSY) { ask("What to change?"); } }      // My apps → Ask AI
@@ -792,9 +811,9 @@ void appAiRun() {
   AiState st = aiState();
   bool busy = st == AI_BUSY, menu = uiMenuActive();
   if (!menu) {
-    if (busy) {                                           // A або B — зупинити; вихід із програми відповідь не перериває
-      if (keyPressed(BTN_A) || keyPressed(BTN_B)) { aiCancel(); audioEvent(SND_BACK); keyConsumeAll(); }
-      if (keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
+    if (busy) {                                           // A — зупинити; B — вийти: відповідь пишеться далі, а коли готово, прийде сповіщення
+      if (keyPressed(BTN_A)) { aiCancel(); audioEvent(SND_BACK); keyConsumeAll(); }
+      if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); uiToast("AI goes on working", ICON_CHAT); navBack(); return; }
     } else {
       if (keyPressed(BTN_A)) {
         audioEvent(SND_SELECT);

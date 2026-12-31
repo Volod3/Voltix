@@ -176,18 +176,18 @@ void run() {
     return;
   }
   if (mode == ONLINE) {
-    netStep(); if (!mpLinked()) { gPauseDrop(); uiToast("Opponent left", nullptr, 1500); mpEnd(); scr = MENU; u8g2.startTransition(0, 300); return; }
+    netStep(); if (!mpLinked()) { gPauseDrop(); uiToast("Opponent left", nullptr, 1500); mpEnd(); scr = MENU; u8g2.startTransition(-1); return; }
   }
   if (scr == PAUSE) {
     if (!gPaused()) { u8g2.clearBuffer(); drawField(); gPauseOpen(); }
     const GAct a = gPauseRun(); if (a == G_NONE) return;
-    if (a == G_PLAY || (a == G_RESTART && mode == ONLINE && !host)) scr = PLAY; else if (a == G_RESTART) newGame(); else { if (mode == ONLINE) mpEnd(); scr = MENU; u8g2.startTransition(0, 300); }
+    if (a == G_PLAY || (a == G_RESTART && mode == ONLINE && !host)) scr = PLAY; else if (a == G_RESTART) newGame(); else { if (mode == ONLINE) mpEnd(); scr = MENU; u8g2.startTransition(-1); }
     return;
   }
   if (scr == OVER) {
     if (millis() - overT > 600) {
       if (keyPressed(BTN_A) && (mode != ONLINE || host)) { newGame(); keyConsumeAll(); u8g2.startTransition(0, 300); return; }
-      if (keyPressed(BTN_B)) { if (mode == ONLINE) mpEnd(); scr = MENU; keyConsumeAll(); u8g2.startTransition(0, 300); return; }
+      if (keyPressed(BTN_B)) { if (mode == ONLINE) mpEnd(); scr = MENU; keyConsumeAll(); u8g2.startTransition(-1); return; }
     }
     u8g2.clearBuffer(); drawField();
     bool youWin = mode == ONLINE ? ((s1 > s2) == host) : s1 > s2;

@@ -3,6 +3,7 @@
 #include "promicro.h"
 #include "oledtap.h"
 #include "avrkernel.h"
+#include "abfix.h"
 #include "board.h"
 
 #if HAS_PROMICRO && !defined(GAMEOS_EMU)
@@ -129,6 +130,7 @@ static uint32_t loadHex(const char* path) {                 // → скільк�
     }
   }
   if (!top) return bad("Empty .hex file");
+  abFix(img, top);
   return top;
 }
 // Ядро паузи: дописуємо його в кінець образу і переводимо на нього два вектори гри (див. tools/avrkernel/kernel.S)

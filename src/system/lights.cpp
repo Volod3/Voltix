@@ -7,7 +7,8 @@
 
 #if CFG_USE_NEOPIXEL
 static struct { uint8_t c[3], fx; uint16_t ms; uint32_t t; } ev;
-static uint8_t from[3], sent[3]; static uint32_t fadeT = 0; static float noteK = 0; static uint8_t toneC[3]; static bool valid = false;
+static uint8_t from[3], sent[3]; static uint32_t fadeT = 0; static float noteK = 0; static uint8_t toneC[3]; static bool valid = false, moving = false;
+static float cur[3], err[3]; static uint32_t curT = 0;      // що справді світить зараз (з дробовою частиною) і недосвічений залишок
 
 static bool allowed() { return ledEnabled && !vs.ledCalm; }
 void light(uint32_t rgb, LightFx fx, uint16_t ms) { if (!allowed()) return; ev.c[0] = rgb >> 16; ev.c[1] = rgb >> 8; ev.c[2] = rgb; ev.fx = fx; ev.ms = ms; ev.t = millis(); }
@@ -29,14 +30,23 @@ static void rgbOf(uint32_t c, uint8_t* o) { o[0] = c >> 16; o[1] = c >> 8; o[2] 
 // Усі пишуть у strip як раніше; сюди приходить готовий колір, і лише він їде на світлодіод
 void StatusLed::show() {
   uint8_t* p = getPixels(); if (!p) return; const uint32_t now = millis(); uint8_t base[3] = {p[rOffset], p[gOffset], p[bOffset]}, out[3]; float c[3] = {(float)base[0], (float)base[1], (float)base[2]};
-  if (fadeT) { const float k = (now - fadeT) / 380.0f; if (k >= 1 || vs.ledCalm) fadeT = 0; else for (int i = 0; i < 3; i++) c[i] = from[i] + (c[i] - from[i]) * k; }
+  if (fadeT) { float k = (now - fadeT) / 450.0f; k = min(k, 1.0f); if (k >= 1 || vs.ledCalm) fadeT = 0; else { k = k * k * (3 - 2 * k); for (int i = 0; i < 3; i++) c[i] = from[i] + (c[i] - from[i]) * k; } }
   if (noteK > .02f) for (int i = 0; i < 3; i++) c[i] += (toneC[i] * ledBrightness / 255.0f - c[i]) * min(1.0f, noteK);
   if (ev.ms) {
     const uint32_t e = now - ev.t;
     if (e >= ev.ms) ev.ms = 0;
     else { if (ev.fx == LF_RAINBOW) rgbOf(ColorHSV(e * 110, 255, 255), ev.c); const float a = constrain(amount(e), 0.0f, 1.0f); for (int i = 0; i < 3; i++) c[i] += (ev.c[i] * ledBrightness / 255.0f - c[i]) * a; }
   }
-  for (int i = 0; i < 3; i++) out[i] = (uint8_t)constrain((int)(c[i] + .5f), 0, 255);
+  // М'який хід: світло не стрибає, а доганяє потрібний колір (≈45 мс). На малій яскравості рівнів мало, тож між сусідніми воно
+  // перемикається так часто, що око бачить проміжний. Ліхтарик, Морзе й додатки, що світять самі, отримують колір одразу; погасити — теж одразу
+  const uint32_t dt = now - curT; const bool off = !base[0] && !base[1] && !base[2] && !ev.ms && noteK <= .02f && !fadeT, hard = !valid || off || dt > 200 || currentMode == MODE_FLASHLIGHT || ledOwned();
+  if (!dt && !hard) { moving = true; return; }                      // у цю мілісекунду вже світили: наступний кадр наздожене
+  const float a = hard ? 1 : 1 - expf((float)dt / -45); curT = now; moving = false;
+  for (int i = 0; i < 3; i++) {
+    cur[i] += (c[i] - cur[i]) * a; if (fabsf(c[i] - cur[i]) < .3f) cur[i] = c[i]; else moving = true;
+    float v = cur[i]; if (!hard && dt <= 20 && v > 5) { v += err[i]; err[i] = v - floorf(v + .5f); } else if (hard || v <= 5) err[i] = 0;
+    out[i] = (uint8_t)constrain((int)(v + .5f), 0, 255);
+  }
   if (valid && !memcmp(out, sent, 3)) return;                      // show() просять по кілька разів за кадр, а кожна відправка заново запускає драйвер
   memcpy(sent, out, 3); valid = true; p[rOffset] = out[0]; p[gOffset] = out[1]; p[bOffset] = out[2]; Adafruit_NeoPixel::show(); p[rOffset] = base[0]; p[gOffset] = base[1]; p[bOffset] = base[2];
 }
@@ -60,7 +70,7 @@ uint32_t moodColor(uint32_t now) {
 extern uint32_t ledOwnT; bool ledOwned() { return ledOwnT && millis() - ledOwnT < 400; }
 
 void lightsLoop() {
-  static uint32_t remind = 0; static GameMode was = MODE_MENU; const uint32_t now = millis(); if (!ledEnabled) { ev.ms = 0; noteK = 0; return; }
+  static uint32_t remind = 0; static GameMode was = MODE_MENU; const uint32_t now = millis(); if (!ledEnabled) { ev.ms = 0; noteK = 0; fadeT = 0; return; }
   if (currentMode != was) { was = currentMode; memcpy(from, sent, 3); fadeT = now ? now : 1; }
   const bool game = modeIsGame();
   // Мелодія: кожна нота має свій колір — октава обходить усе коло. Поодинокі клацання меню не рахуються
@@ -76,7 +86,7 @@ void lightsLoop() {
     remind = now; const PowerInfo& pi = powerInfo();
     if (linkUnread()) light(0xA020FF, LF_BEAT, 1100); else if (pi.state == PWR_BATTERY && pi.percent >= 0 && pi.percent < 8) light(0xFF0800, LF_PULSE, 500); else if (dlCount() && !game) light(0x00B0FF, LF_PULSE, 1400);
   }
-  if (ev.ms || fadeT || noteK > 0) strip.show();
+  if (ev.ms || fadeT || noteK > 0 || moving) strip.show();
 }
 #else
 void mood(uint8_t, uint8_t, uint8_t, uint8_t) {} uint32_t moodColor(uint32_t) { return 0; } bool ledOwned() { return false; }

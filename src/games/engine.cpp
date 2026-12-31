@@ -121,7 +121,7 @@ GAct gOver(const char* title, uint32_t score, uint32_t best, bool record, const 
     u8g2.setDrawColor(1); }
   gFxDraw(dt); u8g2.sendBuffer();
   if (t > 0.6f && keyPressed(BTN_A)) { t0 = 0; keyConsume(BTN_A); audioEvent(SND_SELECT); u8g2.startTransition(0, 300); return G_RESTART; }
-  if (t > 0.6f && keyPressed(BTN_B)) { t0 = 0; audioEvent(SND_BACK); u8g2.startTransition(0, 300); return G_EXIT; }
+  if (t > 0.6f && keyPressed(BTN_B)) { t0 = 0; audioEvent(SND_BACK); u8g2.startTransition(-1); return G_EXIT; }
   return G_NONE;
 }
 

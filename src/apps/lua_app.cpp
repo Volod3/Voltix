@@ -74,7 +74,7 @@ static void scanApps() {
 static const size_t MEM_MAX = HAS_PSRAM ? 512 * 1024 : 40 * 1024;
 struct Run { lua_State* L; bool game; char file[FS_NAME]; char name[25]; uint8_t allow; size_t mem; int fast; uint32_t t0, bgT; bool back; char err[HAS_PSRAM ? 240 : 96]; };
 static Run runs[3]; static Run* cur = nullptr; static Run* front = nullptr;     // cur — чий код виконується зараз
-static bool drawing = false, wantExit = false; static uint32_t callT = 0;
+static bool drawing = false, wantExit = false; static uint32_t callT = 0; static bool tQuiet = false;      // tQuiet — перевірка йде у фоні
 
 static void* luaMem(void* ud, void* p, size_t old, size_t n) {
   Run* r = (Run*)ud; if (!p) old = 0;
@@ -93,7 +93,7 @@ static void* luaMem(void* ud, void* p, size_t old, size_t n) {
 #endif
   if (q) r->mem += n - old; return q;
 }
-static void guard(lua_State* L, lua_Debug*) { if (millis() - callT > 2000) luaL_error(L, "too slow (endless loop?)"); }
+static void guard(lua_State* L, lua_Debug*) { if (millis() - callT > (tQuiet ? 900u : 2000u)) luaL_error(L, "too slow (endless loop?)"); }
 // Усе, що може кинути помилку Lua (навіть пошук функції), робиться всередині захищеного виклику: інакше вона поклала б систему
 static int invoke(lua_State* L) {                             // (назва функції, dt) → чи є така функція
   const char* fn = (const char*)lua_touserdata(L, 1); lua_Number dt = lua_tonumber(L, 2);
@@ -115,7 +115,7 @@ static bool call(Run* r, const char* fn, float dt = 0) {      // false — по�
 static bool hasFn(Run* r, const char* fn) {
   lua_pushcfunction(r->L, hasFnC); lua_pushlightuserdata(r->L, (void*)fn); bool y = lua_pcall(r->L, 1, 1, 0) == LUA_OK && lua_toboolean(r->L, -1); lua_settop(r->L, 0); return y;
 }
-static bool testing = false; static uint8_t tKeys = 0, tPrev = 0; static uint32_t tNow = 0;      // перевірка програми ШІ: кнопки й час несправжні, назовні нічого не йде
+static bool testing = false; static uint8_t tKeys = 0, tPrev = 0; static uint32_t tNow = 0; void luaTestDrop();      // перевірка програми ШІ: кнопки й час несправжні, назовні нічого не йде
 static void need(lua_State* L, uint8_t p) { if (testing) return; if (!(cur->allow & p)) { int i = 0; while (!(p >> i & 1)) i++; luaL_error(L, "no permission: %s", VAP_PERM[i]); } }
 
 // ── Функції для програм ─────────────────────────────────────────────────────
@@ -190,9 +190,9 @@ FN(l_millis) { if (testing) { lua_pushinteger(L, tNow); return 1; } lua_pushinte
 FN(l_clock) { if (!netTimeValid()) return 0; time_t t = time(nullptr); struct tm m; localtime_r(&t, &m); lua_pushinteger(L, m.tm_hour); lua_pushinteger(L, m.tm_min); lua_pushinteger(L, m.tm_sec); return 3; }
 FN(l_exit) { if (cur == front) wantExit = true; return 0; }
 FN(l_toast) { if (testing) { luaL_checkstring(L, 1); return 0; } uiToast(luaL_checkstring(L, 1)); return 0; }
-FN(l_burst) { gBurst(F(1), F(2), constrain((int)luaL_optnumber(L, 3, 10), 1, 56), luaL_optnumber(L, 4, 45)); return 0; }
-FN(l_pop) { gPop(F(1), F(2), luaL_checkstring(L, 3)); return 0; }
-FN(l_shake) { gShake(constrain(F(1), 0.0f, 6.0f)); return 0; }
+FN(l_burst) { if (tQuiet) return 0; gBurst(F(1), F(2), constrain((int)luaL_optnumber(L, 3, 10), 1, 56), luaL_optnumber(L, 4, 45)); return 0; }
+FN(l_pop) { if (tQuiet) return 0; gPop(F(1), F(2), luaL_checkstring(L, 3)); return 0; }
+FN(l_shake) { if (tQuiet) return 0; gShake(constrain(F(1), 0.0f, 6.0f)); return 0; }
 // Піни: лише роз'єм EXP — номером 1..5
 #if defined(BOARD_ULTRA)
 static const uint8_t EXPP[] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5};
@@ -306,38 +306,60 @@ static bool appStart(const App& a) {
 // ── Перевірка програми, яку написав ШІ ──────────────────────────────────────
 // Працює прямо на екрані: 16 секунд часу програми (випадкові кнопки, потім ніхто не грає, потім лише A), кнопки натискає сама приставка, а мережа, файли, піни й звук — несправжні.
 // Помилка — у err; у shots два кадри (по 1 КБ), щоб ШІ побачив, що вийшло. B — перервати (вважаємо, що все гаразд).
-bool luaAppTest(const char* code, char* err, size_t en, uint8_t* shots, char* warn, size_t wn) {      // warn — зауваження до вигляду, програма при цьому робоча
-  static Run r; memset(&r, 0, sizeof r); strcpy(r.file, "test"); r.allow = 0xFF; r.t0 = millis(); err[0] = 0;
-  lua_State* L = lua_newstate(luaMem, &r); if (!L) return true; r.L = L;
-  Rd rd; rd.f = nullptr; rd.mem = code; rd.left = strlen(code); nTb = looksN = 0; looks[0] = 0; warn[0] = 0;
-  Run* was = front; front = &r; testing = true; tKeys = tPrev = 0; tNow = 0; wantExit = false; fnt = 1; gFxClear(); memset(shots, 0, 2048);
-  arm(&r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &rd); bool ok = finish(&r, lua_pcall(L, 1, 0, 0)), stop = false; lua_settop(L, 0); if (ok) ok = call(&r, "init");
-  if (ok && !hasFn(&r, "draw")) { ok = false; strcpy(r.err, "there is no function draw()"); }
-  const int N = 480; const float dt = 1 / 30.0f; int lit = 0, early = -1; uint8_t held = 0;
-  for (int k = 0; ok && !stop && k < N + 18; k++) {
-    esp_task_wdt_reset(); tPrev = tKeys; tNow = (uint32_t)(k * 1000L / 30);
-    if (k >= N) tKeys = k % 6 < 3 ? 1 << 5 : 0;                                              // наприкінці — B: програма має завершитись
-    else if (k >= 360) tKeys = k % 12 < 4 ? 1 << 4 : 0;                                      // лише A: меню, «ще раз», постріли
-    else if (k >= 240) tKeys = 0;                                                            // ніхто не грає: чи не ламається програна гра
-    else { if (k % 14 == 0) { static const uint8_t M[] = {1 << 4, 1 << 2, 1 << 3, 1, 2, 1 << 3 | 1 << 4, 1 << 2 | 1 << 4, 0}; held = M[random(8)]; } tKeys = k % 14 < 10 ? held : 0; }
-    ok = call(&r, "update", dt); if (!ok) break;
-    u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); fnt = 1; inkCol = 1; nTb = 0; drawing = true; ok = call(&r, "draw", dt); drawing = false; u8g2.setDrawColor(1); u8g2.setFontMode(1); u8g2.setMaxClipWindow(); if (!ok) break;
-    gFxDraw(dt);
-    if (k == 70 || k == 190) { uint8_t* o = shots + (k == 70 ? 0 : 1024); memcpy(o, u8g2.getBufferPtr(), 1024); for (int i = 0; i < 1024; i++) lit += o[i] != 0; }
-    if (wantExit) { if (k < N) early = k; break; }
-    if (k & 3) continue;                                                                     // показуємо кожен четвертий кадр: перевірка йде швидше за гру
-    int y = 53 + max(0, 6 - k); u8g2.setDrawColor(0); u8g2.drawBox(0, y - 1, 128, 65 - y); u8g2.setDrawColor(1); u8g2.drawRBox(0, y, 128, 11, 2); u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(4, y + 8, (k / 24) & 1 ? "AI is testing the app.." : "AI is testing the app."); u8g2.drawFrame(98, y + 3, 26, 5); u8g2.drawBox(99, y + 4, min(24, 24 * k / N), 3); u8g2.setDrawColor(1); u8g2.sendBuffer();
-    static uint32_t shownT; uint32_t d = millis() - shownT; if (d < 20) delay(20 - d); shownT = millis();                 // 16 секунд гри за ~2,5 с: видно, що перевірка робить
-    if (digitalRead(BTN_B) == LOW) stop = true;
-  }
-  if (ok && !stop) {
-    if (early >= 0) { ok = false; snprintf(r.err, sizeof r.err, "exit() was called without pressing B, %d s after the start", early / 30); }
+static struct { Run r; Rd rd; int k, lit, early; uint8_t held; bool on, ok, stop; uint8_t* shots; } ts; static const int TN = 480;
+static void tstBegin(const char* code, uint8_t* shots) {
+  Run& r = ts.r; memset(&r, 0, sizeof r); strcpy(r.file, "test"); r.allow = 0xFF; r.t0 = millis(); ts.k = ts.lit = 0; ts.early = -1; ts.held = 0; ts.ok = true; ts.stop = false; ts.on = true; ts.shots = shots;
+  nTb = looksN = 0; looks[0] = 0; tKeys = tPrev = 0; tNow = 0; memset(shots, 0, 2048);
+  lua_State* L = r.L = lua_newstate(luaMem, &r); if (!L) { ts.stop = true; return; }
+  ts.rd.f = nullptr; ts.rd.mem = code; ts.rd.left = strlen(code); fnt = 1;
+  arm(&r); lua_pushcfunction(L, setup); lua_pushlightuserdata(L, &ts.rd); ts.ok = finish(&r, lua_pcall(L, 1, 0, 0)); lua_settop(L, 0); if (ts.ok) ts.ok = call(&r, "init");
+  if (ts.ok && !hasFn(&r, "draw")) { ts.ok = false; strcpy(r.err, "there is no function draw()"); }
+}
+static bool tstStep() {                                     // один кадр програми; false — перевірку закінчено
+  Run& r = ts.r; const int k = ts.k; const float dt = 1 / 30.0f; if (!ts.ok || ts.stop || k >= TN + 18) return false;
+  esp_task_wdt_reset(); tPrev = tKeys; tNow = (uint32_t)(k * 1000L / 30);
+  if (k >= TN) tKeys = k % 6 < 3 ? 1 << 5 : 0;                                             // наприкінці — B: програма має завершитись
+  else if (k >= 360) tKeys = k % 12 < 4 ? 1 << 4 : 0;                                      // лише A: меню, «ще раз», постріли
+  else if (k >= 240) tKeys = 0;                                                            // ніхто не грає: чи не ламається програна гра
+  else { if (k % 14 == 0) { static const uint8_t M[] = {1 << 4, 1 << 2, 1 << 3, 1, 2, 1 << 3 | 1 << 4, 1 << 2 | 1 << 4, 0}; ts.held = M[random(8)]; } tKeys = k % 14 < 10 ? ts.held : 0; }
+  if (!(ts.ok = call(&r, "update", dt))) return false;
+  u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setDrawColor(1); fnt = 1; inkCol = 1; nTb = 0; drawing = true; ts.ok = call(&r, "draw", dt); drawing = false; u8g2.setDrawColor(1); u8g2.setFontMode(1); u8g2.setMaxClipWindow(); if (!ts.ok) return false;
+  if (!tQuiet) gFxDraw(dt);
+  if (k == 70 || k == 190) { uint8_t* o = ts.shots + (k == 70 ? 0 : 1024); memcpy(o, u8g2.getBufferPtr(), 1024); for (int i = 0; i < 1024; i++) ts.lit += o[i] != 0; }
+  if (wantExit) { if (k < TN) ts.early = k; return false; }
+  ts.k++; return true;
+}
+static bool tstEnd(char* err, size_t en, char* warn, size_t wn) {
+  Run& r = ts.r; bool ok = ts.ok; err[0] = warn[0] = 0;
+  if (ok && !ts.stop) {
+    if (ts.early >= 0) { ok = false; snprintf(r.err, sizeof r.err, "exit() was called without pressing B, %d s after the start", ts.early / 30); }
     else if (!wantExit) { ok = false; strcpy(r.err, "pressing B does not call exit()"); }
-    else if (!lit) { ok = false; strcpy(r.err, "the screen stays empty"); }
+    else if (!ts.lit) { ok = false; strcpy(r.err, "the screen stays empty"); }
   }
   if (!ok) { strlcpy(err, r.err, en); Serial.printf("[ai] test: %s\n", err); } else if (looksN > 12) strlcpy(warn, looks, wn);
-  lua_close(L); r.L = nullptr; testing = false; tKeys = tPrev = 0; wantExit = false; front = was; gFxClear(); u8g2.setDrawColor(1); u8g2.clearBuffer(); return ok;
+  if (r.L) lua_close(r.L); r.L = nullptr; tKeys = tPrev = 0; ts.on = false; return ok;
+}
+bool luaAppTest(const char* code, char* err, size_t en, uint8_t* shots, char* warn, size_t wn) {      // warn — зауваження до вигляду, програма при цьому робоча
+  luaTestDrop(); Run* was = front; front = &ts.r; testing = true; wantExit = false; gFxClear(); tstBegin(code, shots);
+  while (tstStep()) {
+    const int k = ts.k; if ((k - 1) & 3) continue;                                           // показуємо кожен четвертий кадр: перевірка йде швидше за гру
+    int y = 53 + max(0, 6 - k); u8g2.setDrawColor(0); u8g2.drawBox(0, y - 1, 128, 65 - y); u8g2.setDrawColor(1); u8g2.drawRBox(0, y, 128, 11, 2); u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(4, y + 8, (k / 24) & 1 ? "AI is testing the app.." : "AI is testing the app."); u8g2.drawFrame(98, y + 3, 26, 5); u8g2.drawBox(99, y + 4, min(24, 24 * k / TN), 3); u8g2.setDrawColor(1); u8g2.sendBuffer();
+    static uint32_t shownT; uint32_t d = millis() - shownT; if (d < 20) delay(20 - d); shownT = millis();                 // 16 секунд гри за ~2,5 с: видно, що перевірка робить
+    if (digitalRead(BTN_B) == LOW) ts.stop = true;
+  }
+  const bool ok = tstEnd(err, en, warn, wn);
+  testing = false; wantExit = false; front = was; gFxClear(); u8g2.setDrawColor(1); u8g2.clearBuffer(); return ok;
+}
+// Те саме у фоні, поки людина грає чи гортає меню: кілька кадрів програми за кадр екрана, а сам екран, шрифт і кнопки лишаються чужими.
+// 0 — ще триває, 1 — працює, 2 — помилка (в err)
+void luaTestDrop() { if (!ts.on) return; if (ts.r.L) lua_close(ts.r.L); ts.r.L = nullptr; ts.on = false; tKeys = tPrev = 0; }
+int luaTestQuiet(const char* code, char* err, size_t en, uint8_t* shots, char* warn, size_t wn) {
+  static uint8_t* keep = nullptr; if (!keep) keep = (uint8_t*)bigAlloc(1024); if (!keep) return 1;
+  static bool tExit; memcpy(keep, u8g2.getBufferPtr(), 1024); const u8g2_t st = *u8g2.getU8g2(); Run* const wasF = front; const bool wasE = wantExit; const uint8_t wasFnt = fnt, wasInk = inkCol; const uint32_t t0 = millis();
+  front = &ts.r; testing = tQuiet = true; if (!ts.on) { tExit = false; wantExit = false; tstBegin(code, shots); } else wantExit = tExit;
+  int res = 0; do { if (!tstStep()) { res = tstEnd(err, en, warn, wn) ? 1 : 2; break; } } while (millis() - t0 < 4);
+  tExit = wantExit; testing = tQuiet = false; front = wasF; wantExit = wasE; fnt = wasFnt; inkCol = wasInk; *u8g2.getU8g2() = st; memcpy(u8g2.getBufferPtr(), keep, 1024); return res;
 }
 
 // Малюнок кодом: ті самі функції (box, circle, sprite, text…), але результат — картинка. Якщо в коді є T (0…1), виходить анімація з n кадрів

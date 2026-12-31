@@ -5,7 +5,8 @@ static GameMode prevMode = MODE_MENU;
 static bool entered = false;                  // до першого loop() (BIOS, меню відновлення) — теж false: інакше списки щокадру починали з'являтись заново і лишались порожні
 static GameMode backStack[8];
 static int backTop = 0;
-static int8_t slide = 0; void navSlide(int8_t d) { slide = d; }      // наступний перехід — вертикальний: 2 — новий екран знизу, -2 — згори
+static int8_t slide = 0, way = 0;                 // way — куди йшли: на одному рівні вихід теж виїжджає назад, як усюди
+void navSlide(int8_t d) { slide = d; }      // наступний перехід — вертикальний: 2 — новий екран знизу, -2 — згори
 
 GameMode navParent(GameMode m) {
   switch (m) {
@@ -28,12 +29,12 @@ void navGo(GameMode m) {
   if (m == currentMode) return;
   if (backTop < 8) backStack[backTop++] = currentMode;
   if (m != currentMode) audioHold(0);
-  currentMode = m;
+  currentMode = m; way = 1;
 }
 
 void navBack() {
   GameMode to = backTop > 0 ? backStack[--backTop] : navParent(currentMode);
-  if (to != currentMode) audioHold(0);
+  if (to != currentMode) { audioHold(0); way = -1; }
   currentMode = to;
 }
 
@@ -43,12 +44,12 @@ bool navSettled() { return currentMode == prevMode; }
 // Викликається на початку кожного loop(): помічає вхід у новий режим і запускає перехід
 void navUpdate() {
   entered = false;
-  if (currentMode == prevMode) return;
+  if (currentMode == prevMode) { way = 0; return; }
   int dOld = navDepth(prevMode), dNew = navDepth(currentMode);
   int8_t dir = dNew > dOld ? 1 : dNew < dOld ? -1 : 0;
-  // між пунктами одного рівня (наприклад, із застосунку в застосунок) — розчинення
-  if (slide) u8g2.startTransition(slide, 320); else u8g2.startTransition(dir);
-  slide = 0;
+  // між пунктами одного рівня (із застосунку в застосунок) — куди йшли: далі чи назад
+  if (slide) u8g2.startTransition(slide, 320); else u8g2.startTransition(dir ? dir : way);
+  slide = way = 0;
   if (prevMode == MODE_ARDUBOY) { extern bool invertColors; u8g2.setInvert(invertColors); }     // гра могла лишити екран інвертованим
   uiMenuCancel();    // меню попереднього екрана на новому не доїжджає
   // стек «назад» синхронізуємо зі старим кодом, який змінює currentMode напряму

@@ -12,6 +12,7 @@
 #include "../voltix.h"
 #include "../system/board.h"
 #include "../system/promicro.h"
+#include "../system/abfix.h"
 #include "../system/pics.h"
 #include "../system/library.h"
 #if HAS_ARDUBOY
@@ -243,7 +244,7 @@ static bool loadHex(const char* path) {
     else if (type == 1) end = true;
   }
   f.close();
-  if (any) predecode();
+  if (any) { abFix(flash, 32768); predecode(); }
   return any;
 }
 
@@ -700,7 +701,11 @@ static void runChip() {
       } else { u8g2.clearBuffer(); u8g2.setFontMode(1); drawFlashing(true); u8g2.sendBuffer(); return; }
     } else if (pmWaitFrame(chipFb, 30)) chipFrameT = millis();
     memcpy(u8g2.getBufferPtr(), chipFb, 1024);
-    if (millis() - chipFrameT > 3000) {                   // чип мовчить: не гра або щось із шиною
+    // Багато ігор малюють лише тоді, коли щось змінилось, тож тиша — ще не біда: на екрані лишається останній кадр
+    static uint32_t quietT = 0; static uint8_t taps = 0, wasK = 0; uint8_t kk = 0; for (int i = 0; i < 6; i++) { static const uint8_t P[6] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}; kk |= keyRawDown(P[i]) << i; }
+    if (quietT != chipFrameT) { quietT = chipFrameT; taps = 0; } else if (kk & ~wasK) taps = min(taps + 1, 200); wasK = kk;
+    if (taps >= 6 && millis() - chipFrameT > 6000) { uiToast(pmCanPause() ? "It is stuck. Hold A+B" : "Stuck. Hold A+B: exit", nullptr, 2500); taps = 0; }      // кнопки тиснуть, а гра не відповідає
+    if (blankFrame(chipFb) && millis() - chipFrameT > 4000) {                   // за весь час жодної картинки: не гра або щось із шиною
       u8g2.clearBuffer(); uiHeader("Arduboy");
       u8g2.setFont(UI_FONT); uiCenterStr(32, "No picture from the game"); uiCenterStr(44, "A+B: exit");
     }
