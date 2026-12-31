@@ -30,7 +30,7 @@ def one(seed, secs):
     apps = [n for n in sc._names("launcher.cpp", "APPS") if n != "Tools"]; tools = list(sc._names("tools_app.cpp", "TOOLS")); t = time.time(); n = 0; bad = 0
     while time.time() - t < secs:
         if n % 6 == 0: fill()
-        kind = R.random(); name, steps = ("гра", sc.game(R.randrange(8))) if kind < .15 else (lambda a: (a, sc.other(a)))(R.choice(apps + ["Files"] * 6 + ["Notes", "My apps"] * 2)) if kind < .8 else (lambda a: (a, sc.tool(a)))(R.choice(tools))
+        kind = R.random(); name, steps = ("гра", sc.game(R.choice(sc.ALLGAMES))) if kind < .15 else (lambda a: (a, sc.other(a)))(R.choice(apps + ["Files"] * 6 + ["Notes", "My apps"] * 2)) if kind < .8 else (lambda a: (a, sc.tool(a)))(R.choice(tools))
         log = []
         for s in steps:
             if s[0] == "key": key(s[1], 60, s[2] if len(s) > 2 else 140)

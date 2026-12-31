@@ -47,6 +47,7 @@ const char* inetDoing(InetJob j, uint32_t& ms);         // що саме зар�
 // Довільний запит: IJ_APP — власні програми, IJ_WEB — вбудовані екрани (web_tools.cpp); відповідь до 48 КБ. IJ_SHOP — ігри Arduboy, до 128 КБ
 bool inetFetch(const char* url, InetJob ch = IJ_APP, const char* post = nullptr, size_t n = 0, const char* type = nullptr);   // false — попередній ще йде
 const char* inetBody(InetJob ch = IJ_APP); size_t inetBodyLen(InetJob ch = IJ_APP);
+void inetToFile(const char* path);      // відповідь на наступний запит IJ_WEB лягає просто у файл, шматками: пам'яті під неї не треба
 void inetFree(InetJob ch);             // відповідь прочитано — звільнити пам'ять
 extern volatile uint32_t inetGot, inetSize;      // скільки байтів уже прийшло каналом IJ_SHOP і скільки їх усього (0 — сервер не сказав)
 extern volatile bool inetAbort;        // кинути поточне завантаження цим каналом

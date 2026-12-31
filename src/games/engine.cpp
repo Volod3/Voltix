@@ -1,8 +1,14 @@
 // GameOS — спільний рушій вбудованих ігор (опис — engine.h)
 #include "engine.h"
+#include "../system/mp.h"
 void saveSettings();
 
+// Звук старту один: якщо гра в перший же кадр грає свій — «клац» меню не додається (раніше звучало обидва підряд)
+static bool startSnd = false; static uint16_t startN = 0;
+static void startClick() { startSnd = true; startN = audioAsked(); }
+
 float gDt() {
+  if (startSnd) { startSnd = false; if (audioAsked() == startN) audioEvent(SND_SELECT); }
   static const float MUL[3] = {0.8f, 1.0f, 1.25f};
   return min(uiDt(), 0.05f) * MUL[vs.gameSpeed > 2 ? 1 : vs.gameSpeed];
 }
@@ -70,7 +76,7 @@ GAct gTitle(const char* name, const char* hint, uint32_t best, void (*back)(floa
   if (best) { snprintf(b, sizeof b, "best %lu", (unsigned long)best); u8g2.setDrawColor(0); u8g2.drawBox(63 - u8g2.getStrWidth(b) / 2, 26, u8g2.getStrWidth(b) + 3, 7); u8g2.setDrawColor(1); uiCenterStr(32, b); }
   u8g2.setDrawColor(0); u8g2.drawBox(0, 56, 128, 8); u8g2.setDrawColor(1); uiCenterFit(64, 62, hint, 126);
   gFxDraw(dt); u8g2.sendBuffer();
-  if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); keyConsume(BTN_A); cur = nullptr; gFxClear(); u8g2.startTransition(0, 300); return G_PLAY; }
+  if (keyPressed(BTN_A)) { startClick(); keyConsume(BTN_A); cur = nullptr; gFxClear(); u8g2.startTransition(0, 300); return G_PLAY; }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); cur = nullptr; return G_EXIT; }
   return G_NONE;
 }
@@ -81,6 +87,7 @@ void gPauseOpen() { memcpy(held, u8g2.getBufferPtr(), 1024); pausedNow = true; p
 bool gPaused() { return pausedNow; }
 void gPauseDrop() { if (!pausedNow) return; pausedNow = false; pauseAct = G_NONE; uiMenuCancel(); }
 GAct gPauseRun() {
+  mpKeep();
   static char vol[8]; snprintf(vol, sizeof vol, buzVol ? "%d/5" : "off", buzVol);
   const UiMenuItem M[5] = {{"Resume", nullptr}, {"Sound", vol}, {"Screenshot", nullptr}, {"Restart", nullptr}, {"Exit", nullptr}};
   memcpy(u8g2.getBufferPtr(), held, 1024); u8g2.setFontMode(1);
@@ -120,7 +127,7 @@ GAct gOver(const char* title, uint32_t score, uint32_t best, bool record, const 
     for (int i = 0; i < 9; i++) { int p = (k + i * 1) % (2 * (w + h)); int px, py; if (p < w) { px = x0 + p; py = y0; } else if ((p -= w) < h) { px = x0 + w - 1; py = y0 + p; } else if ((p -= h) < w) { px = x0 + w - 1 - p; py = y0 + h - 1; } else { px = x0; py = y0 + h - 1 - (p - w); } if (py >= 0 && (i & 1)) u8g2.drawPixel(px, py); }
     u8g2.setDrawColor(1); }
   gFxDraw(dt); u8g2.sendBuffer();
-  if (t > 0.6f && keyPressed(BTN_A)) { t0 = 0; keyConsume(BTN_A); audioEvent(SND_SELECT); u8g2.startTransition(0, 300); return G_RESTART; }
+  if (t > 0.6f && keyPressed(BTN_A)) { t0 = 0; keyConsume(BTN_A); startClick(); u8g2.startTransition(0, 300); return G_RESTART; }
   if (t > 0.6f && keyPressed(BTN_B)) { t0 = 0; audioEvent(SND_BACK); u8g2.startTransition(-1); return G_EXIT; }
   return G_NONE;
 }
@@ -128,3 +135,18 @@ GAct gOver(const char* title, uint32_t score, uint32_t best, bool record, const 
 // ── Рекорди ─────────────────────────────────────────────────────────────────
 uint32_t gBestLoad(int a, uint8_t m) { if (EEPROM.read(a) != m) return 0; uint32_t v = 0; for (int i = 0; i < 4; i++) v |= (uint32_t)EEPROM.read(a + 1 + i) << (8 * i); return v; }
 void gBestSave(int a, uint8_t m, uint32_t v) { EEPROM.write(a, m); for (int i = 0; i < 4; i++) EEPROM.write(a + 1 + i, v >> (8 * i)); EEPROM.commit(); }
+
+// ── Збереження ──────────────────────────────────────────────────────────────
+static void savPath(char* p, size_t n, const char* name, const char* ext) { snprintf(p, n, "/games/data/%s.%s", name, ext); }
+static uint32_t savSum(const uint8_t* d, size_t n) { uint32_t h = 2166136261u ^ n; while (n--) h = (h ^ *d++) * 16777619u; return h; }
+bool gLoad(const char* name, void* d, size_t n) {
+  char p[48]; savPath(p, sizeof p, name, "sav"); File f = LittleFS.exists(p) ? LittleFS.open(p, "r") : File(); if (!f || f.size() != n + 4) return false; uint8_t* b = (uint8_t*)malloc(n + 4); if (!b) return false;
+  uint32_t h = 0; const bool ok = f.read(b, n + 4) == n + 4 && (memcpy(&h, b + n, 4), h == savSum(b, n)); if (ok) memcpy(d, b, n); free(b); return ok;
+}
+bool gSave(const char* name, const void* d, size_t n) {      // спершу поруч, потім на місце: вимкнули посеред запису — лишиться старе
+  char p[48], t[48]; savPath(p, sizeof p, name, "sav"); savPath(t, sizeof t, name, "tmp"); LittleFS.mkdir("/games"); LittleFS.mkdir("/games/data"); File f = LittleFS.open(t, "w"); if (!f) return false;
+  const uint32_t h = savSum((const uint8_t*)d, n); bool ok = f.write((const uint8_t*)d, n) == n && f.write((const uint8_t*)&h, 4) == 4; f.close(); if (ok) { LittleFS.remove(p); ok = LittleFS.rename(t, p); } if (!ok) LittleFS.remove(t); return ok;
+}
+float gSin(float a) {
+  static float t[257]; if (t[64] == 0) for (int i = 0; i < 257; i++) t[i] = sinf(i * 6.2831853f / 256); float x = a * 40.743665f; const float f = floorf(x); const int i = (int)f & 255; x -= f; return t[i] + (t[i + 1] - t[i]) * x;
+}

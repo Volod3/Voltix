@@ -2,7 +2,7 @@
 // ──────────────────────────────────────────────────────────────────────────────
 // Клавіатура: стрілки / WASD — хрестовина, Enter / Space / Z — A, Esc / Backspace / X — B;
 //             коли відкрита екранна клавіатура — літери друкуються прямо в поле.
-// Миша:      рух — маленький курсор і стрілки, ліва кнопка — A, права — B, коліщатко — ↑/↓.
+// Миша:      курсор, що вибирає й натискає (pointer.h); в іграх рух — стрілки, ліва кнопка — A, права — B.
 #pragma once
 #include <Arduino.h>
 
@@ -32,7 +32,6 @@ bool airStart(AirCb cb, bool active, uint32_t ms, void (*end)());      // ms = 0
 void airStop();
 void bleCoexSync();              // підігнати режим живлення Wi-Fi під стан Bluetooth
 void bhLoop();                   // у loop(): переводить натискання в кнопки приставки
-void bhDrawCursor();             // курсор миші поверх екрана (з uiOverlay)
 void hidInjectReport(const uint8_t* d, size_t len, uint8_t kind);   // для USB-хоста (Ultra); kind 0x10|n — за описом n
 void hidInjectMap(int n, const uint8_t* map, size_t len);           // опис звітів USB-пристрою (n = 0, 1)
 enum UsbHostState : uint8_t { UH_OFF, UH_WAIT, UH_READY, UH_STRANGE };   // вимкнено · чекаємо пристрій · працює · пристрій є, та він не миша й не клавіатура

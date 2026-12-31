@@ -23,8 +23,9 @@ MpLobbyResult mpLobbyRun(const char* title, bool& isHost);
 void mpSend(const void* data, uint8_t len);
 int  mpRecv(void* buf, int maxLen);   // 0 — нових пакетів немає
 bool mpLinked();                      // суперник на зв'язку
+void mpKeep();                   // гра на паузі: підтримувати зв'язок
 uint32_t mpPingMs();                  // приблизна затримка
 void mpEnd();
 
 // Номери ігор (щоб приставки в різних іграх не плутали пакети)
-enum : uint8_t { MPG_PONG = 1, MPG_SNAKE = 2, MPG_FLAPPY = 3, MPG_TANKS = 4, MPG_USER = 100 };
+enum : uint8_t { MPG_PONG = 1, MPG_SNAKE = 2, MPG_FLAPPY = 3, MPG_TANKS = 4, MPG_BUNKER = 5, MPG_SHAHED = 6, MPG_FISHING = 7, MPG_PARKOUR = 8, MPG_USER = 100 };

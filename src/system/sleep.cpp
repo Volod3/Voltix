@@ -106,13 +106,14 @@ void powerSaveLoop(uint32_t idleMs) {
     uint32_t lim = MIN[vs.autoOff > 4 ? 0 : vs.autoOff] * 60000UL;
     if (lim && bat && idleMs > lim && !audioBusy() && !audioWavPlaying() && !timerRunning() && !arduboyRunning() && netApClients() == 0) powerOff();
   }
-  // понад 200 мА кілька секунд поспіль — персонаж обурюється
-  // Струм згладжений за дві секунди, тож миттєві провали не скидають відлік. Стихло нижче 190 — наступного разу скаже знову;
+  // понад поріг (типово 300 мА) кілька секунд поспіль — персонаж обурюється
+  // Струм згладжений за дві секунди, тож миттєві провали не скидають відлік. Стихло на 10 мА — наступного разу скаже знову;
   // не стихає — нагадає за три хвилини.
   static float hog = 0; static uint32_t hogT = 0, hogSince = 0, calmSince = 0, hogLast = 0; static bool hogArmed = true;
   { const float d = min(1.0f, (now - hogT) / 2000.0f); hogT = now; hog = pi.meter && bat ? hog + (pi.mA - hog) * d : 0; }
-  if (hog > 200) { if (!hogSince) hogSince = uiStamp(); } else if (hog < 195) hogSince = 0;
-  if (hog < 190) { if (!calmSince) calmSince = uiStamp(); if (now - calmSince > 3000) hogArmed = true; } else calmSince = 0;
+  const float lim = HOG_MA[min<int>(vs.hogAt, 6)];
+  if (hog > lim) { if (!hogSince) hogSince = uiStamp(); } else if (hog < lim - 5) hogSince = 0;
+  if (hog < lim - 10) { if (!calmSince) calmSince = uiStamp(); if (now - calmSince > 3000) hogArmed = true; } else calmSince = 0;
   if (vs.hogWarn && hogSince && now - hogSince > 1500 && (!hogLast || now - hogLast > (hogArmed ? 20000u : 180000u))) { hogArmed = false; hogLast = uiStamp(); uiHogShow(hog); }
   // акумулятор сідає: попереджаємо двічі — на 15 і на 5 %
   { static uint8_t told = 100; if (!bat || pi.percent > 20) told = 100; else if (vs.lowBatWarn && pi.percent >= 0 && now > 8000) { const uint8_t lv = pi.percent <= 5 ? 5 : 15; if (pi.percent <= lv && told > lv) { told = lv; char b[40]; snprintf(b, sizeof b, lv == 5 ? "Battery %d%%: charge me now" : "Battery %d%%", pi.percent); audioEvent(SND_NOTIFY); uiNotify(b, ICON_BATTERY, 0xFF2000); } } }

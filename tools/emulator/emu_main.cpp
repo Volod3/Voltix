@@ -196,7 +196,9 @@ void launcherReset(); void toolsReset(); void btReset(); void settingsReset();
 
 extern uint32_t emuSteps; static uint32_t emuSteps_() { return emuSteps; }
 void timerStart(uint32_t ms);
+void bhEmuReport(const uint8_t* d, int len);
 extern "C" {
+void emu_mouse(int b, int dx, int dy, int w) { const uint8_t r[4] = {(uint8_t)b, (uint8_t)(int8_t)dx, (uint8_t)(int8_t)dy, (uint8_t)(int8_t)w}; bhEmuReport(r, 4); }      // звіт мишки
 int emu_start(const char* dir, int rt) {
   if (running) return 0;
   dataDir = dir; realtime = rt;

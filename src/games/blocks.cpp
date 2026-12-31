@@ -2,7 +2,6 @@
 // Поле 10×20 клітин по 3 пікселі. Логіка йде по клітинах, а фігура на екрані доганяє її плавно, тож рух рівний за будь-яких fps.
 // ←/→ — рух, A — повернути, ↓ — швидше, ↑ — скинути, B — пауза.
 #include "engine.h"
-#if HAS_PSRAM
 
 namespace Blocks {
 static const int W = 10, H = 20, C = 3, X0 = 49, Y0 = 2, HS_ADDR = 480; static const uint8_t HS_MAGIC = 0xB7;
@@ -95,4 +94,3 @@ void run() {
 } // namespace Blocks
 void gameBlocksReset() { Blocks::st = Blocks::TITLE; }
 void gameBlocksRun() { Blocks::run(); }
-#endif

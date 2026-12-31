@@ -12,10 +12,10 @@ TOURS = {
     "tour": (sc.H + [("rec", 900)] + [("key", "right"), ("rec", 700)] * 3 + [("key", "a"), ("rec", 500)] + [("key", "down"), ("rec", 260)] * 4
              + [("cut",)] + sc.other("About") + [("rec", 1400), ("key", "right"), ("rec", 1500), ("key", "a"), ("rec", 1800)]
              + [("cut",), ("set", "wifi", 1), ("wait", 2200)] + sc.web("Space station") + [("wait", 1400), ("rec", 1500)]),
-    "games": (sc.game(1) + [("wait", 300), ("key", "a"), ("wait", 900), ("rec", 1200), ("key", "down"), ("rec", 900), ("key", "right"), ("rec", 900)]
-              + [("cut",)] + sc.game(3) + [("key", "a"), ("wait", 1500)] + sum([[("key", "a"), ("rec", 160), ("key", "left" if i % 3 else "right"), ("rec", 160)] for i in range(9)], [])
-              + [("cut",)] + sc.game(4) + [("key", "a"), ("wait", 900), ("key", "a"), ("rec", 3200)]
-              + [("cut",)] + sc.game(7) + [("wait", 500), ("key", "a"), ("wait", 900), ("rec", 900), ("key", "right"), ("rec", 500), ("key", "a"), ("rec", 1800)]),
+    "games": (sc.game("Snake") + [("wait", 300), ("key", "a"), ("wait", 900), ("rec", 1200), ("key", "down"), ("rec", 900), ("key", "right"), ("rec", 900)]
+              + [("cut",)] + sc.game("Invaders") + [("key", "a"), ("wait", 1500)] + sum([[("key", "a"), ("rec", 160), ("key", "left" if i % 3 else "right"), ("rec", 160)] for i in range(9)], [])
+              + [("cut",)] + sc.game("Arkanoid") + [("key", "a"), ("wait", 900), ("key", "a"), ("rec", 3200)]
+              + [("cut",)] + sc.game("Tanks") + [("wait", 500), ("key", "a"), ("wait", 900), ("rec", 900), ("key", "right"), ("rec", 500), ("key", "a"), ("rec", 1800)]),
     "boot": [("rec", 4600)],
     "terminal": [("file", "/apps/%s.vap" % n, open(os.path.join(HERE, "../../apps/%s.vap" % n), encoding="utf-8").read()) for n in ("Hello", "Cube", "Dodge")] + sc.other("Terminal") + [("rec", 1300)]
                 + sum([[("key", "a"), ("wait", 250), ("say", c), ("rec", ms)] for c, ms in (("ls -l /apps", 1300), ("ls /apps | grep C", 1200), ("lua print(2^10)", 1100), ("cat /ai/groq.key", 1400), ("cowsay privit", 1800), ("cmatrix", 2200))], []),
@@ -25,9 +25,9 @@ TOURS = {
     "aidraw": [("set", "wifi", 1), ("wait", 2200)] + sc.other("AI chat") + [("rec", 500), ("key", "a"), ("wait", 300), ("say", "draw a cat"), ("rec", 14500), ("key", "b"), ("wait", 700), ("key", "a"), ("wait", 300), ("say", "melody please"), ("rec", 7500)],
     "cube": [("file", "/apps/Cube.vap", open(os.path.join(HERE, "../../apps/Cube.vap"), encoding="utf-8").read())] + sc.other("My apps") + [("key", "a"), ("wait", 500), ("rec", 2500), ("key", "a"), ("rec", 2500)],
     "about": [("set", "wifi", 1), ("wait", 2200)] + sc.other("About") + [("rec", 1700), ("key", "right"), ("rec", 1900), ("key", "a"), ("rec", 900), ("key", "right"), ("wait", 200), ("key", "right"), ("rec", 1500), ("key", "right"), ("rec", 2000), ("key", "right"), ("rec", 2400), ("key", "right"), ("rec", 8200)],
-    "library": [("set", "wifi", 1), ("wait", 2200)] + sc.game(0) + [("rec", 2600)] + [("key", "right"), ("rec", 1500)] * 3 + [("key", "a"), ("rec", 2300), ("key", "a"), ("rec", 3600), ("key", "b"), ("rec", 700), ("key", "down"), ("rec", 1900), ("key", "right"), ("rec", 1300)],
+    "library": [("set", "wifi", 1), ("wait", 2200)] + sc.game("Arduboy") + [("rec", 2600)] + [("key", "right"), ("rec", 1500)] * 3 + [("key", "a"), ("rec", 2300), ("key", "a"), ("rec", 3600), ("key", "b"), ("rec", 700), ("key", "down"), ("rec", 1900), ("key", "right"), ("rec", 1300)],
     "savers": sum([[("set", "saver", k), ("set", "ss", 1), ("wait", 5200 if k == 2 else 1500), ("rec", 2600), ("cut",)] for k in (2, 3, 6, 4)], []),
-    "mygames": [("file", "/games/%s.vap" % n, open(os.path.join(HERE, "../../games/%s.vap" % n), encoding="utf-8").read()) for n in ("Cave", "Moon lander", "Night road")] + sc.game(0)[:0] + sc.H + [("key", "a"), ("wait", 300), ("key", "down"), ("rec", 400), ("key", "a"), ("rec", 700)]
+    "mygames": [("file", "/games/%s.vap" % n, open(os.path.join(HERE, "../../games/%s.vap" % n), encoding="utf-8").read()) for n in ("Cave", "Moon lander", "Night road")] + sc.game("Arduboy")[:0] + sc.H + [("key", "a"), ("wait", 300), ("key", "down"), ("rec", 400), ("key", "a"), ("rec", 700)]
                + sum([[("key", "a"), ("rec", 600), ("key", "a")] + [("rec", 300), ("key", b)] * 7 + [("rec", 300), ("cut",), ("key", "b"), ("wait", 500), ("key", "down"), ("wait", 300)] for b in ("a", "a", "right")], []),
     "music": [("file", "/music/Ode to Joy.rtttl", ODE)] + sc.other("Music") + [("key", "down"), ("rec", 900), ("key", "a"), ("rec", 5000)],
 }

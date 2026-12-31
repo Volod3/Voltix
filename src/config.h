@@ -27,7 +27,6 @@
 #define CFG_GAME_PONG     1
 #define CFG_GAME_SPACE    1
 #define CFG_GAME_ARKANOID 1
-#define CFG_GAME_HOPPER   1
 #define CFG_GAME_FLAPPY   1
 // ── Програми ─────────────────────────────────────────────────
 #define CFG_APP_CALCULATOR 1

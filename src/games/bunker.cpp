@@ -3,8 +3,10 @@
 // Стіни — кидання променів із текстурами, підлога — плитка в перспективі, вороги — тривимірні фігури з куль та циліндрів:
 // вони повертаються, крокують і розсипаються, а не просто збільшуються, як картинка. Тіні — візерунок Баєра 4×4.
 // ↑/↓ — іти, ←/→ — повертати, A — вогонь; утримувати B: ←/→ — боком, ↑ — інша зброя, ↓ — кругом, і видно карту; торкнути B — пауза.
+// Дуель (←/→ на заставці): двоє в одному лабіринті по радіо, до семи перемог. Влучання рахує той, хто стріляв.
 // Поверх: знайти ключ (з другого поверху), відчинити замкнені двері, стати в портал. Кожен четвертий поверх — бос.
 #include "engine.h"
+#include "../system/mp.h"
 
 namespace Bunker {
 static const int MW = 30, MH = 23, VH = 55, NE = 26, NI = 30, NB = 14, ND = 28, TX = 32, HS_ADDR = 490; static const uint8_t HS_MAGIC = 0xB3;
@@ -19,7 +21,11 @@ struct World { uint8_t map[MH][MW], dist[MH][MW], q[MH * MW][2]; uint16_t tex[5]
 static World* w = nullptr;                                    // лише поки грають
 static float px, py, pa, vx, vy, va, bob, hurt, flash, recoil, cool, faceT, fieldT, cardT, downT, playT; static int hp, shells, bullets, gun, nD, level, kills, total; static bool has[3], key, boss, bOnly;
 static uint32_t score, best; static bool bestOk = false, record;
-enum St : uint8_t { TITLE, CARD, PLAY, DYING, OVER } static st = TITLE;
+enum St : uint8_t { TITLE, CARD, PLAY, DYING, OVER, LOBBY, WAIT } static st = TITLE;
+// ── Дуель ────────────────────────────────────────────────────────────────────
+struct Pk { uint8_t match, st, gun, deaths, fires, shield; int8_t hp; uint8_t pad; uint16_t seed, dealt; int16_t x, y, a; uint32_t taken; };      // усе — «скільки всього», тож загублений пакет нічого не псує
+static bool duel = false, host = false, duelSel = false, youOk = false; static Pk you; static uint8_t match = 0, deaths, fires, seenFires; static uint16_t seed16, dealt, seenDealt; static float backT[NI], shield, netT; static uint8_t rooms[12][2], nRooms = 0; static const int WINS = 7;
+static uint32_t rs = 0; static int R(int n) { if (!duel) return random(n); if (n <= 0) return 0; rs = rs * 1664525u + 1013904223u; return (int)((rs >> 12) % (uint32_t)n); } static int R(int a, int b) { return a + R(b - a); }      // у дуелі рівень залежить лише від числа, яке вигадав хазяїн
 
 static float rnd(float a, float b) { return a + (b - a) * (random(1000) / 1000.0f); }
 static float wrap(float a) { while (a > 3.14159f) a -= 6.28318f; while (a < -3.14159f) a += 6.28318f; return a; }
@@ -56,33 +62,36 @@ static void field(int sx, int sy) {                            // відстан
   while (h < t) { const int x = w->q[h][0], y = w->q[h++][1]; for (int k = 0; k < 4; k++) { const int a = x + (k == 0) - (k == 1), b = y + (k == 2) - (k == 3); if (solid(a, b) || w->dist[b][a] != 255 || w->map[b][a] == 9 || w->dist[y][x] > 250) continue; w->dist[b][a] = w->dist[y][x] + 1; w->q[t][0] = a; w->q[t++][1] = b; } }
 }
 static void build() {
-  const int gx = level < 2 ? 3 : 4, gy = level < 4 ? 2 : 3, n = gx * gy; memset(w->map, 1, sizeof w->map); memset(w->seen, 0, sizeof w->seen); memset(w->e, 0, sizeof w->e); memset(w->it, 0, sizeof w->it); memset(w->b, 0, sizeof w->b); nD = total = kills = 0; key = false; boss = level % 4 == 0;
+  const int gx = level < 2 ? 3 : 4, gy = level < 4 ? 2 : 3, n = gx * gy; memset(w->map, 1, sizeof w->map); memset(w->seen, 0, sizeof w->seen); memset(w->e, 0, sizeof w->e); memset(w->it, 0, sizeof w->it); memset(w->b, 0, sizeof w->b); nD = total = kills = 0; key = false; boss = !duel && level % 4 == 0; if (duel) rs = seed16 * 2654435761u + 77;
   uint8_t x0[12], x1[12], y0[12], y1[12], par[12], dep[12], deg[12] = {0}; bool in[12] = {false};
-  for (int i = 0; i < n; i++) { const int cx = 4 + i % gx * 7, cy = 4 + i / gx * 7; x0[i] = cx - random(1, 3); x1[i] = cx + random(1, 4); y0[i] = cy - random(1, 3); y1[i] = cy + random(1, 4); for (int y = y0[i]; y <= y1[i]; y++) for (int x = x0[i]; x <= x1[i]; x++) w->map[y][x] = 0; }
-  const int first = random(n); in[first] = true; par[first] = first; dep[first] = 0;
+  for (int i = 0; i < n; i++) { const int cx = 4 + i % gx * 7, cy = 4 + i / gx * 7; x0[i] = cx - R(1, 3); x1[i] = cx + R(1, 4); y0[i] = cy - R(1, 3); y1[i] = cy + R(1, 4); for (int y = y0[i]; y <= y1[i]; y++) for (int x = x0[i]; x <= x1[i]; x++) w->map[y][x] = 0; }
+  const int first = R(n); in[first] = true; par[first] = first; dep[first] = 0;
   static uint8_t ea[24], eb[24]; int ne = 0;                   // випадкове дерево
-  for (int left = n - 1, guard = 0; left && guard < 4000; guard++) { const int i = random(n), k = random(4), c = i % gx + (k == 0) - (k == 1), r = i / gx + (k == 2) - (k == 3); if (!in[i] || c < 0 || r < 0 || c >= gx || r >= gy) continue; const int j = r * gx + c; if (in[j]) continue; in[j] = true; par[j] = i; dep[j] = dep[i] + 1; deg[i]++; deg[j]++; ea[ne] = i; eb[ne++] = j; left--; }
+  for (int left = n - 1, guard = 0; left && guard < 4000; guard++) { const int i = R(n), k = R(4), c = i % gx + (k == 0) - (k == 1), r = i / gx + (k == 2) - (k == 3); if (!in[i] || c < 0 || r < 0 || c >= gx || r >= gy) continue; const int j = r * gx + c; if (in[j]) continue; in[j] = true; par[j] = i; dep[j] = dep[i] + 1; deg[i]++; deg[j]++; ea[ne] = i; eb[ne++] = j; left--; }
   int last = first; for (int i = 0; i < n; i++) if (dep[i] > dep[last]) last = i;                  // портал — найдалі від входу; ця кімната має лише одні двері
   int kr = first; { int bestK = -1; for (int i = 0; i < n; i++) if (i != last && i != first) { const int s = (deg[i] == 1) * 10 + dep[i]; if (s > bestK) { bestK = s; kr = i; } } }
-  for (int k = 0; k < 3; k++) { const int i = random(n), j = random(2) ? i + 1 : i + gx; if (j >= n || i == last || j == last || (j == i + 1 && j % gx == 0) || par[i] == j || par[j] == i || ne >= 20) continue; bool dup = false; for (int q = 0; q < ne; q++) dup |= ea[q] == i && eb[q] == j; if (!dup) { ea[ne] = i; eb[ne++] = j; } }
+  for (int k = 0; k < 3; k++) { const int i = R(n), j = R(2) ? i + 1 : i + gx; if (j >= n || i == last || j == last || (j == i + 1 && j % gx == 0) || par[i] == j || par[j] == i || ne >= 20) continue; bool dup = false; for (int q = 0; q < ne; q++) dup |= ea[q] == i && eb[q] == j; if (!dup) { ea[ne] = i; eb[ne++] = j; } }
   for (int q = 0; q < ne; q++) {
-    int a = ea[q], b = eb[q]; const bool lock = level > 1 && (a == last || b == last); if (a > b) { const int t = a; a = b; b = t; } const bool hz = b == a + 1; const int cx = 4 + a % gx * 7, cy = 4 + a / gx * 7;
+    int a = ea[q], b = eb[q]; const bool lock = !duel && level > 1 && (a == last || b == last); if (a > b) { const int t = a; a = b; b = t; } const bool hz = b == a + 1; const int cx = 4 + a % gx * 7, cy = 4 + a / gx * 7;
     int from = hz ? x1[a] + 1 : y1[a] + 1, to = hz ? x0[b] - 1 : y0[b] - 1; for (int c = from; c <= to; c++) w->map[hz ? cy : c][hz ? c : cx] = 0;
-    const int at = random(2) && !lock ? to : lock ? (b == last ? to : from) : from; if (nD < ND) { const int dx = hz ? at : cx, dy = hz ? cy : at; w->map[dy][dx] = lock ? 9 : 8; w->d[nD++] = {(uint8_t)dx, (uint8_t)dy, 0, 0}; }
+    const int at = R(2) && !lock ? to : lock ? (b == last ? to : from) : from; if (nD < ND) { const int dx = hz ? at : cx, dy = hz ? cy : at; w->map[dy][dx] = lock ? 9 : 8; w->d[nD++] = {(uint8_t)dx, (uint8_t)dy, 0, 0}; }
   }
   for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) if (w->map[y][x] == 1) w->map[y][x] = 1 + ((x / 7) * 3 + (y / 7) * 5 + level) % 4;      // у кожної частини поверху свої стіни
-  for (int i = 0; i < n; i++) if (i != first && x1[i] - x0[i] > 3 && y1[i] - y0[i] > 3 && random(3)) { w->map[y0[i] + 1][x0[i] + 1] = w->map[y1[i] - 1][x1[i] - 1] = 2; if (random(2)) w->map[y0[i] + 1][x1[i] - 1] = w->map[y1[i] - 1][x0[i] + 1] = 2; }      // колони
+  for (int i = 0; i < n; i++) if (i != first && x1[i] - x0[i] > 3 && y1[i] - y0[i] > 3 && R(3)) { w->map[y0[i] + 1][x0[i] + 1] = w->map[y1[i] - 1][x1[i] - 1] = 2; if (R(2)) w->map[y0[i] + 1][x1[i] - 1] = w->map[y1[i] - 1][x0[i] + 1] = 2; }      // колони
   px = 4.5f + first % gx * 7; py = 4.5f + first / gx * 7; vx = vy = va = 0; pa = 0;
   for (int q = 0; q < ne; q++) if (ea[q] == first || eb[q] == first) { const int o = ea[q] == first ? eb[q] : ea[q]; pa = atan2f(o / gx - first / gx, o % gx - first % gx); break; }      // дивимось на двері
-  item(4.5f + last % gx * 7, 4.5f + last / gx * 7, K_PORTAL); if (level > 1) item(4.5f + kr % gx * 7, 4.5f + kr / gx * 7, K_KEY);
-  auto spot = [&](int i, float& x, float& y) { for (int t = 0; t < 40; t++) { x = random(x0[i], x1[i] + 1) + 0.5f; y = random(y0[i], y1[i] + 1) + 0.5f; if (solid((int)x, (int)y)) continue; bool busy = false; for (auto& e : w->e) busy |= e.on && fabsf(e.x - x) + fabsf(e.y - y) < 0.8f; for (auto& t2 : w->it) busy |= t2.on && fabsf(t2.x - x) + fabsf(t2.y - y) < 0.8f; if (!busy) return true; } return false; };
+  nRooms = n; for (int i = 0; i < n; i++) { rooms[i][0] = 4 + i % gx * 7; rooms[i][1] = 4 + i / gx * 7; }
+  if (!duel) item(4.5f + last % gx * 7, 4.5f + last / gx * 7, K_PORTAL); if (!duel && level > 1) item(4.5f + kr % gx * 7, 4.5f + kr / gx * 7, K_KEY);
+  auto spot = [&](int i, float& x, float& y) { for (int t = 0; t < 40; t++) { x = R(x0[i], x1[i] + 1) + 0.5f; y = R(y0[i], y1[i] + 1) + 0.5f; if (solid((int)x, (int)y)) continue; bool busy = false; for (auto& e : w->e) busy |= e.on && fabsf(e.x - x) + fabsf(e.y - y) < 0.8f; for (auto& t2 : w->it) busy |= t2.on && fabsf(t2.x - x) + fabsf(t2.y - y) < 0.8f; if (!busy) return true; } return false; };
   float x, y;
-  for (int i = 0; i < n; i++) if (i != first) {
-    int m = 1 + random(1 + min(3, (level + 1) / 2)); if (i == last && boss) { m = 1; if (spot(i, x, y)) enemy(x, y, K_BOSS); }
-    for (; m > 0 && total < NE - 1; m--) if (spot(i, x, y)) { const int r = random(100); enemy(x, y, level > 2 && r < 14 + level * 3 ? K_EYE : r < 25 + level * 8 ? K_IMP : K_GRUNT); }
-    if (random(100) < 45 && spot(i, x, y)) item(x, y, K_MED); if (random(100) < 60 && spot(i, x, y)) item(x, y, has[2] && random(2) ? K_BUL : K_SHELL); if (random(100) < 35 && spot(i, x, y)) item(x, y, K_BARREL);
+  if (duel) for (int i = 0; i < n; i++) { if (spot(i, x, y)) item(x, y, i % 3 == 0 ? K_GUN : i % 3 == 1 ? K_MED : K_CHAIN); if (spot(i, x, y)) item(x, y, R(3) ? K_SHELL : K_MED); if (R(2) && spot(i, x, y)) item(x, y, K_BARREL); if (R(2) && spot(i, x, y)) item(x, y, K_BUL); }
+  else for (int i = 0; i < n; i++) if (i != first) {
+    int m = 1 + R(1 + min(3, (level + 1) / 2)); if (i == last && boss) { m = 1; if (spot(i, x, y)) enemy(x, y, K_BOSS); }
+    for (; m > 0 && total < NE - 1; m--) if (spot(i, x, y)) { const int r = R(100); enemy(x, y, level > 2 && r < 14 + level * 3 ? K_EYE : r < 25 + level * 8 ? K_IMP : K_GRUNT); }
+    if (R(100) < 45 && spot(i, x, y)) item(x, y, K_MED); if (R(100) < 60 && spot(i, x, y)) item(x, y, has[2] && R(2) ? K_BUL : K_SHELL); if (R(100) < 35 && spot(i, x, y)) item(x, y, K_BARREL);
   }
-  if (level > 1 && !has[1] && spot(kr, x, y)) item(x, y, K_GUN); if (level > 3 && !has[2] && spot(kr, x, y)) item(x, y, K_CHAIN);
+  if (!duel && level > 1 && !has[1] && spot(kr, x, y)) item(x, y, K_GUN); if (!duel && level > 3 && !has[2] && spot(kr, x, y)) item(x, y, K_CHAIN);
+  if (duel && !host) { px = 4.5f + last % gx * 7; py = 4.5f + last / gx * 7; }
   field((int)px, (int)py); fieldT = 0; playT = 0;
 #if defined(GAMEOS_EMU)
   if (const char* s = getenv("BUNKER_SHOW")) { memset(w->map, 1, sizeof w->map); for (int y = 8; y < 15; y++) for (int x = 3; x < 14; x++) w->map[y][x] = 0; px = 4.5f; py = 11.5f; pa = 0; memset(w->e, 0, sizeof w->e); memset(w->it, 0, sizeof w->it); int i = 0; for (const char* c = s; *c; c++, i++) if (*c != ' ') { const float X = 6.1f + (i / 3) * 1.2f, Y = 10.6f + (i % 3) * 0.9f; if (*c < '4') enemy(X, Y, *c - '0'); else item(X, Y, *c - '0'); } for (auto& e : w->e) e.s = PAIN, e.t = -99, e.a = 3.14f; }
@@ -167,7 +176,7 @@ static void things() {                                        // усе, що н
   for (int i = 1; i < n; i++) { const R t = r[i]; int j = i; while (j && r[j - 1].d < t.d) { r[j] = r[j - 1]; j--; } r[j] = t; }
   for (int i = 0; i < n; i++) {
     const float s = F / r[i].d, fy = hz + s * EYE, f = min(1.15f, 0.25f + light(r[i].d));
-    if (!r[i].t) { const En& e = w->e[r[i].i]; const float rel = wrap(e.a - atan2f(py - e.y, px - e.x)); model(e.k, r[i].sx, fy, s, rel, r[i].d, f, e.walk, e.s == AIM ? min(1.0f, e.t * 4) : 0, e.s == DEAD ? min(1.0f, e.t * 2.2f) : 0, e.s == PAIN && e.t >= 0 && e.t < 0.07f); }
+    if (!r[i].t) { const En& e = w->e[r[i].i]; const float rel = wrap(e.a - atan2f(py - e.y, px - e.x)); model(e.k, r[i].sx, fy, s, rel, r[i].d, f, e.walk, e.s == AIM ? min(1.0f, e.t * 4) : 0, e.s == DEAD ? min(1.0f, e.t * 2.2f) : 0, (e.s == PAIN && e.t >= 0 && e.t < 0.07f) || (duel && you.shield)); }
     else if (r[i].t == 1) { const It& t = w->it[r[i].i]; const bool fl = t.k == K_KEY; model(t.k, r[i].sx, fy - (fl ? (sinf(now * 0.004f) * 4 + 5) * s / 100 : 0), s, 0, r[i].d, max(f, 0.6f), 0, 0, 0, false); }
     else { const float p = 1 + 0.25f * sinf(now * 0.03f + i); model(K_FIRE, r[i].sx, hz + s * 0.02f, s * p, 0, r[i].d, 1, 0, 0, 0, false); }
   }
@@ -190,22 +199,24 @@ static void face(int x, int y) {                              // настрій 
 static void hud() {
   char b[12]; u8g2.setDrawColor(0); u8g2.drawBox(0, VH - 1, 128, 10); u8g2.setDrawColor(1); u8g2.drawHLine(0, VH - 1, 128); u8g2.setFont(u8g2_font_4x6_tf);
   static float sh = 100; sh += (hp - sh) * min(1.0f, uiDt() * 8); static const uint8_t HEART[] = {0x0A, 0x1F, 0x1F, 0x0E, 0x04}; if (hp > 25 || (millis() >> 7 & 1)) u8g2.drawXBM(1, 57, 5, 5, HEART); u8g2.drawFrame(8, 57, 32, 5); if (hp > 0) u8g2.drawBox(8, 57, constrain((int)(sh * 0.32f + 0.5f), 1, 32), 5);
-  snprintf(b, sizeof b, "F%d", level); u8g2.drawStr(43, 62, b); face(58, 55); if (key) { u8g2.drawCircle(76, 59, 2); u8g2.drawHLine(78, 59, 6); u8g2.drawVLine(83, 59, 2); u8g2.drawVLine(81, 59, 2); }
+  if (duel) snprintf(b, sizeof b, "%d:%d", you.deaths, deaths); else snprintf(b, sizeof b, "F%d", level); u8g2.drawStr(43, 62, b); face(58, 55); if (key) { u8g2.drawCircle(76, 59, 2); u8g2.drawHLine(78, 59, 6); u8g2.drawVLine(83, 59, 2); u8g2.drawVLine(81, 59, 2); }
   if (gun) snprintf(b, sizeof b, "%s %d", gun == 1 ? "SHOT" : "GUN", gun == 1 ? shells : bullets); else strcpy(b, "PISTOL"); u8g2.drawStr(127 - u8g2.getStrWidth(b), 62, b);
 }
 static void minimap() {
   const int X = 128 - MW * 2 - 2, Y = 2; u8g2.setDrawColor(0); u8g2.drawBox(X - 2, Y - 1, MW * 2 + 3, MH * 2 + 2); u8g2.setDrawColor(1); u8g2.drawFrame(X - 2, Y - 1, MW * 2 + 3, MH * 2 + 2);
   for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) if (w->seen[y][x] && w->map[y][x]) { if (w->map[y][x] < 8) u8g2.drawBox(X + x * 2, Y + y * 2, 2, 2); else if (w->map[y][x] == 9) { if (millis() >> 8 & 1) u8g2.drawBox(X + x * 2, Y + y * 2, 2, 2); } else u8g2.drawPixel(X + x * 2, Y + y * 2); }
   for (auto& i : w->it) if (i.on && (i.k == K_PORTAL || i.k == K_KEY) && w->seen[(int)i.y][(int)i.x] && (millis() >> 7 & 3)) u8g2.drawFrame(X + (int)(i.x * 2) - 1, Y + (int)(i.y * 2) - 1, 3, 3);
+  if (duel && youOk) { const int ex = X + (int)(w->e[0].x * 2), ey = Y + (int)(w->e[0].y * 2); u8g2.drawFrame(ex - 2, ey - 2, 5, 5); }      // у дуелі карта показує й суперника
   const int mx = X + (int)(px * 2), my = Y + (int)(py * 2); u8g2.drawBox(mx - 1, my - 1, 3, 3); u8g2.drawLine(mx, my, mx + (int)roundf(cosf(pa) * 5), my + (int)roundf(sinf(pa) * 5));
 }
 
 // ── Бій ──────────────────────────────────────────────────────────────────────
 static bool sees(float x, float y) { const float dx = px - x, dy = py - y, d = sqrtf(dx * dx + dy * dy); const int n = (int)(d * 6) + 1; for (int i = 1; i < n; i++) { const int cx = (int)(x + dx * i / n), cy = (int)(y + dy * i / n); if (solid(cx, cy)) return false; if (w->map[cy][cx] >= 8 && w->d[max(0, doorAt(cx, cy))].open < 0.6f) return false; } return true; }
-static void damage(int n) { if (hp <= 0) return; hp -= n; hurt = 1; faceT = 0.5f; gShake(1.5f + n * 0.1f); vibroGame(20 + n); audioTone(150, 40); audioTone(110, 50); ledFlash(255, 0, 0, 160); if (hp <= 0) { hp = 0; st = DYING; downT = 0; if (score > best) { best = score; record = true; gBestSave(HS_ADDR, HS_MAGIC, best); } audioTone(330, 90); audioTone(220, 110); audioTone(110, 240); } }
+static void damage(int n) { if (hp <= 0) return; hp -= n; hurt = 1; faceT = 0.5f; gShake(1.5f + n * 0.1f); vibroGame(20 + n); audioTone(150, 40); audioTone(110, 50); ledFlash(255, 0, 0, 160); if (hp <= 0) { hp = 0; st = DYING; downT = 0; if (duel) deaths++; else if (score > best) { best = score; record = true; gBestSave(HS_ADDR, HS_MAGIC, best); } audioTone(330, 90); audioTone(220, 110); audioTone(110, 240); } }
 static void boom(float x, float y);
 static void hit(En& e, int n) {
-  if (e.s == DEAD) return; e.hp -= n; float sx, d; const bool v = project(e.x, e.y, sx, d); if (v) gBurst(sx, VH / 2.0f + 2, min(12, 3 + n / 5), 45, 0.3f);
+  if (e.s == DEAD) return; if (duel) { if (you.shield) return; dealt += n; } else e.hp -= n; float sx, d; const bool v = project(e.x, e.y, sx, d); if (v) gBurst(sx, VH / 2.0f + 2, min(12, 3 + n / 5), 45, 0.3f);
+  if (duel) { e.s = PAIN; e.t = 0; audioTone(260, 20); audioTone(520, 15); return; }
   if (e.hp <= 0) {
     static const uint16_t PT[4] = {50, 100, 150, 1500}; e.s = DEAD; e.t = 0; kills++; score += PT[e.k]; char b[8]; snprintf(b, sizeof b, "+%d", PT[e.k]); if (v) { gPop(sx, 16, b); gBurst(sx, VH / 2.0f, 16, 60, 0.5f); } audioTone(200, 30); audioTone(120, 60); ledFlash(255, 90, 0, 140);
     if (e.k == K_BOSS) { gShake(6); boss = false; for (int i = 0; i < 6; i++) audioTone(500 - i * 70, 50); item(e.x, e.y, K_MED); } else if (random(100) < 45) item(e.x, e.y, random(3) ? (has[2] && random(2) ? K_BUL : K_SHELL) : K_MED);
@@ -214,17 +225,17 @@ static void hit(En& e, int n) {
 static void boom(float x, float y) {
   float sx, d; if (project(x, y, sx, d)) gBurst(sx, 30, 30, 90, 0.6f); gShake(4); flash = 1; for (int i = 0; i < 4; i++) audioTone(140 - i * 25, 40); ledFlash(255, 120, 0, 220);
   for (auto& e : w->e) if (e.on && e.s != DEAD && hypotf(e.x - x, e.y - y) < 1.9f) hit(e, 70); if (hypotf(px - x, py - y) < 1.6f) damage(18);
-  for (auto& i : w->it) if (i.on && i.k == K_BARREL && hypotf(i.x - x, i.y - y) < 1.6f) { i.on = false; const float bx = i.x, by = i.y; boom(bx, by); }
+  for (auto& i : w->it) if (i.on && i.k == K_BARREL && hypotf(i.x - x, i.y - y) < 1.6f) { i.on = false; if (duel) backT[&i - w->it] = 25; const float bx = i.x, by = i.y; boom(bx, by); }
 }
 static void fire(float off, int dmg) {                        // промінь у напрямку прицілу: найближчий ворог або бочка на ньому
   const int c = constrain((int)(63.5f + off), 0, 127); float bd = 99; En* be = nullptr; It* bi = nullptr; float sx, d;
   for (auto& e : w->e) if (e.on && e.s != DEAD && project(e.x, e.y, sx, d) && d < bd && d < w->zb[c] + 0.2f && fabsf(sx - 63.5f - off) < (e.k == K_BOSS ? 0.34f : 0.24f) * F / d + 2) { bd = d; be = &e; }
   for (auto& i : w->it) if (i.on && i.k == K_BARREL && project(i.x, i.y, sx, d) && d < bd && d < w->zb[c] && fabsf(sx - 63.5f - off) < 0.13f * F / d + 1) { bd = d; bi = &i; be = nullptr; }
-  if (be) hit(*be, dmg); else if (bi) { bi->on = false; const float x = bi->x, y = bi->y; boom(x, y); }
+  if (be) hit(*be, dmg); else if (bi) { bi->on = false; if (duel) backT[bi - w->it] = 25; const float x = bi->x, y = bi->y; boom(x, y); }
 }
 static void shoot() {
   if (cool > 0) return; if (gun == 1 && !shells) { gun = has[2] && bullets ? 2 : 0; return; } if (gun == 2 && !bullets) { gun = has[1] && shells ? 1 : 0; return; }
-  flash = 1; recoil = 1; for (auto& e : w->e) if (e.on && e.s == IDLE && w->dist[(int)e.y][(int)e.x] < 9) e.s = CHASE;      // постріл чують поруч
+  flash = 1; recoil = 1; fires++; if (!duel) for (auto& e : w->e) if (e.on && e.s == IDLE && w->dist[(int)e.y][(int)e.x] < 9) e.s = CHASE;      // постріл чують поруч
   if (gun == 0) { cool = 0.32f; audioTone(900, 12); audioTone(320, 25); fire(rnd(-1, 1), 16 + random(6)); }
   else if (gun == 1) { cool = 0.85f; shells--; gShake(2.5f); vibroGame(25); audioTone(500, 15); audioTone(160, 60); for (int i = -3; i <= 3; i++) fire(i * 3.0f + rnd(-1.5f, 1.5f), 13); }
   else { cool = 0.1f; bullets--; audioTone(700 + random(80), 10); audioTone(260, 14); fire(rnd(-3, 3), 11 + random(5)); }
@@ -259,13 +270,14 @@ static void pickup() {
       case K_PORTAL: { static uint32_t told; if (boss) { if (millis() - told > 2500) { told = millis(); gPop(64, 24, "BOSS!"); audioEvent(SND_ERROR); } continue; } score += 200 + max(0, 180 - (int)playT) * 2 + (kills >= total ? 300 : 0); st = CARD; cardT = 0; audioTone(520, 60); audioTone(660, 60); audioTone(880, 60); audioTone(1050, 120); ledFlash(0, 160, 255, 400); return; }
       default: continue;
     }
-    i.on = false; if (t) gPop(64, 30, t); audioTone(880, 25); audioTone(1320, 40); ledFlash(0, 255, 90, 120);
+    i.on = false; if (duel) backT[&i - w->it] = i.k == K_GUN || i.k == K_CHAIN ? 20 : 12; if (t) gPop(64, 30, t); audioTone(880, 25); audioTone(1320, 40); ledFlash(0, 255, 90, 120);
   }
 }
 static void doors(float dt) {
   for (int i = 0; i < nD; i++) {
     Door& d = w->d[i]; uint8_t& m = w->map[d.y][d.x]; const float dx = d.x + 0.5f - px, dy = d.y + 0.5f - py, r = fabsf(dx) + fabsf(dy);
     if (r < 1.35f && (dx * cosf(pa) + dy * sinf(pa) > 0 || r < 0.8f)) { if (m == 9) { static uint32_t told; if (key) { m = 8; key = false; gPop(64, 24, "OPEN"); audioTone(700, 40); audioTone(1000, 60); } else if (millis() - told > 1800) { told = millis(); gPop(64, 24, "LOCKED"); audioEvent(SND_ERROR); } } if (m == 8) { if (d.t <= 0 && d.open < 0.1f) audioTone(180, 40); d.t = 2.2f; } }
+    if (duel && youOk && m == 8 && fabsf(d.x + .5f - w->e[0].x) + fabsf(d.y + .5f - w->e[0].y) < 1.35f) d.t = max(d.t, .6f);
     if (d.t > 0) { d.t -= dt; d.open = min(1.0f, d.open + dt * 3); } else { bool in = fabsf(dx) < 0.85f && fabsf(dy) < 0.85f; for (auto& e : w->e) in |= e.on && e.s != DEAD && fabsf(e.x - d.x - 0.5f) < 0.8f && fabsf(e.y - d.y - 0.5f) < 0.8f; if (!in) d.open = max(0.0f, d.open - dt * 2); }
   }
 }
@@ -295,18 +307,61 @@ static bool start() {
 #endif
   return true;
 }
-static void leave() { free(w); w = nullptr; st = TITLE; }
+static void leave() { if (duel) { mpEnd(); duel = false; } free(w); w = nullptr; st = TITLE; }
+// Новий бій: хазяїн вигадує число — з нього обидві приставки будують однаковий лабіринт
+static bool fight() {
+  if (!start()) return false; level = 5 + seed16 % 4; build(); deaths = fires = seenFires = 0; dealt = seenDealt = 0; shield = 2; memset(backT, 0, sizeof backT); const uint8_t m = match; const uint16_t sd = seed16; memset(&you, 0, sizeof you); you.match = m; you.seed = sd; youOk = false;
+  memset(w->e, 0, sizeof w->e); En& e = w->e[0]; e.k = K_GRUNT; e.hp = 100; e.x = 4.5f; e.y = 4.5f; st = PLAY;
+#if defined(GAMEOS_EMU)
+  if (getenv("BUNKER_NEAR")) { px = rooms[0][0] + (host ? -.5f : 1.5f); py = rooms[0][1] + .5f; pa = host ? 0 : 3.1416f; shield = 0; }
+#endif
+  u8g2.startTransition(0, 350); gPop(64, 24, "FIGHT!"); audioTone(520, 60); audioTone(780, 120); return true;
+}
+static void respawn() {                                       // подалі від суперника
+  int b = 0; float bs = -1; for (int i = 0; i < nRooms; i++) { const float s = hypotf(rooms[i][0] + .5f - w->e[0].x, rooms[i][1] + .5f - w->e[0].y) + rnd(0, 5); if (s > bs) { bs = s; b = i; } }
+  px = rooms[b][0] + .5f; py = rooms[b][1] + .5f; vx = vy = va = 0; pa = atan2f(w->e[0].y - py, w->e[0].x - px); hp = 100; gun = 0; has[1] = has[2] = false; shells = bullets = 0; hurt = 0; shield = 2; st = PLAY; u8g2.startTransition(0, 250);
+#if defined(GAMEOS_EMU)
+  if (const char* e = getenv("BUNKER_NEAR")) if (*e == '2') { px = rooms[0][0] + (host ? -.5f : 1.5f); py = rooms[0][1] + .5f; pa = host ? 0 : 3.1416f; shield = 0; }
+#endif
+}
+static void net(float dt) {
+  Pk p; while (mpRecv(&p, sizeof p) == sizeof p) {
+    if (!host && p.match != match) { match = p.match; seed16 = p.seed; if (!fight()) return; } if (p.match != match || st == WAIT || st == LOBBY || !w) continue;
+    const uint8_t was = you.deaths; const uint32_t old = you.taken; you = p; En& e = w->e[0]; if (!youOk) { youOk = e.on = true; e.x = p.x / 512.0f; e.y = p.y / 512.0f; seenFires = p.fires; }
+    for (int i = 0; i < NI; i++) if ((p.taken & ~old) >> i & 1 && w->it[i].k == K_BARREL && w->it[i].on) { w->it[i].on = false; float sx, d; if (project(w->it[i].x, w->it[i].y, sx, d)) gBurst(sx, 30, 30, 90, .6f); gShake(3); audioTone(110, 60); }      // бочку підірвав він
+    if (p.fires != seenFires) { seenFires = p.fires; e.s = AIM; e.t = 0; audioTone(p.gun == 1 ? 140 : 420, 22); }
+    if (p.deaths != was) { gPop(64, 20, "FRAG!"); audioTone(784, 60); audioTone(1175, 120); ledFlash(0, 255, 90, 300); }
+    const uint16_t n = p.dealt - seenDealt; if (n && n < 2000) { seenDealt = p.dealt; if (st == PLAY && shield <= 0) { damage(n); } }
+  }
+  if ((netT += dt) > .035f) { netT = 0; Pk m; memset(&m, 0, sizeof m); m.match = match; m.st = st; m.gun = gun; m.deaths = deaths; m.fires = fires; m.shield = shield > 0; m.hp = hp; m.seed = seed16; m.dealt = dealt; m.x = (int16_t)(px * 512); m.y = (int16_t)(py * 512); m.a = (int16_t)(pa * 10000); for (int i = 0; i < NI; i++) if (backT[i] > 0) m.taken |= 1ul << i; mpSend(&m, sizeof m); }
+}
+static void rival(float dt) {                                 // суперник: плавно між пакетами; речі повертаються на місця
+  En& e = w->e[0]; e.t += dt; shield = max(0.0f, shield - dt); for (int i = 0; i < NI; i++) { backT[i] = max(0.0f, backT[i] - dt); if (w->it[i].k) w->it[i].on = backT[i] <= 0 && !(you.taken >> i & 1); } if (!youOk) return;
+  const float tx = you.x / 512.0f, ty = you.y / 512.0f, dx = tx - e.x, dy = ty - e.y, d = hypotf(dx, dy); if (d > 2.5f) { e.x = tx; e.y = ty; } else { const float k = min(1.0f, dt * 13); e.x += dx * k; e.y += dy * k; e.walk += min(d * k * 7, .6f); } e.a += wrap(you.a / 10000.0f - e.a) * min(1.0f, dt * 13);
+  if (you.st == DYING) { if (e.s != DEAD) { e.s = DEAD; e.t = 0; } } else if (e.s == DEAD || (e.s == AIM && e.t > .18f) || (e.s == PAIN && e.t > .2f)) { e.s = CHASE; e.t = 0; }
+}
 static void titleBack(float t, float) {
   if (!w) w = (World*)bigCalloc(sizeof(World)); if (!w) return; fb = u8g2.getBufferPtr(); for (float& z : w->zb) z = 99;
   model(K_IMP, 20, 58, 66, sinf(t * 0.9f) * 0.7f, 1, 1, t * 5, max(0.0f, sinf(t * 1.3f)), 0, false); model(K_EYE, 108, 56, 62, sinf(t * 1.1f + 2) * 0.6f, 1, 1, t * 5, 0, 0, false);
 }
 void run() {
   if (!bestOk) { best = gBestLoad(HS_ADDR, HS_MAGIC); bestOk = true; } const float dt = gDt();
+  if (gPaused() && duel) { net(dt); if (!mpLinked()) gPauseDrop(); else { rival(dt); GAct a = gPauseRun(); if (a == G_RESTART && host) { match++; seed16 = random(1, 60000); fight(); } else if (a == G_EXIT) { leave(); currentMode = MODE_GAMES; } } return; }
   if (gPaused()) { GAct a = gPauseRun(); if (a == G_RESTART) start(); else if (a == G_EXIT) { if (score > best) { best = score; gBestSave(HS_ADDR, HS_MAGIC, best); } leave(); currentMode = MODE_GAMES; } return; }
-  if (st == TITLE) { GAct a = gTitle("BUNKER", "A fire   hold B: strafe, map", best, titleBack); if (a == G_EXIT) { leave(); currentMode = MODE_GAMES; } else if (a == G_PLAY) { keyConsumeAll(); start(); } return; }
+  if (duel && st != TITLE && st != LOBBY) { net(dt); if (!mpLinked()) { uiToast("Friend left", nullptr, 1500); gPauseDrop(); leave(); return; } }
+  if (st == LOBBY) { const MpLobbyResult r = mpLobbyRun("Bunker duel", host); if (r == MP_CANCEL) { duel = false; st = TITLE; } else if (r == MP_READY) { duel = true; if (host) { match++; seed16 = random(1, 60000); fight(); } else { match = 0; st = WAIT; } } return; }
+  if (st == WAIT) { u8g2.clearBuffer(); u8g2.setFont(UI_FONT); uiCenterStr(30, "Building the bunker"); uiSpinner(64, 46, 6); u8g2.sendBuffer(); if (keyPressed(BTN_B)) leave(); return; }
+  if (st == TITLE && (keyPressed(BTN_LEFT) || keyPressed(BTN_RIGHT))) { duelSel = !duelSel; audioEvent(SND_NAV); }
+  if (st == TITLE) { GAct a = gTitle("BUNKER", duelSel ? "<  online duel  >" : "<  one player  >", duelSel ? 0 : best, titleBack); if (a == G_EXIT) { leave(); currentMode = MODE_GAMES; } else if (a == G_PLAY) { keyConsumeAll(); if (duelSel) { mpLobbyOpen(MPG_BUNKER); st = LOBBY; } else start(); } return; }
   if (st == CARD) { card(dt); ledFlashUpdate(); return; }
+  if (st == OVER && duel) { char n[26]; if (host) snprintf(n, sizeof n, "frags %d : %d", you.deaths, deaths); else strcpy(n, "the host starts again"); GAct a = gOver(you.deaths > deaths ? "YOU WIN!" : "YOU LOSE", you.deaths, 0, false, n); if (a == G_RESTART && host) { match++; seed16 = random(1, 60000); fight(); } else if (a == G_EXIT) { leave(); keyConsumeAll(); } ledFlashUpdate(); return; }
   if (st == OVER) { GAct a = gOver("GAME OVER", score, best, record); if (a == G_RESTART) start(); else if (a == G_EXIT) { leave(); keyConsumeAll(); } ledFlashUpdate(); return; }
   playT += dt; hurt = max(0.0f, hurt - dt * 3); flash = max(0.0f, flash - dt * 11); recoil = max(0.0f, recoil - dt * 6); cool = max(0.0f, cool - dt); faceT = max(0.0f, faceT - dt);
+  if (duel) {
+    rival(dt); if (deaths >= WINS || (youOk && you.deaths >= WINS)) { draw(dt); st = OVER; if (deaths < WINS) sndSnakeWin(); else sndSpaceOver(); return; }
+    if (st == DYING) { downT += dt; pa += dt * .5f; draw(dt); const int n = min(VH, (int)(downT * 34)); for (int y = 0; y < n; y++) for (int x = 0; x < 128; x++) if ((x ^ y) & 1) put(x, y, 0); gPresent(dt); if (downT > 1.8f) respawn(); ledFlashUpdate(); return; }
+    player(dt); if (gPaused()) return; doors(dt); pickup(); draw(dt); gPresent(dt); ledFlashUpdate(); return;
+  }
   if (st == DYING) { downT += dt; pa += dt * 0.5f; enemies(dt * 0.3f); draw(dt); const int n = min(VH, (int)(downT * 30)); for (int y = 0; y < n; y++) for (int x = 0; x < 128; x++) if ((x ^ y) & 1) put(x, y, 0); gPresent(dt); if (downT > 1.9f) { st = OVER; if (record) sndSnakeWin(); } ledFlashUpdate(); return; }
   player(dt); if (gPaused()) return; if ((fieldT -= dt) <= 0) { fieldT = 0.3f; field((int)px, (int)py); } doors(dt); enemies(dt); if (st == PLAY) pickup(); if (st != PLAY && st != DYING) return;
   draw(dt); gPresent(dt); ledFlashUpdate();

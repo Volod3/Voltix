@@ -370,6 +370,8 @@ void audioSetPins(uint8_t b, uint8_t a) {
 bool isGameMode();
 static bool gameMuted() { return !vs.gameSound && isGameMode(); }   // «Game sounds» у налаштуваннях
 
+static volatile uint16_t asked = 0;                       // скільки нот просили: рушій ігор бачить, чи гра озвучила свій старт сама
+uint16_t audioAsked() { return asked; }
 void audioTone(uint16_t f, uint16_t ms, uint8_t loud) {
 #if HAS_PSRAM
   if (!q || (vol == 0 && !ear) || ms == 0 || (!audioMine && gameMuted())) return; if (!audioMine) audioOther();
@@ -377,7 +379,7 @@ void audioTone(uint16_t f, uint16_t ms, uint8_t loud) {
   if (!q || (vol == 0 && !ear) || ms == 0 || gameMuted()) return;
 #endif
   Note n = {f, ms, gen, loud};
-  xQueueSend(q, &n, 0);
+  xQueueSend(q, &n, 0); asked++;
 }
 void audioRest(uint16_t ms) { if (q && ms) { Note n = {0, ms, gen, 255}; xQueueSend(q, &n, 0); } }
 void audioStop() { gen = gen + 1; holdFreq = 0; if (q) xQueueReset(q); }

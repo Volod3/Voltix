@@ -137,7 +137,7 @@ static void stop() { if (mode == ONLINE) mpEnd(); st = TITLE; }
 
 void run() {
   float dt = mode == ONLINE ? min(uiDt(), 0.05f) : gDt();
-  if (gPaused()) { GAct a = gPauseRun(); if (a == G_RESTART) newGame(); else if (a == G_EXIT) { stop(); currentMode = MODE_GAMES; } return; }
+  if (gPaused()) { GAct a = gPauseRun(); if (a == G_RESTART && mode != ONLINE) newGame(); else if (a == G_EXIT) { stop(); currentMode = MODE_GAMES; } return; }
   if (st == TITLE) {
     if (keyPressed(BTN_RIGHT)) { mode = (mode + 1) % MODES; audioEvent(SND_NAV); } if (keyPressed(BTN_LEFT)) { mode = (mode + MODES - 1) % MODES; audioEvent(SND_NAV); }
     GAct a = gTitle("TANKS", HINT[mode], 0, titleBack); if (a == G_EXIT) currentMode = MODE_GAMES; else if (a == G_PLAY) { keyConsumeAll(); if (mode == ONLINE) { mpLobbyOpen(MPG_TANKS); st = LOBBY; } else newGame(); }
@@ -149,7 +149,7 @@ void run() {
     if (mode == ONLINE) netSend(); int m = wins[me()], o = wins[1 - me()]; char n[24]; if (mode == ONLINE && !host) strcpy(n, "host starts again"); else snprintf(n, sizeof n, "score %d : %d", m, o);
     GAct a = gOver(m > o ? "YOU WIN!" : "YOU LOSE", m, 0, false, n); if (a == G_RESTART) { if (mode == ONLINE && !host) return; newGame(); } else if (a == G_EXIT) { stop(); keyConsumeAll(); } ledFlashUpdate(); return;
   }
-  if (keyPressed(BTN_B)) { if (mode == ONLINE) { stop(); audioEvent(SND_BACK); } else { draw(0); gPauseOpen(); } return; }
+  if (keyPressed(BTN_B)) { draw(0); gPauseOpen(); return; }
   roundT += dt; for (Tank& t : tk) t.load -= dt;
   if (host || mode != ONLINE) {
     drive(0, myDir(), dt); if (keyDown(BTN_A)) shoot(0); if (mode == ONLINE) drive(1, inDir, dt); else bot(dt);

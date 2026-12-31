@@ -13,6 +13,7 @@ def console(idx, board, data, pipe):
         c = pipe.recv()
         if c[0] == "run": L.emu_run(c[1]); pipe.send(1)
         elif c[0] == "key": L.emu_key(shoot.KEYS[c[1]], 1, 1); L.emu_key(shoot.KEYS[c[1]], 0, 60); pipe.send(1)
+        elif c[0] == "hold": [L.emu_key(shoot.KEYS[k], int(c[2]), 1) for k in c[1].split("+")]; pipe.send(1)      # натиснути (1) чи відпустити (0) — час іде через run
         elif c[0] == "type": L.emu_type(c[1].encode()); L.emu_run(60); L.emu_set(b"enter", 1); pipe.send(1)
         elif c[0] == "set": L.emu_set(c[1].encode(), c[2]); pipe.send(1)
         elif c[0] == "shot": L.emu_frame(buf); pipe.send(buf.raw)

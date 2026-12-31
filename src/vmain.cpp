@@ -83,10 +83,9 @@ const MenuItem gamesList[] = {
  {"PONG", MODE_PONG},
  {"SPACE", MODE_SPACE},
  {"ARKANOID", MODE_ARKANOID},
- {"HOPPER", MODE_HOPPER},
  {"FLAPPY", MODE_FLAPPY}
 };
-const int gamesListSize = 6;
+const int gamesListSize = 5;
 
 #define STR_ARK_EXIT "B - Exit"
 #define STR_ARK_PLAY "A:Play B:Exit"
@@ -326,7 +325,7 @@ bool inCalibrationMenu = false;
 
 // Єдиний список ігрових екранів: нову гру дописуйте тут і в navParent()
 bool modeIsGame() {
- switch (currentMode) { case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID: case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BLOCKS: case MODE_2048: case MODE_BUNKER: case MODE_NOVA: case MODE_MARBLE: return true; default: return false; }
+ switch (currentMode) { case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BUNKER: case MODE_NOVA: case MODE_MARBLE: case MODE_FISHING: case MODE_PARKOUR: case MODE_NATIVE: return true; default: return false; }
 }
 bool isGameMode() {
  return modeIsGame();
@@ -1008,7 +1007,7 @@ static unsigned long ssGetTimeout() {
   uint8_t sec = ssTimeoutSec;
   if (sec == 0) return 0xFFFFFFFFUL;
   // де читають або чекають на відповідь, заставка за 15 с лише заважає
-  switch (currentMode) { case MODE_AI: case MODE_TERMINAL: case MODE_NOTES: case MODE_FILES: case MODE_FILES_VIEW: case MODE_INTERNET: case MODE_QR: case MODE_RECORDER: if (sec < 60) sec = 60; break; default: break; }
+  switch (currentMode) { case MODE_BLUETOOTH: case MODE_WIFI: case MODE_AI: case MODE_TERMINAL: case MODE_NOTES: case MODE_FILES: case MODE_FILES_VIEW: case MODE_INTERNET: case MODE_QR: case MODE_RECORDER: if (sec < 60) sec = 60; break; default: break; }
   return (unsigned long)sec * 1000UL;
 }
 
@@ -1795,14 +1794,6 @@ void applyMenuLed() {
    }
    break; }
 
-  // ── Hopper: aurora teal-cyan-green — двошарове переливання ──────────────
-  case MODE_HOPPER: {
-   if(_flashDur > 0) return;
-   float ha1 = 0.55f+0.45f*sinf(now/900.0f);
-   float ha2 = 0.55f+0.45f*sinf(now/380.0f+1.7f);
-   r=(uint8_t)(ha2*12); g=(uint8_t)(35+ha1*130+ha2*40); b=(uint8_t)(60+ha1*140);
-   c=strip.gamma32(strip.Color(r,g,b)); break; }
-
   // ── Calculator: фіолетовий пульс ─────────────────────────────────────────
   case MODE_CALCULATOR: {
    t=0.55f+0.45f*sinf(now/900.0f);
@@ -1984,7 +1975,7 @@ void loop() {
 #if HAS_PROMICRO && !defined(GAMEOS_EMU)
  pmSoundSync();
 #endif
-{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); { extern void friendsService(), aiNotice(); friendsService(); aiNotice(); } }
+{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(), vgmIdle(); vgmIdle(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); { extern void friendsService(), aiNotice(); friendsService(); aiNotice(); } }
  jankMark("background apps");
  batteryService();   // історія напруги для екрана батареї
  updateChipTemp(); // оновлює кеш температури раз на 10с, без delay()
@@ -2044,11 +2035,6 @@ void loop() {
  gameArkanoidRun();
  break;
  
- case MODE_HOPPER:
- if (gNeedReset) { gameHopperReset(); gNeedReset = false; }
- gameHopperRun();
- break;
-
  case MODE_FLAPPY:
  if (gNeedReset) { gameFlappyReset(); gNeedReset = false; }
  gameFlappyRun();
@@ -2101,12 +2087,12 @@ void loop() {
  case MODE_RECORDER: { extern void appRecorderRun(); appRecorderRun(); break; }
  case MODE_NOTES: { extern void appNotesRun(); appNotesRun(); break; }
  case MODE_QR: { extern void appQrRun(); appQrRun(); break; }
+ case MODE_NATIVE: { extern void vgmRun(); vgmRun(); break; }
+#if HAS_PSRAM
+ case MODE_FISHING: { extern void gameFishingReset(), gameFishingRun(); if (gNeedReset) { gameFishingReset(); gNeedReset = false; } gameFishingRun(); break; }
  case MODE_NOVA: { extern void gameNovaReset(), gameNovaRun(); if (gNeedReset) { gameNovaReset(); gNeedReset = false; } gameNovaRun(); break; }
  case MODE_BUNKER: { extern void gameBunkerReset(), gameBunkerRun(); if (gNeedReset) { gameBunkerReset(); gNeedReset = false; } gameBunkerRun(); break; }
-#if HAS_PSRAM
  case MODE_MARBLE: { extern void gameMarbleReset(), gameMarbleRun(); if (gNeedReset) { gameMarbleReset(); gNeedReset = false; } gameMarbleRun(); break; }
- case MODE_BLOCKS: { extern void gameBlocksReset(), gameBlocksRun(); if (gNeedReset) { gameBlocksReset(); gNeedReset = false; } gameBlocksRun(); break; }
- case MODE_2048: { extern void game2048Reset(), game2048Run(); if (gNeedReset) { game2048Reset(); gNeedReset = false; } game2048Run(); break; }
  case MODE_TOYS: { extern void appToysRun(); appToysRun(); break; }
 #endif
  case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }

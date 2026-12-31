@@ -23,7 +23,7 @@ def one(seed, secs):
     t = time.time(); n = 0
     while time.time() - t < secs:
         kind = R.random()
-        name, steps = ("гра", sc.game(R.randrange(7))) if kind < .25 else (lambda a: (a, sc.other(a)))(R.choice(apps)) if kind < .65 else (lambda a: (a, sc.tool(a)))(R.choice(tools)) if kind < .9 else ("налаштування", sc.H + [("key", "right"), ("key", "a")])
+        name, steps = ("гра", sc.game(R.choice(sc.ALLGAMES))) if kind < .25 else (lambda a: (a, sc.other(a)))(R.choice(apps)) if kind < .65 else (lambda a: (a, sc.tool(a)))(R.choice(tools)) if kind < .9 else ("налаштування", sc.H + [("key", "right"), ("key", "a")])
         print(f"зерно {seed}: {name}", flush=True)
         for s in steps + [("rnd",)] * R.randrange(20, 90):
             if s[0] == "rnd":

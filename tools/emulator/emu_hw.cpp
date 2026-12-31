@@ -34,7 +34,8 @@ static void push(uint16_t f, uint16_t ms) {
 #else
 #define OTHER
 #endif
-void audioTone(uint16_t f, uint16_t ms, uint8_t) { if (vol && ms) { OTHER push(f, ms); } }
+static volatile uint16_t asked = 0; uint16_t audioAsked() { return asked; }
+void audioTone(uint16_t f, uint16_t ms, uint8_t) { if (vol && ms) { asked++; OTHER push(f, ms); } }
 void audioRest(uint16_t ms) { if (ms) push(0, ms); }
 static bool wavOn = false; static uint32_t wavT = 0;
 void audioStop() { std::lock_guard<std::mutex> l(nm); notes.clear(); queueEnd = 0; hold = 0; wavOn = false; }
@@ -150,6 +151,7 @@ volatile uint32_t inetGot = 0, inetSize = 0; volatile bool inetAbort = false;
 static int emuNetErr = 0; extern "C" void emuNetError(int code) { emuNetErr = code; }      // перевірка: усі запити зриваються з цим кодом
 volatile uint32_t inetSaved = 0; static std::string saveTo; void inetSaveTo(const char* p, bool (*)(const char*, size_t)) { saveTo = p; inetSaved = 0; }
 void netInfo(char* b, size_t n) { snprintf(b, n, "emulator"); }
+static std::string webUrl, toFile;
 InetStatus inetStatus(InetJob j) {
   if (j == IJ_TEST && ist[j] == IS_BUSY) {                   // кроки по 0,5 с; з помилкою — зрив на третьому
     static const int V[5] = {-52, 24, 63, 840, 910}; const int k = (millis() - reqT[j]) / 500; NetTest& t = inetTest; t.done = false; t.code = 0;
@@ -160,11 +162,13 @@ InetStatus inetStatus(InetJob j) {
   if (ist[j] == IS_BUSY && millis() - reqT[j] > 900) {
     if (netState() != NET_CONNECTED || emuNetErr) { ist[j] = IS_ERROR; return ist[j]; }
     if (j == IJ_SHOP && saveTo.size()) { const size_t sl = saveTo.rfind('/'); if (sl && sl != std::string::npos) LittleFS.mkdir(saveTo.substr(0, sl).c_str()); File f = LittleFS.open(saveTo.c_str(), "w"); const char* b = inetBody(j); if (f) { f.write((const uint8_t*)b, strlen(b)); f.close(); } inetSaved = strlen(b); saveTo.clear(); fsInvalidate(); }
+    if (j == IJ_WEB && toFile.size()) { const size_t k = webUrl.find("/main/"); std::string f = k == std::string::npos ? "" : webUrl.substr(k + 6); for (size_t i; (i = f.find("%20")) != std::string::npos;) f.replace(i, 3, " "); FILE* q = fopen(("../../" + f).c_str(), "rb"); std::string b; if (q) { char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, q)) > 0) b.append(t, n); fclose(q); }
+      File o = LittleFS.open(toFile.c_str(), "w"); if (o) { o.write((const uint8_t*)b.data(), b.size()); o.close(); } toFile.clear(); ist[j] = q ? IS_OK : IS_ERROR; return ist[j]; }
     fill(j); ist[j] = IS_OK;
   }
   return ist[j];
 }
-static std::string webUrl; void inetFree(InetJob) {}
+void inetFree(InetJob) {} void inetToFile(const char* p) { toFile = p; }
 String urlEncode(const char* s) { return String(s); }
 bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j != IJ_APP) webUrl = u; if (j == IJ_SHOP) { inetGot = 0; inetSize = 30000; } inetRequest(j); return true; }
 #if defined(BOARD_ULTRA)

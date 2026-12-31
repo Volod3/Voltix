@@ -4,6 +4,7 @@
 //          ↑ — верхнє меню (виїжджає згори, як шторка в телефоні), ↓ — батарея (виїжджає знизу): там споживання й економія.
 // Верхнє:  звук (або інша функція — утримати A), ліхтарик, світлодіод, Bluetooth, Wi-Fi. ←/→ — вибір, A — дія, ↓ або B — сховати.
 #include "../voltix.h"
+#include "../system/pointer.h"
 #include "../system/net.h"
 #include "../system/board.h"
 #include "../system/sleep.h"
@@ -365,7 +366,7 @@ void launcherMainRun() {
   if (launchT && millis() - launchT > 170) { launchT = 0; navGo(MAIN[mIdx].mode); return; }
 
   if (topOpen) {
-    int old = tIdx;
+    int old = tIdx; ptrZone(0, 55, 128, 9, BTN_DOWN); for (int i = 0; i < 5; i++) if (ptrOver(TILE_X[i], TILE_Y, TILE_W, TILE_W)) tIdx = i;
     if (keyRepeat(BTN_LEFT) && tIdx > 0) tIdx--;
     if (keyRepeat(BTN_RIGHT) && tIdx < 4) tIdx++;
     if (tIdx != old) { tLabelPrev = old; tLabelDir = tIdx > old ? 1 : -1; tLabelT = millis(); audioEvent(SND_NAV); }
@@ -374,7 +375,8 @@ void launcherMainRun() {
     else if (keyTapped(BTN_A, 600)) topActivate(false);
     if (keyPressed(BTN_DOWN) || keyPressed(BTN_B)) { topOpen = false; audioEvent(SND_BACK); }
   } else if (topY < 2 && !launchT) {
-    int old = mIdx;
+    int old = mIdx; const int wh = ptrWheel(); ptrZone(0, 0, 128, 11, BTN_UP); ptrZone(0, 54, 128, 10, BTN_DOWN); ptrZone(0, 11, 38, 43, BTN_LEFT); ptrZone(90, 11, 38, 43, BTN_RIGHT); ptrZone(38, 11, 52, 43, BTN_A);      // мишка: боки — гортати, центр — відкрити, шапка — панель
+    if (wh) mIdx = (mIdx + (wh < 0 ? 1 : MAIN_N - 1)) % MAIN_N;
     if (keyRepeat(BTN_RIGHT)) mIdx = (mIdx + 1) % MAIN_N;
     if (keyRepeat(BTN_LEFT)) mIdx = (mIdx + MAIN_N - 1) % MAIN_N;
     if (mIdx != old) {
@@ -419,14 +421,12 @@ static const ListItem GAMES[] = {
   {"Pong", ICON_PONG, MODE_PONG, "bot, online"},
   {"Invaders", ICON_INVADER, MODE_SPACE, "shooter"},
   {"Arkanoid", ICON_ARKANOID, MODE_ARKANOID, "20 levels"},
-  {"Hopper", ICON_HOPPER, MODE_HOPPER, "3D hop"},
   {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "race, online"},
   {"Tanks", ICON_TANK, MODE_TANKS, "bot, online"},
+#if HAS_PSRAM                                                    // великі: на легкій їх можна скачати (My games → Get games)
   {"Bunker", ICON_BUNKER, MODE_BUNKER, "3D shooter"},
   {"Nova", ICON_NOVA, MODE_NOVA, "3D flight"},
-#if HAS_PSRAM
-  {"Blocks", ICON_BLOCKS, MODE_BLOCKS, "falling pieces"},
-  {"2048", ICON_G2048, MODE_2048, "slide and add"},
+  {"Fishing", ICON_FISHING, MODE_FISHING, "3D, online"},
   {"Marble", ICON_MARBLE, MODE_MARBLE, "tilt it, 3D"},           // остання: видно, лише коли є гіроскоп
 #endif
 };

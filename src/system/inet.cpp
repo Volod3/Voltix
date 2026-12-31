@@ -103,7 +103,14 @@ static Conn* connGet(const char*, bool& warm) { warm = false; return new (std::n
 static void connPut(Conn* c, bool) { delete c; }
 #endif
 // HTTPClient бере захищену відповідь по одному байту (Stream::readBytes) — виходило 4 КБ/с. Коли довжина відома, читаємо цілими блоками
+static char sink[FS_PATH] = ""; static volatile bool sinkNow = false; void inetToFile(const char* p) { strlcpy(sink, p, sizeof sink); }
+static bool readFile(HTTPClient& h, uint32_t timeoutMs) {        // просто на диск: гра на 60 КБ у пам'ять легкої не влізла б
+  const size_t n = h.getSize(); size_t at = 0; if (diskFreeFor(sink) < n + 16384) return false; WiFiClient* s = h.getStreamPtr(); uint8_t* b = (uint8_t*)malloc(1024); File f = LittleFS.open(sink, "w"); if (!s || !b || !f) { free(b); return false; }
+  for (uint32_t t = millis(); at < n && millis() - t < timeoutMs;) { const int k = s->available() > 0 ? s->read(b, min<size_t>(1024, n - at)) : 0; if (k > 0) { if (f.write(b, k) != (size_t)k) break; at += k; t = millis(); inetGot = at; inetSize = n; } else if (!s->connected()) break; else vTaskDelay(1); }
+  free(b); f.close(); if (at != n) LittleFS.remove(sink); return at == n;
+}
 static bool readAll(HTTPClient& h, String& out, bool count, uint32_t timeoutMs) {
+  if (sinkNow && !count) return readFile(h, timeoutMs);
   const size_t n = h.getSize(), B = HAS_PSRAM ? 2048 : 1024; WiFiClient* s = h.getStreamPtr(); uint8_t* b = s && out.reserve(n) ? (uint8_t*)malloc(B) : nullptr; if (!b) return false;
   if (count) inetGot = 0; uint32_t t = millis();
   while (out.length() < n && millis() - t < timeoutMs && !(count && inetAbort)) {
@@ -357,7 +364,8 @@ static int saveBody(const String& b) {                      // 200 або NE_…
 #endif
 static void jobFetch(InetJob j) {
   String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP]; String& post = fPost[j - IJ_APP]; const bool sends = post.length(), shop = j == IJ_SHOP;
-  int code = !url.length() ? 200 : httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), shop ? SHOP_MAX : 48 * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String();      // Вікіпедія відмовляє безіменним клієнтам
+  sinkNow = j == IJ_WEB && sink[0];
+  int code = !url.length() ? 200 : httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), shop ? SHOP_MAX : sinkNow ? 250000 : 48 * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); if (sinkNow) { sinkNow = false; sink[0] = 0; fsInvalidate(); }      // Вікіпедія відмовляє безіменним клієнтам
 #if HAS_PSRAM
   if (shop && !inetAbort && (code < 0 || code >= 403) && code != 404 && code != NE_BIG && !strncmp(url.c_str(), "https://raw.githubusercontent.com/", 34)) {      // GitHub мовчить — той самий файл є в jsDelivr: /хто/що/гілка/шлях → gh/хто/що@гілка/шлях
     const char* p = url.c_str() + 34; const char* a = strchr(p, '/'); const char* b = a ? strchr(a + 1, '/') : nullptr;

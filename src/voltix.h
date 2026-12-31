@@ -28,7 +28,7 @@ void loopAlive();                              // «головний цикл ж
 enum GameMode {
  MODE_MENU, MODE_GAMES, MODE_SETTINGS, MODE_OTHER,
  MODE_SNAKE, MODE_PONG, MODE_SPACE, MODE_ARKANOID,
- MODE_HOPPER, MODE_FLAPPY,
+ MODE_FLAPPY,
  MODE_CALCULATOR, MODE_TIMER, MODE_STOPWATCH, MODE_BATTERY_INFO, MODE_FLASHLIGHT,
  MODE_FILES, MODE_FILES_VIEW, MODE_CONNECT, MODE_INFORMATION,
  MODE_JAMMER, MODE_WIFI
@@ -50,9 +50,10 @@ enum GameMode {
  , MODE_MUSIC
  , MODE_TERMINAL
  , MODE_TOYS
- , MODE_BLOCKS, MODE_2048
  , MODE_FRIENDS, MODE_MYGAMES
  , MODE_BUNKER, MODE_NOVA, MODE_MARBLE
+ , MODE_FISHING, MODE_PARKOUR
+ , MODE_NATIVE            // скачана гра рідним кодом (system/vgm.cpp)
  , MODE_COUNT
 };
 
@@ -143,7 +144,6 @@ void gameSnakeReset();    void gameSnakeRun();
 void gamePongReset();     void gamePongRun();
 void gameSpaceInit();     void gameSpaceReset();    void gameSpaceRun();
 void gameArkanoidReset(); void gameArkanoidRun();   int gameArkanoidLives();
-void gameHopperReset();   void gameHopperRun();
 void gameFlappyReset();   void gameFlappyRun();
 
 // ── Навігація (system/nav.cpp) ───────────────────────────────────────────────

@@ -49,6 +49,7 @@ void audioSetPins(uint8_t buzzerPin, uint8_t auxPin);
 // Черга: кожен виклик додає ноту; повертається одразу
 void audioTone(uint16_t freqHz, uint16_t ms, uint8_t loud = 255);      // loud — гучність ноти відносно загальної (луна, наростання)
 void audioRest(uint16_t ms);
+uint16_t audioAsked();                                                // лічильник нот
 void audioStop();                        // очищає чергу і глушить звук
 bool audioBusy();                        // щось грає або чекає в черзі
 

@@ -7,6 +7,7 @@
 // Примітка: ESP32 вміє і класичний Bluetooth (навушники), ESP32-S3 — лише BLE.
 #include "../voltix.h"
 #include <mutex>
+#include "../system/pointer.h"
 #include "../system/blehost.h"
 #include "../system/net.h"
 #include "../system/usbdev.h"
@@ -505,14 +506,18 @@ static void runHost() {
     if (h > 0.2f) uiHoldShow(h, "Hold B: Disconnect");
     if (f) { bhDisconnect(); uiToast("Disconnected", ICON_BT); scr = BS_MENU; return; }
     if (keyTapped(BTN_B, 300)) { scr = BS_MENU; audioEvent(SND_BACK); return; }
+    const bool ms = bhConnectedKind() == 2; int sp = vs.mouseSpd ? vs.mouseSpd : 3; const int ds = !ms ? 0 : keyPressed(BTN_RIGHT) ? 1 : keyPressed(BTN_LEFT) ? -1 : 0;
+    if (ds && sp + ds >= 1 && sp + ds <= 5) { sp += ds; vs.mouseSpd = sp; settingsSave(); audioEvent(SND_NAV); }
+    ptrZone(0, 0, 128, 11, BTN_B); ptrZone(24, 44, 26, 12, BTN_LEFT); ptrZone(78, 44, 26, 12, BTN_RIGHT);
     u8g2.clearBuffer();
     uiHeader("Connected");
     u8g2.drawXBM(56, 15, 16, 16, kindIcon(bhConnectedKind()));
     for (int k = 0; k < 2; k++) if (((millis() / 300) + k) & 1) u8g2.drawCircle(64, 23, 12 + k * 4, U8G2_DRAW_UPPER_RIGHT | U8G2_DRAW_LOWER_RIGHT);
     u8g2.setFont(UI_FONT); uiCenterStr(42, bhConnectedName());
     u8g2.setFont(u8g2_font_4x6_tf);
-    uiCenterStr(51, bhConnectedKind() == 2 ? "move = arrows, click = A / B" : "arrows/WASD, Enter = A, Esc = B");
-    uiCenterStr(60, "works everywhere  |  hold B: off");
+    if (ms) { uiCenterStr(52, "speed"); u8g2.drawStr(34, 52, "<"); u8g2.drawStr(90, 52, ">"); for (int k = 0; k < 5; k++) { if (k < sp) u8g2.drawBox(50 + k * 6, 54, 4, 2); else u8g2.drawPixel(51 + k * 6, 55); } }
+    else uiCenterStr(51, "arrows/WASD, Enter = A, Esc = B");
+    uiCenterStr(63, ms ? "right click: back   hold B: off" : "works everywhere  |  hold B: off");
     u8g2.sendBuffer();
     return;
   }

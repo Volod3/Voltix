@@ -1,0 +1,8 @@
+# Ігри рідним кодом, які можна скачати (tools/modules.py збирає їх у .vgm для обох плат)
+# id | src/games/… | назва | коротко | іконка | Reset/Run: game<Ім'я>Reset, game<Ім'я>Run | версія | для кого: all або light (на Ultra вже вбудована) | опис
+hopper | hopper.cpp | Hopper | 3D hop | HOPPER | Hopper | 1.0 | all | Hop from tile to tile above the void. The road turns, sinks and speeds up.
+blocks | blocks.cpp | Blocks | falling pieces | BLOCKS | Blocks | 1.0 | all | The classic: turn the falling pieces, fill whole lines, do not reach the top.
+2048 | g2048.cpp | 2048 | slide and add | G2048 | 2048 | 1.0 | all | Slide all tiles at once, equal ones join. Get to 2048 and further. One step back is allowed.
+bunker | bunker.cpp | Bunker | 3D shooter | BUNKER | Bunker | 1.0 | light | A 3D shooter in a bunker full of robots: doors, keys, three guns and a boss on every fifth floor.
+nova | nova.cpp | Nova | 3D flight | NOVA | Nova | 1.0 | light | Fly low over a 3D landscape and shoot down everything that shoots at you.
+fishing | fish.cpp | Fishing | 3D, online | FISHING | Fishing | 1.0 | light | Cast, wait, strike and fight 13 kinds of fish in five places. Shop, gear that wears out, levels, records and a match with a friend.

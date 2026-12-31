@@ -18,7 +18,7 @@ struct Pkt { uint8_t mac[6]; uint8_t type, len; uint8_t d[200]; };
 static Pkt q[4]; static volatile uint8_t qh = 0, qt = 0;
 
 static void onPacket(const uint8_t* mac, const uint8_t* data, int len) {
-  if (!gameId || data[2] != gameId) return;
+  if (!gameId || data[2] != gameId) return; if (havePeer && !memcmp(mac, peer, 6)) lastRx = millis();
   uint8_t n = (qh + 1) & 3;
   if (n == qt) qt = (qt + 1) & 3;                 // повна — викидаємо найстаріший
   Pkt& p = q[qh];
@@ -38,6 +38,9 @@ void mpSend(const void* d, uint8_t len) {
   raw(peer, PK_DATA, d, len);
   if (millis() - pingSent > 1000) { pingSent = millis(); raw(peer, PK_PING, nullptr, 0); }
 }
+
+// На паузі гра не шле й не читає пакетів — без цього друг за три секунди бачив «пішов»
+void mpKeep() { if (!havePeer || nowPretend()) return; nowPoll(); if (millis() - pingSent > 700) { pingSent = millis(); raw(peer, PK_PING, nullptr, 0); } }
 
 int mpRecv(void* buf, int maxLen) {
   Pkt p; int got = 0; nowPoll();

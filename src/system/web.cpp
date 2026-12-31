@@ -271,7 +271,7 @@ static const WebSet WSETS[] = {
   {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
   {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
   {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 10}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"abLogo", 0, &vs.abLogo, 0, 1}, {"ledCalm", 1, &vs.ledCalm, 0, 1}, {"ssDark", 1, &vs.ssDark, 0, 3}, {"abView", 1, &vs.abView, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
-  {"panelTile", 1, &vs.panelTile, 0, 4}, {"powerSave", 1, &vs.powerSave, 0, 2}, {"autoOff", 1, &vs.autoOff, 0, 4}, {"hogWarn", 0, &vs.hogWarn, 0, 1},
+  {"panelTile", 1, &vs.panelTile, 0, 4}, {"powerSave", 1, &vs.powerSave, 0, 2}, {"autoOff", 1, &vs.autoOff, 0, 4}, {"hogWarn", 0, &vs.hogWarn, 0, 1}, {"hogAt", 1, &vs.hogAt, 0, 6}, {"mouseSpd", 1, &vs.mouseSpd, 0, 5},
 };
 
 static void hGetSettings() {
@@ -378,7 +378,7 @@ static void hApps() {                                           // усі раз
   const int MAXN = HAS_PSRAM ? 80 : 32; struct L { char (*f)[FS_NAME]; int n, top; } l = {(char (*)[FS_NAME])bigAlloc(MAXN * FS_NAME), 0, 0}; VapHead* h = (VapHead*)bigAlloc(sizeof(VapHead)); if (!l.f || !h) { free(l.f); free(h); return fail("бракує пам'яті", 503); }
   resp = "["; char p[FS_PATH + 12], x[65];
   for (int g = 1; g >= 0; g--) {
-    const char* dir = g ? "/games" : "/apps"; l.n = 0; l.top = MAXN / 2; fsList(dir, [](const char* n, bool d, void* a) { L& l = *(L*)a; const size_t k = strlen(n); if (!d && k > 4 && k < FS_NAME && *n != '.' && !strcasecmp(n + k - 4, ".vap")) strcpy(l.f[l.n++], n); return l.n < l.top; }, &l);
+    const char* dir = g ? "/games" : "/apps"; l.n = 0; l.top = MAXN / 2; fsList(dir, [](const char* n, bool d, void* a) { L& l = *(L*)a; const size_t k = strlen(n); if (!d && k > 4 && k < FS_NAME && *n != '.' && (!strcasecmp(n + k - 4, ".vap") || !strcasecmp(n + k - 4, ".vgm"))) strcpy(l.f[l.n++], n); return l.n < l.top; }, &l);
     for (int i = 0; i < l.n; i++) {
       snprintf(p, sizeof p, "%s/%s", dir, l.f[i]); File f = LittleFS.open(p, "r"); if (!f) continue; vapHead(f, l.f[i], *h); const size_t size = f.size(); f.close();
       JsonDocument d; d["f"] = (const char*)p; d["n"] = (const char*)h->name; d["s"] = size; if (h->hint[0]) d["h"] = (const char*)h->hint; if (h->about[0]) d["a"] = (const char*)h->about; if (h->by[0]) d["by"] = (const char*)h->by; if (h->ver[0]) d["v"] = (const char*)h->ver; if (h->want) d["w"] = h->want;
@@ -411,7 +411,7 @@ static void hOpen() {                                           // ?app=назв
 #if HAS_ARDUBOY
   extern void arduboyOpen(const char*); if (p.startsWith("/arduboy/") && p.endsWith(".hex")) { arduboyOpen(p.c_str()); return ok(); }
 #endif
-  if ((p.startsWith("/apps/") || p.startsWith("/games/")) && p.endsWith(".vap")) luaAppOpen(p.c_str()); else filesOpen(p.c_str()); ok();
+  if ((p.startsWith("/apps/") || p.startsWith("/games/")) && (p.endsWith(".vap") || p.endsWith(".vgm"))) luaAppOpen(p.c_str()); else filesOpen(p.c_str()); ok();
 }
 // Чат з телефона: {"q": "питання", "pic": "/photos/a.jpg"} — розмова відкривається й на екрані приставки
 static void hAiGet() {

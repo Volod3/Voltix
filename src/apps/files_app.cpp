@@ -46,6 +46,7 @@ static const uint8_t* iconFor(const Entry& e) {
   if (viewerIsMusic(n)) return ICON_MUSIC;
 #if HAS_PSRAM
   if (ext(n, ".vap")) return ICON_APPS;
+  if (ext(n, ".vgm")) return ICON_GAMES;
 #endif
   if (ext(n, ".ir")) return ICON_REMOTE;
   if (ext(n, ".thm")) return ICON_PALETTE;
@@ -100,6 +101,11 @@ static void openEntry(const Entry& e) {
     uiToast(ok ? "IR sent" : "IR file error", ICON_REMOTE);
     audioEvent(ok ? SND_SUCCESS : SND_ERROR);
     return;
+  }
+  if (ext(e.name, ".vgm")) {                              // гра рідним кодом живе лише в /games
+    extern void luaAppOpen(const char* path); char to[FS_PATH]; snprintf(to, sizeof to, "/games/%s", e.name);
+    if (strcmp(p, to)) { if (!uiConfirm("Install game", e.name, "Move it to /games?")) return; LittleFS.mkdir("/games"); if (LittleFS.exists(to) || !fileMove(p, to)) { uiToast("Already installed"); return; } fsInvalidate(); }
+    audioEvent(SND_SELECT); luaAppOpen(to); return;
   }
   if (ext(e.name, ".vap")) {                              // власна програма: запускаємо, а якщо лежить деінде — спершу переносимо в /apps
     extern void luaAppOpen(const char* path); char to[FS_PATH]; snprintf(to, sizeof to, "/apps/%s", e.name); if (!strncmp(p, "/games/", 7) && !strchr(p + 7, '/')) { audioEvent(SND_SELECT); luaAppOpen(p); return; }

@@ -3,6 +3,7 @@
 #include "blehost.h"
 #include <Preferences.h>
 #include "hidparse.h"
+#include "pointer.h"
 
 // ── Спільне: перетворення звітів HID на кнопки приставки ─────────────────────
 // Звіти приходять у задачі Bluetooth, тому складаємо їх у маленьку чергу,
@@ -11,17 +12,15 @@ struct Rep { uint8_t len, kind, id; uint8_t d[20]; };
 static Rep rq[32]; static volatile uint8_t rqHead = 0, rqTail = 0;
 static void pushReport(const uint8_t* d, size_t len, uint8_t kind = 0, uint8_t id = 0) {
   uint8_t n = (rqHead + 1) & 31;
-  if (n == rqTail) return;                       // черга повна — пропускаємо
-  Rep& r = rq[rqHead]; r.len = len > sizeof r.d ? sizeof r.d : len; r.kind = kind; r.id = id; memcpy(r.d, d, r.len);
-  rqHead = n;
+  const bool full = n == rqTail;                 // черга повна: останній звіт замінює передостанній — рух не шкода, а «кнопку відпущено» губити не можна, інакше вона лишиться затиснутою
+  Rep& r = rq[full ? (rqHead + 31) & 31 : rqHead]; r.len = len > sizeof r.d ? sizeof r.d : len; r.kind = kind; r.id = id; memcpy(r.d, d, r.len);
+  if (!full) rqHead = n;
 }
 static HidMap hmap, umap[2]; static bool hmapOk = false, umapOk[2] = {};          // як читати звіти підключеного пристрою
 
 static volatile BhState state = BH_IDLE;
 static char connName[24] = "";
 static uint8_t connKind = 0;
-static float curX = 64, curY = 32; static uint32_t curT = 0;
-static int accX = 0, accY = 0;
 static uint8_t prevKeys[6] = {}, prevBtns = 0;
 
 static uint8_t usageToPin(uint8_t u) {
@@ -70,24 +69,11 @@ static void handleKeyboard(const uint8_t* d) {           // d: mod, 0, k1..k6
   sysWake();
 }
 
-static void handleMouse(uint8_t btns, int dx, int dy, int wheel) {
-  if ((btns & 1) != (prevBtns & 1)) keyRemote(BTN_A, btns & 1);
-  if ((btns & 2) != (prevBtns & 2)) keyRemote(BTN_B, btns & 2);
-  prevBtns = btns;
-  if (wheel) keyRemote(wheel > 0 ? BTN_UP : BTN_DOWN, true, 60);
-  curX = constrain(curX + dx * 0.35f, 0.0f, 127.0f);
-  curY = constrain(curY + dy * 0.35f, 0.0f, 63.0f);
-  // рух миші «накопичується» у стрілки — як трекбол
-  accX += dx; accY += dy;
-  const int STEP = 40;
-  if (accX > STEP) { keyRemote(BTN_RIGHT, true, 50); accX = 0; } else if (accX < -STEP) { keyRemote(BTN_LEFT, true, 50); accX = 0; }
-  if (accY > STEP) { keyRemote(BTN_DOWN, true, 50); accY = 0; } else if (accY < -STEP) { keyRemote(BTN_UP, true, 50); accY = 0; }
-  if (dx || dy || btns || wheel) { curT = millis(); sysWake(); }
-}
+static void handleMouse(uint8_t btns, int dx, int dy, int wheel) { prevBtns = btns; ptrReport(btns, dx, dy, wheel); }
 
 static void hostWatch();
 void bhLoop() {
-  hostWatch();
+  hostWatch(); ptrBegin();
   while (rqTail != rqHead) {
     const Rep r = rq[rqTail];
     rqTail = (rqTail + 1) & 31;
@@ -107,20 +93,7 @@ void bhLoop() {
       if (r.len >= 9) handleKeyboard(r.d + 1); else if (r.len == 8) handleKeyboard(r.d);
     } else if (r.len >= 3) handleMouse(r.d[0], (int8_t)r.d[1], (int8_t)r.d[2], r.len >= 4 ? (int8_t)r.d[3] : 0);
   }
-}
-
-// Курсор 5×7 — маленький, ховається через 2 с без руху
-void bhDrawCursor() {
-  if (!curT || millis() - curT > 2000) return;
-  static const uint8_t C[7] = {0x01, 0x03, 0x07, 0x0f, 0x1f, 0x06, 0x0c};
-  int x = (int)curX, y = (int)curY;
-  for (int r = 0; r < 7; r++) for (int c = 0; c < 5; c++) {
-    int px = x + c, py = y + r; if (px > 127 || py > 63) continue;
-    bool in = C[r] >> c & 1, edge = !in && ((c > 0 && C[r] >> (c - 1) & 1) || (r > 0 && C[r - 1] >> c & 1));
-    if (in) { u8g2.setDrawColor(2); u8g2.drawPixel(px, py); }
-    else if (edge) { u8g2.setDrawColor(0); u8g2.drawPixel(px, py); }
-  }
-  u8g2.setDrawColor(1);
+  ptrEnd();
 }
 
 BhState bhState() { return state; }
@@ -159,7 +132,7 @@ void bleInit() {
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
   NimBLEDevice::setPower(ESP_PWR_LVL_P3);                        // P9 на батареї давав просідання напруги і перезавантаження
 }
-static void releaseKeys() { for (uint8_t p : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}) keyRemote(p, false); }
+static void releaseKeys() { for (uint8_t p : {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}) keyRemote(p, false); ptrRelease(); }
 void bleShutdown() {
   if (!NimBLEDevice::getInitialized()) { stackWanted = false; return; }
   bhScanStop(); bhDisconnect();
@@ -218,14 +191,14 @@ static void onAir(const NimBLEAddress& ad, const Air& a) {
     BhDevice& d = devs[i]; d.rssi = (d.rssi * 3 + a.rssi) / 4; if (a.name[0]) strlcpy(d.name, a.name, sizeof d.name); if (k < 8 && (d.kind >= 8 || k)) d.kind = k; else if (d.kind == 8 && k == 9) d.kind = 9; return;
   }
   // без імені — здебільшого телефони й датчики: їх лише рахуємо. Але мишка може й не назватись, тож зовсім близькі (до півметра) за кілька секунд теж показуємо
-  if (k == 8) { static NimBLEAddress lastA; if (!(ad == lastA)) { lastA = ad; nOther = nOther + 1; } int near = 0; for (int i = 0; i < n; i++) near += devs[i].kind == 8; if (a.rssi < -58 || millis() - airT0 < 6000 || near >= 3) return; }
+  if (k == 8) { static uint16_t heard[32]; static uint8_t hw = 0; if (!nOther) { memset(heard, 0, sizeof heard); hw = 0; } const uint8_t* q = ad.getNative(); const uint16_t h = (q[0] | q[1] << 8) ^ (q[2] | q[3] << 8) | 1; bool old = false; for (uint16_t v : heard) old |= v == h; if (!old) { heard[hw++ & 31] = h; nOther = nOther + 1; } int near = 0; for (int i = 0; i < n; i++) near += devs[i].kind == 8; if (a.rssi < -58 || millis() - airT0 < 6000 || near >= 3) return; }
   int at = n; if (n >= MAXD) { if (k >= 8) return; at = -1; for (int i = 0; i < MAXD; i++) if (devs[i].kind >= 8) at = i; if (at < 0) return; }      // місця немає — миша важливіша за чужі навушники
   if (a.name[0]) strlcpy(devs[at].name, a.name, sizeof devs[0].name); else snprintf(devs[at].name, sizeof devs[0].name, "%s %s", k == 2 ? "Mouse" : k == 1 ? "Keyboard" : k == 8 ? "No name" : "Device", ad.toString().c_str() + 12);
   devs[at].rssi = a.rssi; devs[at].kind = k; addrs[at] = ad; if (at >= nDevs) nDevs = at + 1;
 }
 
 class HostClientCb : public NimBLEClientCallbacks {
-  void onDisconnect(NimBLEClient*) override { if (state == BH_CONNECTED) state = BH_IDLE; releaseKeys(); }
+  void onDisconnect(NimBLEClient*) override { if (state == BH_CONNECTED) state = BH_IDLE; releaseKeys(); esp_coex_preference_set(ESP_COEX_PREFER_BALANCE); }
   uint32_t onPassKeyRequest() override { return 0; }
   bool onConfirmPIN(uint32_t) override { return true; }
 };
@@ -251,7 +224,7 @@ static void onReport(NimBLERemoteCharacteristic* c, uint8_t* d, size_t len, bool
 static NimBLEAddress cAddr; static char cName[24]; static uint8_t cKind; static bool cQuiet;
 static bool doConnect() {
   if (!client) { client = NimBLEDevice::createClient(); if (!client) return false; client->setClientCallbacks(&clientCb, false); }
-  client->setConnectTimeout(cQuiet ? 4 : 8);
+  client->setConnectTimeout(cQuiet ? 4 : 8); client->setConnectionParams(6, 12, 0, 400);      // 7,5–15 мс: бібліотека сама просить 20–40, і мишка рухалась ривками
   failWhy = "No answer: wake it up"; if (!client->connect(cAddr)) return false;
   if (connAbort) return false; failWhy = "It refused to pair";
   client->secureConnection();                                   // клавіатури шлють звіти лише по шифрованому каналу
@@ -267,6 +240,7 @@ static bool doConnect() {
     if (c->subscribe(true, onReport)) subs++;
   }
   failWhy = "Unknown device format"; if (!subs) return false;
+  client->updateConnParams(6, 12, 20, 400); client->setConnectionParams(6, 12, 20, 400);      // мовчить — хай спить, її батарейка живе довше; рух передає одразу
   if (cKind >= 8) cKind = 0; if (hmapOk && !cKind) cKind = hmap.x.ok ? 2 : 1;
   strlcpy(connName, cName, sizeof connName); connKind = cKind;
   memset(prevKeys, 0, 6); prevBtns = 0;
@@ -280,6 +254,7 @@ static void connTask(void*) {
   airStop();
   bool ok = doConnect();
   if (!ok && client && client->isConnected()) client->disconnect();
+  if (ok) esp_coex_preference_set(ESP_COEX_PREFER_BT);              // Wi-Fi почекає ці кілька мілісекунд, рух — ні
   state = ok ? BH_CONNECTED : cQuiet || connAbort ? BH_IDLE : BH_FAILED;
   bhConnStackLeft = uxTaskGetStackHighWaterMark(nullptr);
   connBusy = false;

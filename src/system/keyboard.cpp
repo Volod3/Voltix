@@ -8,6 +8,7 @@
 #include "words.h"
 #include "clip.h"
 #include "voice.h"
+#include "pointer.h"
 
 // Сторінки: 0 — англ. малі, 1 — англ. великі, 2 — символи, 3 — укр. малі, 4 — укр. великі.
 static const char* const KB_EN[3][4] = {
@@ -271,7 +272,17 @@ void kbCtrl(char c) {                                     // Ctrl+C / X / V / A 
 }
 
 // ══ Кнопки ════════════════════════════════════════════════════════════════════
+static int sgX[4];                                         // де починається кожна підказка
+static void point() {                                      // мишка: клавіша під курсором вибирається сама, клік друкує
+  const int was = kb.row * 100 + kb.col, X0 = 4, Y0 = 23, KW = 12, KH = 8;
+  for (int r = 0; r < 4; r++) for (int c = 0; c < 10; c++) if (ptrTouch(X0 + c * KW, Y0 + r * KH, KW, KH)) { kb.row = r; kb.col = c; }
+  for (int k = 0; k < NSPEC; k++) if (ptrTouch(X0 + specStart(k) * KW, Y0 + 4 * KH, SPECIAL_W[k] * KW, KH + 1)) { kb.row = ROW_SPEC; kb.col = specStart(k); }
+  if (kb.row != ROW_TEXT) for (int i = 0; i < nSug; i++) if (ptrTouch(sgX[i], 14, sgX[i + 1] - sgX[i], 8)) { kb.row = ROW_SUG; kb.sel = i; }
+  if (ptrTouch(0, 0, 128, 13)) kb.row = ROW_TEXT;
+  ptrZone(0, 0, 128, 64, BTN_A); if (kb.row * 100 + kb.col != was) audioEvent(SND_NAV);
+}
 static KbResult input() {
+  point();
   if (kb.row == ROW_TEXT) {                               // курсор у тексті
     if (keyRepeat(BTN_LEFT) && kb.cur) { kb.cur = prevPos(kb.cur); touched(); audioEvent(SND_NAV); }
     if (keyRepeat(BTN_RIGHT) && kb.buf[kb.cur]) { do kb.cur++; while ((kb.buf[kb.cur] & 0xC0) == 0x80); touched(); audioEvent(SND_NAV); }
@@ -386,7 +397,7 @@ KbResult kbRun() {
     if (blink) u8g2.drawVLine(cx, 2, 9);
   }
   // підказки (ширина комірки — за довжиною слова) або назва поля
-  const int SY = 14; static int sgX[4];
+  const int SY = 14;
   if (kb.row == ROW_TEXT) { u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(SY + 6, "hold A: copy, paste, phrases"); }
   else if (nSug) {
     u8g2.setFont(UI_FONT);

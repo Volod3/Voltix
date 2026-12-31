@@ -103,7 +103,7 @@ const char* linkOffer(LinkPeer& p, const char* path) {
 static void destPath(const char* name, char* o, size_t n) {
   const char* dot = strrchr(name, '.'); const char* e = dot ? dot : ""; bool ap = !strcasecmp(e, ".vap"), game = false;
   if (ap) { File f = LittleFS.open(PART, "r"); char b[401]; const size_t k = f ? f.read((uint8_t*)b, 400) : 0; b[k] = 0; const char* q = strstr(b, "]]"); const char* t = strstr(b, "type = game"); game = t && (!q || t < q); if (f) f.close(); }
-  const char* dir = ap ? game ? "/games" : "/apps" : !strcasecmp(e, ".hex") ? "/arduboy" : !strcasecmp(e, ".vxi") || !strcasecmp(e, ".bmp") ? "/images" : "/received"; LittleFS.mkdir(dir);
+  const char* dir = ap ? game ? "/games" : "/apps" : !strcasecmp(e, ".vgm") ? "/games" : !strcasecmp(e, ".hex") ? "/arduboy" : !strcasecmp(e, ".vxi") || !strcasecmp(e, ".bmp") ? "/images" : "/received"; LittleFS.mkdir(dir);
   for (int k = 1; k < 100; k++) { if (k == 1) snprintf(o, n, "%s/%s", dir, name); else snprintf(o, n, "%s/%.*s %d%s", dir, (int)(dot ? dot - name : strlen(name)), name, k, e); if (!LittleFS.exists(o)) return; }
 }
 void linkAnswer(bool yes) {

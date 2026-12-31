@@ -28,3 +28,11 @@ GAct gPauseRun();                                             // меню пов
 // Рекорд: мітка + 4 байти в EEPROM (карта — config.h)
 uint32_t gBestLoad(int addr, uint8_t magic);
 void gBestSave(int addr, uint8_t magic, uint32_t v);
+
+// Збереження гри (гроші, рівні, снасті): файл /games/data/<назва>.sav. gLoad: false — ще немає або від іншої версії гри
+bool gLoad(const char* name, void* data, size_t n);
+bool gSave(const char* name, const void* data, size_t n);
+
+// Швидкий синус із таблиці — для хвиль і анімацій, яких тисячі за кадр
+float gSin(float a);
+inline float gCos(float a) { return gSin(a + 1.5707963f); }

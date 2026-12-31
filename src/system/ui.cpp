@@ -8,6 +8,7 @@
 #include "net.h"
 #include "downloads.h"
 #include "blehost.h"
+#include "pointer.h"
 #include "board.h"
 #include <dirent.h>
 #include <sys/stat.h>
@@ -35,6 +36,7 @@ static int keyIdx(uint8_t pin);
 void keyRemote(uint8_t pin, bool down, uint16_t ms) {
   int i = keyIdx(pin); if (i < 0) return;
   if (down) { remoteUntil[i] = ms ? millis() + ms : 0; remoteSeen &= ~(1 << i); remoteMask |= 1 << i; }
+  else if ((remoteMask >> i & 1) && !(remoteSeen >> i & 1)) remoteUntil[i] = uiStamp();      // натиснули й відпустили між двома кадрами: хай кадр це побачить
   else remoteMask &= ~(1 << i);
 }
 bool keyRawDown(uint8_t pin) {
@@ -65,7 +67,9 @@ void uiFrameBegin() {
   for (int i = 0; i < 6; i++) {
     // антибрязкіт «з блокуванням»: зміна приймається одразу (жодне коротке натискання
     // не губиться навіть при 30 к/с), а наступні 25 мс брязкіт контактів ігнорується
-    bool raw = keyRawDown(KEYS[i]);
+    static bool phys[6]; const bool ph = digitalRead(KEYS[i]) == LOW;
+    if (ph && !phys[i]) { ptrPhysical(); if (remoteMask) { if (remoteMask >> i & 1) kPrev[i] = false; remoteMask = 0; } }      // справжня кнопка головніша за мишку й пульт: що б там не «тримали», вона спрацює
+    phys[i] = ph; bool raw = keyRawDown(KEYS[i]);
     kRaw[i] = raw; if (raw) remoteSeen |= 1 << i;
     if (raw != kStable[i] && now - kChangeT[i] >= 25) { kStable[i] = raw; kChangeT[i] = now; }
     bool s = kStable[i];
@@ -574,6 +578,7 @@ bool uiListInput(UiList& l) {
   int old = l.idx;
   if (keyRepeat(BTN_UP)) { if (l.idx > 0) l.idx--; else if (l.wrap && keyPressed(BTN_UP)) l.idx = l.count - 1; }
   if (keyRepeat(BTN_DOWN)) { if (l.idx < l.count - 1) l.idx++; else if (l.wrap && keyPressed(BTN_DOWN)) l.idx = 0; }
+  ptrList(l, menuDraw ? 40 : 0);
   if (l.idx != old) { audioEvent(SND_NAV); return true; }
   return false;
 }
@@ -748,7 +753,7 @@ static void uiClipRBox(int x, int y, int w, int h, int r) {
 }
 
 // ══ «Ти що, з глузду з'їхав?» ═════════════════════════════════════════════════
-// Понад 200 мА від акумулятора — згори вниз головою вилазить персонаж і каже, скільки приставка їсть.
+// Понад 300 мА (Settings → Battery → Power warning) від акумулятора — згори вниз головою вилазить персонаж і каже, скільки приставка їсть.
 #if __has_include("../apps/local_art.h")
 #include "../apps/local_art.h"
 #else
@@ -871,7 +876,7 @@ void uiOverlay() {
   drawHoldSheet();
   drawInvertRipple();
   drawReveal();
-  bhDrawCursor();      // курсор Bluetooth-миші
+  ptrDraw();           // курсор мишки
 }
 
 void uiScreenMove(int& was, int now, int home) { if (navJustEntered()) was = now; if (was == now) return; u8g2.startTransition(now == home || (now < was && was != home) ? -1 : 1); was = now; }
@@ -944,6 +949,7 @@ bool uiConfirm(const char* title, const char* l1, const char* l2) {
       uiXorBox(11 + (int)roundf(constrain(selX, -0.04f, 1.04f) * 57), 43, 49, 14, 3);
     }
     u8g2.sendBuffer();
+    { const int o = ptrOver(11, 43, 49, 14) ? 0 : ptrOver(68, 43, 49, 14) ? 1 : sel; if (o != sel) { sel = o; audioEvent(SND_NAV); } }
     if (keyPressed(BTN_LEFT) || keyPressed(BTN_RIGHT)) { sel ^= 1; audioEvent(SND_NAV); }
     if (keyPressed(BTN_A)) { audioEvent(sel ? SND_SELECT : SND_BACK); keyConsumeAll(); u8g2.startTransition(0, 180); return sel == 1; }
     if (keyPressed(BTN_B)) { audioEvent(SND_BACK); keyConsumeAll(); u8g2.startTransition(0, 180); return false; }
@@ -1001,7 +1007,7 @@ int uiMenuRun(const UiMenuItem* it, int n) {
   if (mn.l.idx >= n) { mn.l.idx = n - 1; mn.l.cur = n - 1; }
   if (mn.on) {
     mn.l.count = n; mn.l.top = 13; mn.l.rowH = 12; mn.l.visible = 4; mn.l.wrap = true;
-    uiListInput(mn.l);
+    menuDraw = true; uiListInput(mn.l); menuDraw = false;
     if (keyPressed(BTN_A)) { r = mn.l.idx; audioEvent(SND_SELECT); keyConsume(BTN_A); }
     else if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { mn.on = false; r = -2; audioEvent(SND_BACK); }
     else if (keyPressed(BTN_RIGHT)) { r = mn.l.idx; audioEvent(SND_SELECT); keyConsume(BTN_RIGHT); }

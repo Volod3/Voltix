@@ -2,6 +2,7 @@
 #include "../voltix.h"
 #include "board.h"
 #include "vap.h"
+#include "vgm.h"
 const char* const VAP_PERM[VAP_PERMS] = {"pins", "sensors", "files", "net", "background", "system"};
 static const char MARK[] = "--[[ cover";
 
@@ -10,6 +11,7 @@ static void put(char* o, const char* s, size_t cap) { strlcpy(o, s, cap); size_t
 
 void vapHead(File& f, const char* file, VapHead& h) {
   memset(&h, 0, sizeof h); memcpy(h.icon, ICON_APPS, 32); put(h.name, file, sizeof h.name); if (char* d = strrchr(h.name, '.')) *d = 0;
+  if (vgmIs(file)) { VgmHead* g = (VgmHead*)bigAlloc(sizeof(VgmHead)); if (g && vgmHead(f, *g)) { put(h.name, g->name, sizeof h.name); put(h.hint, g->hint, sizeof h.hint); put(h.ver, g->ver, sizeof h.ver); put(h.about, g->about, sizeof h.about); strcpy(h.by, "Voltix"); memcpy(h.icon, g->icon, 32); h.hasIcon = true; } free(g); return; }
   char* all = (char*)bigAlloc(1501); if (!all) return; all[f.read((uint8_t*)all, 1500)] = 0; int row = -1;      // одним читанням: побайтово це десятки мс
   for (char *q = all, *s; *q;) {
     char* e = q + strcspn(q, "\n"); const bool last = !*e; *e = 0; s = trim(q);
@@ -28,7 +30,7 @@ void vapHead(File& f, const char* file, VapHead& h) {
   free(all);
 }
 
-bool vapIs(const char* p) { const size_t l = strlen(p); const int n = !strncmp(p, "/apps/", 6) ? 6 : !strncmp(p, "/games/", 7) ? 7 : 0; return n && l < FS_PATH && l > (size_t)n + 4 && !strcasecmp(p + l - 4, ".vap") && !strchr(p + n, '/') && p[n] != '.'; }
+bool vapIs(const char* p) { const size_t l = strlen(p); const int n = !strncmp(p, "/apps/", 6) ? 6 : !strncmp(p, "/games/", 7) ? 7 : 0; return n && l < FS_PATH && l > (size_t)n + 4 && (!strcasecmp(p + l - 4, ".vap") || (n == 7 && vgmIs(p))) && !strchr(p + n, '/') && p[n] != '.'; }
 void vapPicPath(const char* path, char* o, size_t n) { const char* b = strrchr(path, '/'); snprintf(o, n, "%.*s/data%s.pic", (int)(b - path), path, b); }
 
 // Обкладинка лежить у хвості файлу: 1368 знаків base64, можливо, розбитих на рядки
@@ -38,7 +40,8 @@ static char* tail(const char* path, char*& at) {              // останні 
   f.seek(n > TAIL ? n - TAIL : 0); b[f.read((uint8_t*)b, TAIL)] = 0; for (char* p = b; (p = strstr(p, MARK)); p++) at = p; return b;
 }
 uint32_t vapCover(const char* path, uint8_t* out) {
-  uint32_t h = 2166136261u; char *at, *b = tail(path, at); size_t n = 0;
+  uint32_t h = 2166136261u; if (vgmIs(path)) { uint8_t t[128]; File f = LittleFS.open(path, "r"); if (!f || !f.seek(sizeof(VgmHead))) return 0; for (int k = 0; k < 8; k++) { if (f.read(t, 128) != 128) return 0; if (out) memcpy(out + k * 128, t, 128); for (uint8_t c : t) h = (h ^ c) * 16777619u; } return h | 1; }
+  char *at, *b = tail(path, at); size_t n = 0;
   if (at) { uint32_t v = 0; int bits = 0; for (const char* p = at + sizeof MARK - 1; *p && *p != ']' && n < 1024; p++) {
       const char c = *p; const int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1; if (d < 0) continue;
       h = (h ^ (uint8_t)c) * 16777619u; v = v << 6 | d; if ((bits += 6) >= 8) { bits -= 8; if (out) out[n] = v >> bits; n++; } } }

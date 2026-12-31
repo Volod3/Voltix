@@ -1,0 +1,88 @@
+// Voltix — ігри рідним кодом у файлах (опис — vgm.h)
+#include "../voltix.h"
+#include "board.h"
+#include "vgm.h"
+#if !defined(GAMEOS_EMU)
+#include <esp_heap_caps.h>
+#if defined(BOARD_ULTRA)
+#include <esp32s3/rom/cache.h>
+#endif
+extern "C" { extern const uint32_t voltixAbi[]; extern const uint32_t voltixAbiN; }
+#endif
+static const uint8_t CHIP = HAS_PSRAM ? 1 : 0;
+static char path[FS_PATH] = ""; static bool fresh = false; static GameMode from = MODE_GAMES;
+static void (*fRun)() = nullptr; static void (*fReset)() = nullptr;
+
+bool vgmIs(const char* p) { const size_t l = strlen(p); return l > 4 && !strcasecmp(p + l - 4, ".vgm"); }
+static const char* fits(const VgmHead& h) {
+  if (memcmp(h.magic, "VGM1", 4)) return "Not a Voltix game"; if (h.chip != CHIP) return HAS_PSRAM ? "Made for the light one" : "Made for the Ultra";
+  if (h.gen != VGM_GEN) return h.gen > VGM_GEN ? "Update the firmware" : "Download it again";
+#if !defined(GAMEOS_EMU)
+  if (h.imports > voltixAbiN) return "Update the firmware";
+#endif
+  return nullptr;
+}
+bool vgmHead(File& f, VgmHead& h) {
+  if (f.read((uint8_t*)&h, sizeof h) != sizeof h || memcmp(h.magic, "VGM1", 4)) { memset(&h, 0, sizeof h); return false; }
+  h.id[11] = h.name[24] = h.hint[32] = h.ver[9] = h.about[199] = 0; return true;
+}
+static uint32_t crcAdd(uint32_t c, const uint8_t* b, size_t n) {
+  static const uint32_t T[16] = {0, 0x1DB71064, 0x3B6E20C8, 0x26D930AC, 0x76DC4190, 0x6B6B51F4, 0x4DB26158, 0x5005713C, 0xEDB88320, 0xF00F9344, 0xD6D6A3E8, 0xCB61B38C, 0x9B64C2B0, 0x86D3D2D4, 0xA00AE278, 0xBDBDF21C};
+  while (n--) { c ^= *b++; c = c >> 4 ^ T[c & 15]; c = c >> 4 ^ T[c & 15]; } return c;
+}
+const char* vgmBad(const char* p) {
+  File f = LittleFS.open(p, "r"); VgmHead h; if (!f || !vgmHead(f, h)) return "File is damaged"; if (const char* e = fits(h)) return e;
+  uint8_t* b = (uint8_t*)malloc(1024); if (!b) return "Not enough memory"; uint32_t c = ~0u; for (int n; (n = f.read(b, 1024)) > 0;) c = crcAdd(c, b, n); free(b); return ~c == h.crc ? nullptr : "File is damaged";
+}
+const char* vgmPath() { return path; }
+
+#if defined(GAMEOS_EMU)
+// Емулятор: усі ігри вже зібрані разом із прошивкою, файл лише каже, яку з них відкрити
+#define G(n) extern void game##n##Reset(), game##n##Run()
+G(Space); G(Arkanoid); G(Hopper); G(Blocks); G(2048); G(Bunker); G(Nova); G(Fishing);
+static const struct { const char* id; void (*reset)(); void (*run)(); } ALL[] = {{"space", gameSpaceReset, gameSpaceRun}, {"arkanoid", gameArkanoidReset, gameArkanoidRun}, {"hopper", gameHopperReset, gameHopperRun}, {"blocks", gameBlocksReset, gameBlocksRun},
+  {"2048", game2048Reset, game2048Run}, {"bunker", gameBunkerReset, gameBunkerRun}, {"nova", gameNovaReset, gameNovaRun}, {"fishing", gameFishingReset, gameFishingRun}};
+void vgmClose() { fRun = fReset = nullptr; path[0] = 0; }
+static const char* load(const char* p) {
+  File f = LittleFS.open(p, "r"); VgmHead h; if (!f || !vgmHead(f, h)) return "File is damaged"; if (const char* e = fits(h)) return e;
+  for (auto& g : ALL) if (!strcmp(g.id, h.id)) { fRun = g.run; fReset = g.reset; return nullptr; } return "File is damaged";
+}
+#else
+static uint32_t* code = nullptr; static uint8_t* data = nullptr;      // code — де лежить код (на Ultra — адреса для запису)
+static uint32_t at = 0;                                               // …і звідки він виконується
+void vgmClose() { fRun = fReset = nullptr; path[0] = 0; heap_caps_free(code); heap_caps_free(data); code = nullptr; data = nullptr; }
+// Кожне місце з адресою містить: старші 2 біти — що це (1 код, 2 дані, 3 прошивка), решта — зсув; для прошивки — номер у таблиці (12 біт) і зсув від нього (18 біт, від −32 КБ)
+static uint32_t real(uint32_t v) { const uint32_t o = v & 0x3FFFFFFF; switch (v >> 30) { case 1: return at + o; case 2: return (uint32_t)data + o; case 3: return voltixAbi[o >> 18] + (o & 0x3FFFF) - 0x8000; } return o; }
+static bool patch(File& f, uint32_t n, uint32_t* base, uint32_t words) {      // список місць: крок у словах, 255 — «ще далі»
+  uint8_t b[128]; uint32_t w = 0; while (n) { const int k = f.read(b, min<uint32_t>(n, sizeof b)); if (k <= 0) return false; n -= k; for (int i = 0; i < k; i++) { w += b[i]; if (b[i] == 255) continue; if (w >= words) return false; base[w] = real(base[w]); } } return true;
+}
+static const char* load(const char* p) {
+  File f = LittleFS.open(p, "r"); VgmHead h; if (!f || !vgmHead(f, h)) return "File is damaged"; if (const char* e = fits(h)) return e;
+  if ((h.text | h.data) & 3 || h.text > 200000 || h.data > 200000 || h.bss > 200000 || h.reset >= h.text || h.run >= h.text || h.ctors + h.nCtors * 4 > h.data || f.size() != sizeof h + VGM_COVER + h.text + h.data + h.relText + h.relData) return "File is damaged";
+#if HAS_PSRAM
+  code = (uint32_t*)heap_caps_malloc(h.text + 32, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); at = (uint32_t)code + (0x42000000 - 0x3C000000);      // та сама сторінка PSRAM, лише видима шиною команд
+#else
+  code = (uint32_t*)heap_caps_malloc(h.text + 32, MALLOC_CAP_EXEC | MALLOC_CAP_32BIT); at = (uint32_t)code;                                    // сюди можна писати лише цілими словами
+#endif
+  data = (uint8_t*)heap_caps_calloc(1, h.data + h.bss + 16, HAS_PSRAM ? MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT : MALLOC_CAP_8BIT); uint32_t* const b = (uint32_t*)malloc(1024);
+  if (!code || !data || !b) { free(b); return "Not enough memory"; }
+  f.seek(sizeof h + VGM_COVER); bool ok = true; for (uint32_t o = 0; ok && o < h.text;) { const int k = f.read((uint8_t*)b, min<uint32_t>(1024, h.text - o)); if (k <= 0 || k & 3) { ok = false; break; } for (int i = 0; i < k / 4; i++) code[o / 4 + i] = b[i]; o += k; } free(b);
+  if (!ok || f.read(data, h.data) != h.data || !patch(f, h.relText, code, h.text / 4) || !patch(f, h.relData, (uint32_t*)data, h.data / 4)) return "File is damaged";
+#if HAS_PSRAM
+  Cache_WriteBack_Addr((uint32_t)code, h.text + 32); Cache_Invalidate_Addr(at & ~31u, h.text + 64);
+#endif
+  __asm__ __volatile__("memw\nisync"); for (uint32_t i = 0; i < h.nCtors; i++) ((void (*)())((uint32_t*)(data + h.ctors))[i])();
+  fReset = (void (*)())(at + h.reset); fRun = (void (*)())(at + h.run); return nullptr;
+}
+#endif
+
+const char* vgmOpen(const char* p) {
+  extern int luaAppsRunning(); char want[FS_PATH]; strlcpy(want, p, sizeof want); vgmClose(); if (const char* e = load(want)) { vgmClose(); return e; }
+  { extern void gPauseDrop(); gPauseDrop(); } strcpy(path, want); fresh = true; from = currentMode == MODE_MYGAMES ? MODE_MYGAMES : MODE_GAMES; if (currentMode != MODE_NATIVE) navGo(MODE_NATIVE); return nullptr;
+}
+void vgmRun() {
+  if (!fRun) { currentMode = MODE_GAMES; return; } if (fresh) { fresh = false; fReset(); } fRun();
+  if (currentMode == MODE_GAMES) currentMode = from;           // гра знає лише меню Games; відкрили з My games — туди й повертаємось
+}
+// Вийшли з гри — пам'ять вільна. Не одразу: сон чи сповіщення повертають у гру там, де зупинились
+void vgmIdle() { static uint32_t out = 0; if (!path[0] || currentMode == MODE_NATIVE) { out = 0; return; } if (!out) out = uiStamp(); if (millis() - out > 700) { vgmClose(); out = 0; } }

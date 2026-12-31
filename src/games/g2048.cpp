@@ -1,7 +1,6 @@
 // GameOS — гра 2048 (на спільному рушії games/engine)
 // Стрілки зсувають усі плитки, однакові зливаються. Плитки справді їдуть, злиті підстрибують, нова виростає. A — крок назад, B — пауза.
 #include "engine.h"
-#if HAS_PSRAM
 
 namespace G2048 {
 static const int X0 = 44, TW = 20, TH = 15, HS_ADDR = 485; static const uint8_t HS_MAGIC = 0xC8;
@@ -72,4 +71,3 @@ void run() {
 } // namespace G2048
 void game2048Reset() { G2048::st = G2048::TITLE; G2048::overT = 0; }
 void game2048Run() { G2048::run(); }
-#endif

@@ -70,6 +70,11 @@ static void ensureServer() {
 #endif
   }
 }
+// Бібліотека оголошує пошук невдалим через «час на канал × 20» і кидає його, хоча радіо ще слухає: поруч із Bluetooth чи під час з'єднання прохід
+// довший — і список лишався порожнім. Тому, якщо пошук справді почався, чекаємо на справжній кінець.
+static volatile bool scanGo = false; static volatile uint32_t scanGoT = 0;
+static void airScan(uint32_t ms) { scanGo = false; const bool ok = WiFi.scanNetworks(true, false, false, ms) == WIFI_SCAN_RUNNING; scanGoT = millis(); scanGo = ok; }
+static int airDone() { const int n = WiFi.scanComplete(); return n == WIFI_SCAN_FAILED && scanGo && millis() - scanGoT < 14000 ? WIFI_SCAN_RUNNING : n; }
 static void runOp(RadioOp op) {
   switch (op) {
     case OP_MODE: applyMode(); break;
@@ -81,8 +86,8 @@ static void runOp(RadioOp op) {
       WiFi.begin(ss, pw[0] ? pw : nullptr, pendCh, pendCh ? pendMac : nullptr); connT = millis(); break; }
     case OP_AP_ON: applyMode(); if (apOn) WiFi.softAP(vs.apSsid, strlen(vs.apPass) >= 8 ? vs.apPass : nullptr); break;
     case OP_AP_OFF: if (!apOn) { if (WiFi.getMode() & WIFI_AP) WiFi.softAPdisconnect(false); applyMode(); } break;
-    case OP_SCAN: WiFi.scanNetworks(true, false, false, SCAN_MS_PER_CH); break;
-    case OP_LOOK: WiFi.disconnect(false, false); WiFi.scanNetworks(true, false, false, 170); break;       // бібліотека вважає пошук невдалим через 20 таких проміжків: зі 110 не встигала
+    case OP_SCAN: airScan(SCAN_MS_PER_CH); break;
+    case OP_LOOK: WiFi.disconnect(false, false); airScan(120); break;
     case OP_SERVER: ensureServer(); break;
   }
 }
@@ -173,7 +178,7 @@ void netBegin() {
 
 static void retryLoop() {
   if (held || !keepTrying || !radioOn || scanning || looking || state != NET_FAILED) return;
-  if (!retryAt) { retryGap = constrain(retryGap + 4000, 4000u, 25000u); retryAt = millis() + retryGap; return; }
+  if (!retryAt) { retryGap = bhState() == BH_CONNECTED ? 90000u : constrain(retryGap + 4000, 4000u, 25000u); retryAt = millis() + retryGap; return; }
   if ((int32_t)(millis() - retryAt) < 0) return;
   retryAt = 0; if (!netSavedCount()) { keepTrying = false; return; }
   look();
@@ -185,11 +190,11 @@ void netLoop() {
 #endif
   if (busy()) return;
   if (looking) {
-    const int n = WiFi.scanComplete(); if (n >= 0) lookDone(n); else if (n == WIFI_SCAN_FAILED && millis() - lookT > 900) { lookT = millis(); if (++lookTry < 3) post(OP_LOOK); else lookDone(0); } else if (millis() - lookT > 9000) lookDone(0);
+    const int n = airDone(); if (n >= 0) lookDone(n); else if (n == WIFI_SCAN_FAILED && millis() - lookT > 900) { lookT = millis(); if (++lookTry < 3) post(OP_LOOK); else lookDone(0); } else if (millis() - lookT > 14000) lookDone(0);
     if (looking || busy()) return;
   }
   if (scanning) {
-    int n = WiFi.scanComplete();
+    int n = airDone();
     if (n >= 0) {
       // кожен прохід доповнює список: слабкі мережі, що не встигли відповісти в першому, з'являються в другому
       int k = scanPass == 0 ? 0 : max(0, scanCount);

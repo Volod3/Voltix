@@ -286,10 +286,14 @@ static void aBtnTest() { extern void bootButtonTest(); bootButtonTest(); }
 static int gHints() { return vs.kbdHints; }
 static void sHints(int v) { vs.kbdHints = v; saveAll(); }
 
+static int gMouse() { return vs.mouseSpd ? vs.mouseSpd : 3; }
+static void sMouse(int v) { vs.mouseSpd = v; saveAll(); }
+static const char* lMouse(int v) { static char b[6]; snprintf(b, sizeof b, "%d/5", v); return b; }
 static const Item CTRL_ITEMS[] = {
   {"Key repeat", T_CHOICE, gRep, sRep, 0, 2, 1, lRep, nullptr},
   {"Haptic clicks", T_TOGGLE, gVib, sVib, 0, 1, 1, nullptr, nullptr},
   {"Word hints", T_TOGGLE, gHints, sHints, 0, 1, 1, nullptr, nullptr},
+  {"Mouse speed", T_SLIDER, gMouse, sMouse, 1, 5, 1, lMouse, nullptr},
   {"IR noise filter", T_TOGGLE, gIrF, sIrF, 0, 1, 1, nullptr, nullptr},
   {"Button test", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aBtnTest},
 #if defined(BOARD_ULTRA)
@@ -316,13 +320,14 @@ static void sAOff(int v) { vs.autoOff = v; saveAll(); }
 static const char* lAOff(int v) { static const char* n[] = {"Never", "5 min", "10 min", "30 min", "1 hour"}; return n[v]; }
 static void aPowerOff() { if (uiConfirm("Power off", "Turn on again:", "hold A")) powerOff(); }
 
-static int gHog() { return vs.hogWarn; }
-static void sHog(int v) { vs.hogWarn = v; saveAll(); }
-static void aHog() { const PowerInfo& p = powerInfo(); uiHogShow(p.mA > 200 ? p.mA : 300); }
+static int gHog() { return !vs.hogWarn ? 0 : vs.hogAt ? min<int>(vs.hogAt, 6) : 3; }
+static void sHog(int v) { vs.hogWarn = v > 0; if (v) vs.hogAt = v; saveAll(); }
+static const char* lHog(int v) { static char b[12]; if (!v) return "Off"; snprintf(b, sizeof b, "%d mA", HOG_MA[v]); return b; }
+static void aHog() { const PowerInfo& p = powerInfo(); const int m = HOG_MA[min<int>(vs.hogAt, 6)]; uiHogShow(p.mA > m ? p.mA : m); }
 static const Item BAT_ITEMS[] = {
   {"Power saving", T_CHOICE, gSave, sSave, 0, 2, 1, lSave, nullptr},
   {"Auto power off", T_CHOICE, gAOff, sAOff, 0, 4, 1, lAOff, nullptr},
-  {"200 mA warning", T_TOGGLE, gHog, sHog, 0, 1, 1, nullptr, nullptr},
+  {"Power warning", T_CHOICE, gHog, sHog, 0, 6, 1, lHog, nullptr},
   {"Show the warning", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aHog},
   {"Now", T_INFO, nullptr, nullptr, 0, 0, 0, lBatNow, nullptr},
   {"Calibrate", T_ACTION, nullptr, nullptr, 0, 0, 0, lCalib, aCalib},
@@ -386,8 +391,8 @@ static const Category CATS[] = {
   {"Games", ICON_GAMES, GAME_ITEMS, N(GAME_ITEMS), "speed, sounds, records"},
   {"Connections", ICON_WIFI, NET_ITEMS, N(NET_ITEMS), "Wi-Fi, Bluetooth, time"},
   {"LED", ICON_LED, LED_ITEMS, N(LED_ITEMS), "RGB, effects"},
-  {"Controls", ICON_KEYBOARD, CTRL_ITEMS, N(CTRL_ITEMS), "buttons, IR"},
-  {"Battery", ICON_BATTERY, BAT_ITEMS, N(BAT_ITEMS), "saving, 200 mA warning"},
+  {"Controls", ICON_KEYBOARD, CTRL_ITEMS, N(CTRL_ITEMS), "buttons, mouse, IR"},
+  {"Battery", ICON_BATTERY, BAT_ITEMS, N(BAT_ITEMS), "saving, power warning"},
   {"System", ICON_CHIP, SYS_ITEMS, N(SYS_ITEMS), "storage, about, reset"},
 };
 

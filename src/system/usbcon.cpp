@@ -214,6 +214,9 @@ static void run(char* s) {
   if (!strcmp(s, "key")) {
     char* ms = strchr(arg, ' '); if (ms) *ms++ = 0;
     int p = keyPin(arg); if (p >= 0) keyRemote(p, true, ms ? atoi(ms) : 60); else Serial.println("key?");
+  } else if (!strcmp(s, "scan")) {                       // scan — почати пошук мереж; далі та сама команда показує, як іде (назв не друкуємо)
+    if (!strcmp(arg, "go")) netScanStart(); Serial.printf("scanning %d, found %d, age %u ms\n", netScanning(), netScanCount(), (unsigned)netScanAgeMs());
+    for (int i = 0; i < netScanCount(); i++) if (const NetAP* a = netScanResult(i)) Serial.printf("%d:%d ", a->channel, a->rssi); Serial.println();
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
   } else if (!strcmp(s, "net")) {                        // net — останні запити по кроках; net <адреса> — завантажити й показати кроки
     if (*arg) { if (!inetFetch(arg, strstr(arg, ".hex") ? IJ_SHOP : IJ_WEB)) { Serial.println("busy"); return; } const InetJob j = strstr(arg, ".hex") ? IJ_SHOP : IJ_WEB; uiUnlock(); while (inetStatus(j) == IS_BUSY) delay(20); uiLock(); Serial.printf("%s%u bytes\n", inetStatus(j) == IS_OK ? "ok, " : (String(inetError(j)) + ", ").c_str(), (unsigned)inetBodyLen(j)); inetFree(j); }
@@ -229,6 +232,7 @@ static void run(char* s) {
     for (int i = 0; i < (int)r.length(); i += 200) { for (uint32_t t = millis(); Serial.availableForWrite() < 220 && millis() - t < 200;) delay(1); Serial.print(r.substring(i, i + 200)); }
     if (!r.endsWith("\n")) Serial.println();
   }
+  else if (!strcmp(s, "open")) { extern void luaAppOpen(const char*); luaAppOpen(arg); }                       // open /games/Blocks.vgm
   else if (!strcmp(s, "home")) { extern void goHome(); goHome(); }
   else if (!strcmp(s, "mem")) { mem(); extern void tickGuardShow(); tickGuardShow(); }
   else if (!strcmp(s, "buz")) buzTest(arg);

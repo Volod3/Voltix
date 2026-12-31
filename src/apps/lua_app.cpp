@@ -11,6 +11,7 @@
 #include "../system/expmod.h"
 #include "../system/shell.h"
 #include "../system/vap.h"
+#include "../system/vgm.h"
 #include "../system/library.h"
 #include <time.h>
 extern "C" {
@@ -34,7 +35,7 @@ static const int MAX_APPS = HAS_PSRAM ? 40 : 16;
 static App* app = nullptr; static int nApps = 0;
 static bool gamesView = false; static const char* dirOf(bool games) { return games ? "/games" : "/apps"; }      // My games і My apps — той самий екран над двома теками
 static void inDir(char* o, size_t n, const char* file, const char* sub = "") { snprintf(o, n, "%s%s/%s", dirOf(gamesView), sub, file); }
-static bool isApp(const char* n) { size_t l = strlen(n); return l > 4 && !strcasecmp(n + l - 4, ".vap"); }
+static bool isApp(const char* n) { size_t l = strlen(n); return l > 4 && (!strcasecmp(n + l - 4, ".vap") || (gamesView && vgmIs(n))); }
 static char* trim(char* s) { while (*s == ' ' || *s == '\t') s++; char* e = s + strlen(s); while (e > s && (e[-1] == ' ' || e[-1] == '\r' || e[-1] == '\n' || e[-1] == '\t')) *--e = 0; return s; }
 static void plain(App& a) { strlcpy(a.name, a.file, sizeof a.name); if (char* d = strrchr(a.name, '.')) *d = 0; }
 static void readHeader(File& f, App& a) { VapHead* h = (VapHead*)bigAlloc(sizeof(VapHead)); a.ready = true; if (!h) return; vapHead(f, a.file, *h); strcpy(a.name, h->name); memcpy(a.icon, h->icon, 32); a.want = h->want; strlcpy(a.hint, h->hint, sizeof a.hint); free(h); }
@@ -417,20 +418,24 @@ static bool makeApp(const char* name, int t, char* file, size_t cap) {
   File f = LittleFS.open(p, "w"); if (!f) { uiToast("Cannot create"); return false; }
   f.print("--[[ GameOS app\n"); f.printf(T_CODE[t], base); f.close(); fsInvalidate(); return true;
 }
+void luaAppOpen(const char* path);
 static void launch(int i) {
   App& a = app[i]; sel = i; needHeader(a);
+  if (vgmIs(a.file)) { char p[FS_PATH]; inDir(p, sizeof p, a.file); scr = S_LIST; luaAppOpen(p); return; }
   if (a.want && !a.asked) { scr = S_ASK; firstAsk = true; a.allow = a.want; pl = UiList(); for (float& k : knob) k = -1; u8g2.startTransition(1); return; }
   if (appStart(a)) { scr = S_LIST; u8g2.startTransition(1); keyConsumeAll(); audioEvent(SND_SELECT); } else if (errRun.err[0]) { scr = S_ERR; audioEvent(SND_ERROR); u8g2.startTransition(1); }
 }
-void luaAppOpen(const char* path) { const char* b = strrchr(path, '/'); strlcpy(pendingFile, b ? b + 1 : path, sizeof pendingFile); const GameMode m = strncmp(path, "/games/", 7) ? MODE_APPS : MODE_MYGAMES; errRun.err[0] = 0; direct = currentMode != m; navGo(m); }
+void luaAppOpen(const char* path) {
+  if (vgmIs(path)) { keyConsumeAll(); if (const char* e = vgmOpen(path)) { uiToast(e); audioEvent(SND_ERROR); } return; }      // рідний код: одразу гра, без проміжних екранів
+  const char* b = strrchr(path, '/'); strlcpy(pendingFile, b ? b + 1 : path, sizeof pendingFile); const GameMode m = strncmp(path, "/games/", 7) ? MODE_APPS : MODE_MYGAMES; errRun.err[0] = 0; direct = currentMode != m; navGo(m); }
 // Стерти разом з усім, що їй належить: даними, картинкою, попередньою версією, дозволами
 void luaAppDelete(const char* path) {
   char f[FS_NAME], p[FS_PATH + 12]; strlcpy(f, strrchr(path, '/') + 1, sizeof f); const bool g = path[1] == 'g'; for (Run& r : runs) if (r.L && r.game == g && !strcmp(r.file, f)) appStop(&r);
-  LittleFS.remove(path); for (int k = 0; k < 3; k++) { if (!k) snprintf(p, sizeof p, "%s/data/%s", dirOf(g), f); else if (k == 1) vapPicPath(path, p, sizeof p); else snprintf(p, sizeof p, "/apps/.old/%s", f); if (LittleFS.exists(p)) LittleFS.remove(p); } luaAppForget(f); fsInvalidate();
+  if (!strcmp(path, vgmPath())) vgmClose(); LittleFS.remove(path); for (int k = 0; k < 3; k++) { if (!k) snprintf(p, sizeof p, "%s/data/%s", dirOf(g), f); else if (k == 1) vapPicPath(path, p, sizeof p); else snprintf(p, sizeof p, "/apps/.old/%s", f); if (LittleFS.exists(p)) LittleFS.remove(p); } luaAppForget(f); fsInvalidate();
 }
 // Між My games і My apps — разом із рекордами й картинкою. nullptr — готово, інакше чому ні
 const char* luaAppMove(const char* p, bool toGames) {
-  const char* const file = strrchr(p, '/') + 1; const bool g = p[1] == 'g'; if (g == toGames) return nullptr; const char *to = dirOf(toGames), *from = dirOf(g); char q[FS_PATH], a[FS_PATH + 12], b[FS_PATH + 12]; for (Run& r : runs) if (r.L && r.game == g && !strcmp(r.file, file)) appStop(&r);
+  const char* const file = strrchr(p, '/') + 1; const bool g = p[1] == 'g'; if (g == toGames) return nullptr; if (vgmIs(p)) return "Games stay in My games"; const char *to = dirOf(toGames), *from = dirOf(g); char q[FS_PATH], a[FS_PATH + 12], b[FS_PATH + 12]; for (Run& r : runs) if (r.L && r.game == g && !strcmp(r.file, file)) appStop(&r);
   snprintf(q, sizeof q, "%s/%s", to, file); LittleFS.mkdir(to); if (LittleFS.exists(q)) return "This name is taken"; if (!LittleFS.rename(p, q)) return "Failed"; snprintf(a, sizeof a, "%s/data", to); LittleFS.mkdir(a);
   snprintf(a, sizeof a, "%s/data/%s", from, file); snprintf(b, sizeof b, "%s/data/%s", to, file); if (LittleFS.exists(a)) LittleFS.rename(a, b); vapPicPath(p, a, sizeof a); vapPicPath(q, b, sizeof b); if (LittleFS.exists(a)) LittleFS.rename(a, b); fsInvalidate(); return nullptr;
 }
@@ -439,7 +444,7 @@ void luaAppState(String& run, String& bad, String& err, bool& asks) { asks = scr
 // Свої ігри в меню Games — поряд із вбудованими
 int luaGames() { if (front) return gamesView ? nApps : 0; if (!gamesView) { gamesView = true; appsGen = fsGen - 1; nApps = 0; l = UiList(); scr = S_LIST; } scanApps(); headersStep(); return nApps; }
 bool luaGame(int i, const char*& name, const uint8_t*& icon, const char*& hint) { if (i < 0 || i >= nApps) return false; name = app[i].name; icon = app[i].icon; hint = app[i].hint; return true; }
-void luaGameRun(int i) { char p[FS_PATH]; if (i < 0 || i >= nApps) return; inDir(p, sizeof p, app[i].file); luaAppOpen(p); }
+void luaGameRun(int i) { char p[FS_PATH]; if (i < 0 || i >= nApps) return; gamesView = true; inDir(p, sizeof p, app[i].file); luaAppOpen(p); }
 
 static int permRow[NPERM]; static int nPerm;
 static void permScreen() {
@@ -549,7 +554,7 @@ void appLuaRun() {
     if (keyPressed(BTN_B) || (!sl && keyPressed(BTN_LEFT))) { audioEvent(SND_BACK); if (sl && shTo > 0) { shTo = 0; return; } navBack(); return; }
     if (onApp && (fired || (!sl && keyPressed(BTN_RIGHT)))) {
       nm = 0; auto add = [&](const char* n, uint8_t a) { mi[nm] = {n, nullptr}; act[nm++] = a; };
-      add("Run", 0); if (findRun(app[l.idx].file)) add("Stop", 1); if (app[l.idx].want) add("Access", 2); add("Edit", 3); if (HAS_PSRAM && vs.aiAgent) add("Ask AI", 6); { char o[FS_PATH]; snprintf(o, sizeof o, "/apps/.old/%s", app[l.idx].file); if (HAS_PSRAM && LittleFS.exists(o)) add("Undo AI edit", 5); } add("Send", 7); add(gamesView ? "To My apps" : "To My games", 8); add("Delete", 4); if (HAS_PSRAM && gamesView) { add("View", 9); mi[nm - 1].value = sl ? "slides" : "list"; } uiMenuOpen();
+      add("Run", 0); if (findRun(app[l.idx].file)) add("Stop", 1); if (app[l.idx].want) add("Access", 2); const bool nat = vgmIs(app[l.idx].file); if (!nat) add("Edit", 3); if (HAS_PSRAM && vs.aiAgent && !nat) add("Ask AI", 6); { char o[FS_PATH]; snprintf(o, sizeof o, "/apps/.old/%s", app[l.idx].file); if (HAS_PSRAM && LittleFS.exists(o)) add("Undo AI edit", 5); } add("Send", 7); if (!nat) add(gamesView ? "To My apps" : "To My games", 8); add("Delete", 4); if (HAS_PSRAM && gamesView) { add("View", 9); mi[nm - 1].value = sl ? "slides" : "list"; } uiMenuOpen();
     } else if (keyTapped(BTN_A, 500)) { if (onApp) launch(l.idx); else { audioEvent(SND_SELECT); u8g2.startTransition(1); keyConsumeAll();
       if (gamesView && l.idx == nApps) { getting = true; getGamesOpen(); } else if (gamesView) { tmpl = 1; strlcpy(newName, "My game", sizeof newName); kbOpen("Game name", newName, sizeof newName); scr = S_NAME; } else { scr = S_NEW; nl = UiList(); } } return; }
   }

@@ -58,6 +58,8 @@ def run(L, name, steps, outdir):
         elif k == "release": L.emu_key(KEYS[st[1]], 0, 1); L.emu_run(20)
         elif k == "wait":
             L.emu_run(st[1])
+        elif k == "mouse":                                    # ("mouse", кнопки, dx, dy, коліщатко, скільки звітів) — звіти кожні 8 мс
+            for _ in range(st[5] if len(st) > 5 else 1): L.emu_mouse(st[1], st[2], st[3], st[4] if len(st) > 4 else 0); L.emu_run(8)
         elif k == "env":
             ctypes.CDLL(None).setenv(st[1].encode(), st[2].encode(), 1)
         elif k == "set":

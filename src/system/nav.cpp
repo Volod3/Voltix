@@ -13,7 +13,7 @@ GameMode navParent(GameMode m) {
     case MODE_MENU: return MODE_MENU;
     case MODE_GAMES: case MODE_SETTINGS: case MODE_OTHER: case MODE_WIFI: return MODE_MENU;
     case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID:
-    case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BLOCKS: case MODE_2048: case MODE_BUNKER: case MODE_NOVA: case MODE_MARBLE: case MODE_MYGAMES: return MODE_GAMES;
+    case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BUNKER: case MODE_NOVA: case MODE_MARBLE: case MODE_FISHING: case MODE_PARKOUR: case MODE_NATIVE: case MODE_MYGAMES: return MODE_GAMES;
     case MODE_FILES_VIEW: return MODE_FILES;
     default: return MODE_OTHER;
   }
