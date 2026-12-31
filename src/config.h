@@ -158,7 +158,7 @@ static_assert(pincheck::allowed(pincheck::N), "Використано забор
 //   77..91  рекорди Snake: 3 режими × 5 байтів  (games/snake.cpp, HS_ADDR)
 //   92..96  рекорд Space                       (games/space.cpp, HS_ADDR)
 //   480..489 рекорди Blocks і 2048              (games/blocks.cpp, games/g2048.cpp)
-//   490..504 рекорди Bunker, Nova і Marble       (games/bunker.cpp, nova.cpp, marble.cpp)
+//   490..504 рекорди Bunker і Marble             (games/bunker.cpp, marble.cpp); 495..499 — колишня Nova
 //   100..   налаштування Voltix 4 (system/settings)
 #define FLAPPY_EEPROM_ADDR 56
 

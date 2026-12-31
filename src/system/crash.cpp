@@ -107,7 +107,7 @@ static void panicInfo(File& f) {
 
 const char* modeName(int m) {
   static const char* const N[] = {"Main menu", "Games", "Settings", "Other", "Snake", "Pong", "Space", "Arkanoid", "Flappy",
-    "Calculator", "Timer", "Stopwatch", "Battery", "Flashlight", "Files", "Files", "Connect", "About", "-", "Wi-Fi", "Tools", "Internet", "Bluetooth", "Arduboy", "AI chat", "Dictaphone", "Notes", "QR codes", "Dice", "Morse", "My apps", "USB to PC", "Tanks", "Music", "Terminal", "Toys", "Friends", "My games", "Bunker", "Nova", "Marble", "Fishing", "Parkour", "Game"};
+    "Calculator", "Timer", "Stopwatch", "Battery", "Flashlight", "Files", "Files", "Connect", "About", "-", "Wi-Fi", "Tools", "Internet", "Bluetooth", "Arduboy", "AI chat", "Dictaphone", "Notes", "QR codes", "Dice", "Morse", "My apps", "USB to PC", "Tanks", "Music", "Terminal", "Toys", "Friends", "My games", "Bunker", "Shahed", "Marble", "Fishing", "Parkour", "Game"};
   static_assert(sizeof N / sizeof N[0] == MODE_COUNT, "новий режим — додайте і його назву");
   return (m >= 0 && m < (int)(sizeof N / sizeof N[0])) ? N[m] : "?";
 }

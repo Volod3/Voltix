@@ -425,7 +425,7 @@ static const ListItem GAMES[] = {
   {"Tanks", ICON_TANK, MODE_TANKS, "bot, online"},
 #if HAS_PSRAM                                                    // великі: на легкій їх можна скачати (My games → Get games)
   {"Bunker", ICON_BUNKER, MODE_BUNKER, "3D shooter"},
-  {"Nova", ICON_NOVA, MODE_NOVA, "3D flight"},
+  {"Shahed", ICON_SHAHED, MODE_SHAHED, "3D, online"},
   {"Fishing", ICON_FISHING, MODE_FISHING, "3D, online"},
   {"Parkour", ICON_PARKOUR, MODE_PARKOUR, "3D, online"},
   {"Marble", ICON_MARBLE, MODE_MARBLE, "tilt it, 3D"},           // остання: видно, лише коли є гіроскоп

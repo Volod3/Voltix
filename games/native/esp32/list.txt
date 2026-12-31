@@ -2,4 +2,3 @@ Hopper.vgm|Hopper|3D hop|10354|Hop from tile to tile above the void. The road tu
 Blocks.vgm|Blocks|falling pieces|6388|The classic: turn the falling pieces, fill whole lines, do not reach the top.
 2048.vgm|2048|slide and add|5806|Slide all tiles at once, equal ones join. Get to 2048 and further. One step back is allowed.
 Bunker.vgm|Bunker|3D shooter|24080|A 3D shooter in a bunker full of robots: doors, keys, three guns and a boss on every fifth floor.
-Nova.vgm|Nova|3D flight|16244|Fly low over a 3D landscape and shoot down everything that shoots at you.

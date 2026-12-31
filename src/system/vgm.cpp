@@ -39,9 +39,9 @@ const char* vgmPath() { return path; }
 #if defined(GAMEOS_EMU)
 // Емулятор: усі ігри вже зібрані разом із прошивкою, файл лише каже, яку з них відкрити
 #define G(n) extern void game##n##Reset(), game##n##Run()
-G(Space); G(Arkanoid); G(Hopper); G(Blocks); G(2048); G(Bunker); G(Nova); G(Fishing); G(Parkour);
+G(Space); G(Arkanoid); G(Hopper); G(Blocks); G(2048); G(Bunker); G(Shahed); G(Fishing); G(Parkour);
 static const struct { const char* id; void (*reset)(); void (*run)(); } ALL[] = {{"space", gameSpaceReset, gameSpaceRun}, {"arkanoid", gameArkanoidReset, gameArkanoidRun}, {"hopper", gameHopperReset, gameHopperRun}, {"blocks", gameBlocksReset, gameBlocksRun},
-  {"2048", game2048Reset, game2048Run}, {"bunker", gameBunkerReset, gameBunkerRun}, {"nova", gameNovaReset, gameNovaRun}, {"fishing", gameFishingReset, gameFishingRun}, {"parkour", gameParkourReset, gameParkourRun}};
+  {"2048", game2048Reset, game2048Run}, {"bunker", gameBunkerReset, gameBunkerRun}, {"shahed", gameShahedReset, gameShahedRun}, {"fishing", gameFishingReset, gameFishingRun}, {"parkour", gameParkourReset, gameParkourRun}};
 void vgmClose() { fRun = fReset = nullptr; path[0] = 0; }
 static const char* load(const char* p) {
   File f = LittleFS.open(p, "r"); VgmHead h; if (!f || !vgmHead(f, h)) return "File is damaged"; if (const char* e = fits(h)) return e;

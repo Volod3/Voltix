@@ -57,7 +57,7 @@ struct Mood { uint8_t mode, a, b, per; };
 static const Mood MOODS[] = {
   {MODE_TIMER, 128, 150, 26}, {MODE_STOPWATCH, 24, 42, 22}, {MODE_WIFI, 150, 176, 18}, {MODE_TOOLS, 14, 34, 18}, {MODE_INTERNET, 122, 168, 24}, {MODE_BLUETOOTH, 162, 184, 18}, {MODE_ARDUBOY, 24, 44, 24},
   {MODE_AI, 188, 226, 26}, {MODE_RECORDER, 240, 8, 20}, {MODE_NOTES, 30, 46, 30}, {MODE_QR, 118, 140, 24}, {MODE_DICE, 6, 40, 14}, {MODE_MORSE, 88, 110, 20}, {MODE_APPS, 96, 132, 20}, {MODE_USBPC, 136, 176, 20},
-  {MODE_TANKS, 50, 84, 16}, {MODE_MUSIC, 204, 250, 18}, {MODE_TERMINAL, 80, 96, 12}, {MODE_TOYS, 0, 127, 60}, {MODE_FRIENDS, 186, 218, 20}, {MODE_MYGAMES, 212, 250, 14}, {MODE_BUNKER, 244, 14, 16}, {MODE_NOVA, 136, 200, 16}, {MODE_MARBLE, 28, 70, 20}, {MODE_NATIVE, 96, 200, 18}, {MODE_FISHING, 108, 150, 26}, {MODE_PARKOUR, 10, 40, 14},
+  {MODE_TANKS, 50, 84, 16}, {MODE_MUSIC, 204, 250, 18}, {MODE_TERMINAL, 80, 96, 12}, {MODE_TOYS, 0, 127, 60}, {MODE_FRIENDS, 186, 218, 20}, {MODE_MYGAMES, 212, 250, 14}, {MODE_BUNKER, 244, 14, 16}, {MODE_SHAHED, 136, 200, 16}, {MODE_MARBLE, 28, 70, 20}, {MODE_NATIVE, 96, 200, 18}, {MODE_FISHING, 108, 150, 26}, {MODE_PARKOUR, 10, 40, 14},
 };
 static uint8_t mdA, mdB, mdPer, mdSat; static uint32_t mdT = 0;
 void mood(uint8_t a, uint8_t b, uint8_t period, uint8_t sat) { mdA = a; mdB = b; mdPer = period; mdSat = sat; mdT = uiStamp(); }
