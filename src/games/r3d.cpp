@@ -1,4 +1,5 @@
 // Voltix — тривимірний рушій з буфером глибини (опис — r3d.h)
+#pragma GCC optimize("O2")      // тривимірні ігри: швидкість важливіша за кілька кілобайтів (решта прошивки — -Os)
 #include "r3d.h"
 #if !defined(GAMEOS_EMU)
 #include <esp_heap_caps.h>
@@ -90,8 +91,9 @@ void dot(const V3& p, int size, int tone) {
 }
 static V3 ray(int x, int y) { return az + ax * ((x + 0.5f - W / 2) / F) + ay * ((H / 2 - y - 0.5f) / F); }
 void floor(float fy, uint8_t (*tone)(float, float, float), uint8_t id) {
-  const V3 sx = ax * (1 / F); const float h = fy - at.y;
+  const V3 sx = ax * (1 / F); const float h = fy - at.y; const bool flat = fabsf(sx.y * W) < 1e-4f;      // камера не нахилена набік: відстань однакова в усьому рядку
   for (int y = 0; y < H; y++) { V3 d = ray(0, y); uint16_t* z = zb + y * W; uint8_t* g = gb + y * W; const V3 e = ray(W - 1, y); if (d.y * h <= 0 && e.y * h <= 0) continue;
+    if (flat) { const float t = h / d.y; if (t > fogB * 1.6f || t < NEAR_) continue; const uint16_t w = (uint16_t)(DEEP / t); const float X = at.x + d.x * t, Z = at.z + d.z * t, dx = sx.x * t, dz = sx.z * t; for (int x = 0; x < W; x++) if (w > z[x]) { z[x] = w; g[x] = shade(tone(X + dx * x, Z + dz * x, t), t, id); } continue; }
     for (int x = 0; x < W; x++, d = d + sx) { if (d.y * h <= 0) continue; const float t = h / d.y; if (t > fogB * 1.6f || t < NEAR_) continue; const uint16_t w = (uint16_t)(DEEP / t); if (w <= z[x]) continue; z[x] = w; g[x] = shade(tone(at.x + d.x * t, at.z + d.z * t, t), t, id); } }
 }
 void sky(uint8_t (*tone)(const V3&)) { const V3 sx = ax * (1 / F); for (int y = 0; y < H; y++) { V3 d = ray(0, y); const uint16_t* z = zb + y * W; uint8_t* g = gb + y * W; for (int x = 0; x < W; x++, d = d + sx) if (!z[x]) g[x] = (tone(d) >> 3) << 3; } }

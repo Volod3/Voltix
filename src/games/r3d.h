@@ -6,6 +6,13 @@
 // Осі: x — праворуч, y — вгору, z — уперед; yaw 0 дивиться вздовж +z і росте праворуч. Поверхня 0 — без контурів (земля, вода).
 #pragma once
 #include "engine.h"
+// Бібліотечні floorf, ceilf і fmodf на ESP32 — повільні функції, а тут вони в кожній точці екрана. У файлах 3D-ігор замість них — ці (|x| < 2·10⁹)
+inline float r3Floor(float x) { const float i = (float)(int32_t)x; return i > x ? i - 1 : i; }
+inline float r3Ceil(float x) { const float i = (float)(int32_t)x; return i < x ? i + 1 : i; }
+inline float r3Mod(float a, float b) { return a - b * (float)(int32_t)(a / b); }
+#define floorf r3Floor
+#define ceilf r3Ceil
+#define fmodf r3Mod
 struct V3 { float x, y, z; };
 inline V3 operator+(const V3& a, const V3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 inline V3 operator-(const V3& a, const V3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }

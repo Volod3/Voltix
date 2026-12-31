@@ -1,4 +1,5 @@
 // Voltix — PARKOUR: тривимірний паркур від третьої особи
+#pragma GCC optimize("O2")      // тривимірні ігри: швидкість важливіша за кілька кілобайтів (решта прошивки — -Os)
 // ──────────────────────────────────────────────────────────────────────────────
 // Шість рівнів (дахи, будова, порт, нічний потяг, бабусина кухня, вежа), контрольні точки, монети, медалі, привид найкращого забігу, вбрання
 // за монети й перегони вдвох по радіо. Рівень — короткий список команд (платформа, бар'єр, стіна…): з нього «черепаха» будує коробки, маршрут
@@ -315,7 +316,7 @@ static void figure(const V3& p, float yaw, Fig& g, const Look& lk, float dt, int
 }
 
 // ── Краєвид: на однотонному екрані кожен рівень упізнають за візерунком ──────
-static bool cloud(float a, float e, float y0) { const float u = a + wt * .012f, f = u - floorf(u); const int c = (int)floorf(u); const float q = r3::hash(c & 63, 5), y = e - y0 - .14f * q, w = .035f + .03f * r3::hash(c & 63, 9), t = 1 - fabsf(f - .5f) * 2.3f; return t > 0 && y > -.012f && y < w * t * (1.2f - .6f * fabsf(gSin(f * 14))); }      // пласка знизу, горбата згори
+static bool cloud(float a, float e, float y0) { if (e < y0 - .012f || e > y0 + .22f) return false; const float u = a + wt * .012f, f = u - floorf(u); const int c = (int)floorf(u); const float q = r3::hash(c & 63, 5), y = e - y0 - .14f * q, w = .035f + .03f * r3::hash(c & 63, 9), t = 1 - fabsf(f - .5f) * 2.3f; return t > 0 && y > -.012f && y < w * t * (1.2f - .6f * fabsf(gSin(f * 14))); }      // пласка знизу, горбата згори
 static uint8_t skyTone(const V3& d) {
   const float ax = fabsf(d.x), az = fabsf(d.z); float a, m; if (az >= ax) { m = 1 / max(az, .001f); a = d.x * (d.z > 0 ? m : -m) + (d.z > 0 ? 0 : 4); } else { m = 1 / ax; a = -d.z * (d.x > 0 ? m : -m) + (d.x > 0 ? 2 : 6); } if (a < 0) a += 8; const float e = d.y * m, h = W->sky[(int)(a * 32) & 255] / 256.0f;      // a — напрямок 0…8, e — висота над обрієм
   switch (theme) {
