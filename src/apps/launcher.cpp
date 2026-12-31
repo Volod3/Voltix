@@ -422,9 +422,12 @@ static const ListItem GAMES[] = {
   {"Hopper", ICON_HOPPER, MODE_HOPPER, "3D hop"},
   {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "race, online"},
   {"Tanks", ICON_TANK, MODE_TANKS, "bot, online"},
+  {"Bunker", ICON_BUNKER, MODE_BUNKER, "3D shooter"},
+  {"Nova", ICON_NOVA, MODE_NOVA, "3D flight"},
 #if HAS_PSRAM
   {"Blocks", ICON_BLOCKS, MODE_BLOCKS, "falling pieces"},
   {"2048", ICON_G2048, MODE_2048, "slide and add"},
+  {"Marble", ICON_MARBLE, MODE_MARBLE, "tilt it, 3D"},           // остання: видно, лише коли є гіроскоп
 #endif
 };
 static const ListItem APPS[] = {
@@ -457,8 +460,15 @@ static const ListItem APPS[] = {
 };
 
 // Для веб-меню: усе, що можна запустити, зі своїми іконками
+#include "../system/expmod.h"
+static const int NGAMES = sizeof(GAMES) / sizeof(GAMES[0]);
+#if HAS_PSRAM
+static int nGames() { return NGAMES - !imuHere(); }
+#else
+static int nGames() { return NGAMES; }
+#endif
 bool launcherItem(int i, const char*& name, const uint8_t*& icon, const char*& hint, int& mode, bool& game) {
-  const int g = sizeof(GAMES) / sizeof(GAMES[0]), a = sizeof(APPS) / sizeof(APPS[0]); if (i < 0 || i >= g + a) return false;
+  const int g = nGames(), a = sizeof(APPS) / sizeof(APPS[0]); if (i < 0 || i >= g + a) return false;
   const ListItem& it = i < g ? GAMES[i] : APPS[i - g]; name = it.name; icon = it.icon; hint = it.hint; mode = it.mode; game = i < g; return true;
 }
 
@@ -476,9 +486,8 @@ static void drawListItem(int i, int y, bool sel, void* ctx) {
 
 // Свої ігри з /games стоять у меню Games поряд із вбудованими: та сама іконка, назва, пояснення
 int luaGames(); bool luaGame(int i, const char*& name, const uint8_t*& icon, const char*& hint); void luaGameRun(int i);
-static const int NGAMES = sizeof(GAMES) / sizeof(GAMES[0]);
 static void drawGameItem(int i, int y, bool sel, void* ctx) {
-  const char *name, *hint; const uint8_t* icon; if (i < NGAMES) { drawListItem(i, y, sel, ctx); return; } if (!luaGame(i - NGAMES, name, icon, hint)) return; uiIconLive(4, y, icon, sel); u8g2.setFont(u8g2_font_4x6_tf); int w = 0; for (const char* c = hint; *c; c++) if ((uint8_t)*c >= 0x80) hint = "";
+  const char *name, *hint; const uint8_t* icon; if (i < nGames()) { drawListItem(i, y, sel, ctx); return; } if (!luaGame(i - nGames(), name, icon, hint)) return; uiIconLive(4, y, icon, sel); u8g2.setFont(u8g2_font_4x6_tf); int w = 0; for (const char* c = hint; *c; c++) if ((uint8_t)*c >= 0x80) hint = "";
   if (*hint && (w = u8g2.getStrWidth(hint)) <= 60) u8g2.drawStr(119 - w, y + 10, hint); else w = 0; u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, name, w ? 89 - w : 92, sel);
 }
 static void runList(UiList& l, const ListItem* items, int n, const char* title, const uint8_t* icon, int own = 0) {
@@ -496,8 +505,9 @@ static void runList(UiList& l, const ListItem* items, int n, const char* title, 
 
 static UiList gamesL, appsL;
 void launcherGamesRun() {
+  if (navJustEntered()) imuHere(true);
   int before = gamesL.idx;
-  runList(gamesL, GAMES, NGAMES, "Games", ICON_GAMES, luaGames());
+  runList(gamesL, GAMES, nGames(), "Games", ICON_GAMES, luaGames());
   if (currentMode != MODE_GAMES && currentMode != MODE_MENU && before == gamesL.idx) {
     extern bool gNeedReset; gNeedReset = true;     // свіжий старт гри
   }

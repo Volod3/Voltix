@@ -317,7 +317,7 @@ static void startPath(const char* p) {
 // на потрібний обробник. pc/sreg/sp/cyc живуть у локальних змінних (регістрах процесора), а не в
 // пам'яті — у старій версії кожен запис у R[] змушував компілятор перечитувати їх заново.
 #define OPS(X) X(NOP1) X(MOVW) X(MULS) X(MULSU) X(CPC) X(SBC) X(ADD) X(CPSE) X(CP) X(SUB) X(ADC) X(AND) X(EOR) X(OR) X(MOV) \
-  X(CPI) X(SBCI) X(SUBI) X(ORI) X(ANDI) X(LDD) X(IN) X(OUT) X(RJMP) X(RCALL) X(LDI) X(BRANCH) X(BLD) X(BST) X(SBR) \
+  X(CPI) X(SBCI) X(SUBI) X(ORI) X(ANDI) X(LDD) X(IN) X(OUT) X(RJMP) X(HALT) X(RCALL) X(LDI) X(BRANCH) X(BLD) X(BST) X(SBR) \
   X(LDS) X(LDZP) X(LDZM) X(LPMZ) X(LPMZP) X(LDYP) X(LDYM) X(LDX) X(LDXP) X(LDXM) X(PUSHPOP) \
   X(COM) X(NEG) X(SWAP) X(INC) X(ASR) X(LSR) X(ROR) X(DEC) X(JMP) X(CALL) X(BSET) X(BCLR) \
   X(RET) X(RETI) X(SLEEP) X(LPM0) X(IJMP) X(ICALL) X(ADIW) X(CBISBI) X(MUL)
@@ -341,7 +341,7 @@ static uint8_t decodeOp(uint16_t w) {
     case 0x3: return O_CPI; case 0x4: return O_SBCI; case 0x5: return O_SUBI; case 0x6: return O_ORI; case 0x7: return O_ANDI;
     case 0x8: case 0xA: return O_LDD;
     case 0xB: return O_IN;       // IN/OUT розрізняє обробник за бітом 0x0800 — тому два різні номери нижче
-    case 0xC: return O_RJMP; case 0xD: return O_RCALL; case 0xE: return O_LDI;
+    case 0xC: return w == 0xCFFF ? O_HALT : O_RJMP; case 0xD: return O_RCALL; case 0xE: return O_LDI;
     case 0xF:
       if (!(w & 0x0800)) return O_BRANCH;
       switch (w & 0x0E00) { case 0x0800: return O_BLD; case 0x0A00: return O_BST; default: return O_SBR; }
@@ -491,6 +491,9 @@ L_IN: {
   T(1); NEXT(); }
 L_OUT: goto L_IN;
 L_RJMP: { int16_t k = w & 0x0FFF; if (k & 0x800) k -= 0x1000; lpc += k; T(2); NEXT(); }
+// «Стою на місці» із забороненими перериваннями: так гра просить перезапуск — сторожовим таймером (вихід у
+// завантажувач) або після exit(). Справжній Arduboy починає її спочатку; без цього картинка застигала б назавжди.
+L_HALT: if (lsr & 0x80) { lpc--; T(2); NEXT(); } SAVE(); { const uint32_t c = cyc; cpuReset(); cyc = c; } return;
 L_RCALL: { int16_t k = w & 0x0FFF; if (k & 0x800) k -= 0x1000; PUSHPC(lpc); lpc += k; T(3); NEXT(); }
 L_LDI: R[Hi] = Kk; T(1); NEXT();
 L_BRANCH: {

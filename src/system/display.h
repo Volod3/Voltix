@@ -11,8 +11,11 @@
 
 // Шрифти «_tr» — ті самі літери, лише без західноєвропейських (é, ü, ß…), яких у цих написах немає; удвічі легші.
 // Українська — окремими шрифтами «_t_cyrillic».
-#define u8g2_font_4x6_tf      u8g2_font_4x6_tr
-#define u8g2_font_5x7_tf      u8g2_font_5x7_tr
+// У кириличних 4x6 і 5x7 латиниця та сама — тож окрема латинська копія не потрібна.
+#define u8g2_font_4x6_tf      u8g2_font_4x6_t_cyrillic
+#define u8g2_font_4x6_tr      u8g2_font_4x6_t_cyrillic
+#define u8g2_font_5x7_tf      u8g2_font_5x7_t_cyrillic
+#define u8g2_font_5x7_tr      u8g2_font_5x7_t_cyrillic
 #define u8g2_font_6x10_tf     u8g2_font_6x10_tr
 #define u8g2_font_7x13B_tf    u8g2_font_7x13B_tr
 #define u8g2_font_8x13B_tf    u8g2_font_8x13B_tr
@@ -23,6 +26,14 @@
 #define DISPLAY_ASYNC 1
 #else
 #define DISPLAY_ASYNC 0
+#endif
+
+#if !defined(BOARD_ULTRA)                       // світла: кирилиця без літер, яких немає в українській і російській (tools/fonts.py)
+extern const uint8_t font_lite_5x7[], font_lite_5x8[], font_lite_6x12[], font_lite_7x13[];
+#define u8g2_font_5x7_t_cyrillic  font_lite_5x7
+#define u8g2_font_5x8_t_cyrillic  font_lite_5x8
+#define u8g2_font_6x12_t_cyrillic font_lite_6x12
+#define u8g2_font_7x13_t_cyrillic font_lite_7x13
 #endif
 
 class VoltixDisplay : public U8G2_SH1106_128X64_NONAME_F_HW_I2C {

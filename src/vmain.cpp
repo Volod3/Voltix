@@ -326,7 +326,7 @@ bool inCalibrationMenu = false;
 
 // Єдиний список ігрових екранів: нову гру дописуйте тут і в navParent()
 bool modeIsGame() {
- switch (currentMode) { case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID: case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BLOCKS: case MODE_2048: return true; default: return false; }
+ switch (currentMode) { case MODE_SNAKE: case MODE_PONG: case MODE_SPACE: case MODE_ARKANOID: case MODE_HOPPER: case MODE_FLAPPY: case MODE_ARDUBOY: case MODE_TANKS: case MODE_BLOCKS: case MODE_2048: case MODE_BUNKER: case MODE_NOVA: case MODE_MARBLE: return true; default: return false; }
 }
 bool isGameMode() {
  return modeIsGame();
@@ -2101,7 +2101,10 @@ void loop() {
  case MODE_RECORDER: { extern void appRecorderRun(); appRecorderRun(); break; }
  case MODE_NOTES: { extern void appNotesRun(); appNotesRun(); break; }
  case MODE_QR: { extern void appQrRun(); appQrRun(); break; }
+ case MODE_NOVA: { extern void gameNovaReset(), gameNovaRun(); if (gNeedReset) { gameNovaReset(); gNeedReset = false; } gameNovaRun(); break; }
+ case MODE_BUNKER: { extern void gameBunkerReset(), gameBunkerRun(); if (gNeedReset) { gameBunkerReset(); gNeedReset = false; } gameBunkerRun(); break; }
 #if HAS_PSRAM
+ case MODE_MARBLE: { extern void gameMarbleReset(), gameMarbleRun(); if (gNeedReset) { gameMarbleReset(); gNeedReset = false; } gameMarbleRun(); break; }
  case MODE_BLOCKS: { extern void gameBlocksReset(), gameBlocksRun(); if (gNeedReset) { gameBlocksReset(); gNeedReset = false; } gameBlocksRun(); break; }
  case MODE_2048: { extern void game2048Reset(), game2048Run(); if (gNeedReset) { game2048Reset(); gNeedReset = false; } game2048Run(); break; }
  case MODE_TOYS: { extern void appToysRun(); appToysRun(); break; }

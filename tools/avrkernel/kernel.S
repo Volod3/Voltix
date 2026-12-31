@@ -8,13 +8,20 @@
 #define EIMSK  0x1D
 #define PLLCSR 0x29
 #define SMCR   0x33
+#define MCUSR  0x34
 #define SREG   0x3F
+#define WDTCSR 0x60
 #define EICRA  0x69
 #define ADCSRA 0x7A
 #define USBCON 0xD8
 .section .text
 .global k_reset
 k_reset:                        ; одразу після RESET: переривання вимкнено, стек = кінець пам'яті
+    ldi  r24, 0                 ; гра перезапустила себе сторожем (вихід у завантажувач): він лишається ввімкненим на 16 мс
+    out  MCUSR, r24             ; і скидав би чип без кінця — картинка стоїть. Завантажувача, що вимикав би його, тут немає
+    ldi  r25, 0x18
+    sts  WDTCSR, r25
+    sts  WDTCSR, r24
     sbi  PORTD, 0               ; підтяжка, щоб відпущена лінія не «плавала»
     ldi  r24, 0x03              ; INT0 за фронтом угору — ним прокидаємось
     sts  EICRA, r24

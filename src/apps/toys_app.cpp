@@ -28,6 +28,8 @@ struct Mem {
   uint8_t heat[66 * 66];                                                       // Fire
   Fish fish[7]; struct { float x, y, v; } bub[14]; struct { float x, y; bool on; } food[10];      // Aquarium
   uint8_t pic[1024];                                                           // Sketch
+  uint8_t gr[1500][2], occ[1024], wal[1024]; Spark fl[110];                    // Sand, Snow globe
+  uint8_t au[256]; float bnd[24], pk[24];                                      // Sound
 };
 static Mem* m = nullptr;
 
@@ -191,7 +193,81 @@ static void fortuneRun() {
   u8g2.setDrawColor(0); u8g2.drawBox(64 - w / 2, y0, w, h); u8g2.setDrawColor(1); u8g2.drawFrame(64 - w / 2, y0, w, h); u8g2.setClipWindow(65 - w / 2, 0, 63 + w / 2, 64); uiDrawWrapped(6, y0 + 9, 116, 8, FORT[fort]); u8g2.setMaxClipWindow();
 }
 
-struct Toy { const char* name; const uint8_t* icon; const char* hint; const char* keys; void (*init)(); void (*run)(); };
+// ═══════════ Іграшки для гіроскопа ═══════════════════════════════════════════
+// ── Sand: півтори тисячі піщинок сиплються туди, куди нахилили ───────────────
+static int sdKind = 0, nGr = 0; static float sdX = 0, sdY = 1;
+static inline bool bit_(const uint8_t* b, int x, int y) { return b[(y >> 3) * 128 + x] >> (y & 7) & 1; }
+static void sandInit() {
+  tiltZero(); memset(m->occ, 0, 1024); memset(m->wal, 0, 1024); nGr = sdKind == 2 ? 760 : 1400; auto wl = [](int x, int y) { if ((unsigned)x < 128 && (unsigned)y < 64) m->wal[(y >> 3) * 128 + x] |= 1 << (y & 7); };
+  if (sdKind == 2) for (int x = 0; x < 128; x++) { const int g = min(27, 2 + abs(x - 64) / 2); for (int y = 0; y < 64; y++) if (abs(y - 32) > g || x < 3 || x > 124) wl(x, y); }      // пісочний годинник лежить на боці
+  for (int i = 0; i < nGr; i++) for (int t = 0; t < 400; t++) { const int x = sdKind == 2 ? 3 + random(56) : random(128), y = sdKind == 2 ? random(64) : random(64); if (bit_(m->occ, x, y) || bit_(m->wal, x, y)) continue; m->gr[i][0] = x; m->gr[i][1] = y; m->occ[(y >> 3) * 128 + x] |= 1 << (y & 7); break; }
+}
+static void sandRun() {
+  if (keyPressed(BTN_A)) { sdKind = (sdKind + 1) % 3; audioEvent(SND_SELECT); sandInit(); u8g2.startTransition(0, 260); } float x = 0, y = 0, sp = 0; tiltRead(x, y, &sp); x += (keyDown(BTN_RIGHT) ? 1 : 0) - (keyDown(BTN_LEFT) ? 1 : 0); y += (keyDown(BTN_DOWN) ? 1 : 0) - (keyDown(BTN_UP) ? 1 : 0); sdX += (x - sdX) * 0.25f; sdY += (y - sdY) * 0.25f;
+  const float g = sqrtf(sdX * sdX + sdY * sdY); const bool shake = sp > 420; int moved = 0; if (g > 0.05f || shake) {
+    const int a = (int)lroundf(atan2f(sdY, sdX) / 0.7854f) & 7; static const int8_t DX[8] = {1, 1, 0, -1, -1, -1, 0, 1}, DY[8] = {0, 1, 1, 1, 0, -1, -1, -1}; const int steps = shake ? 2 : 1 + (int)min(3.0f, g * 5); uint32_t r = esp_random() | 1;
+    for (int s = 0; s < steps; s++) { const int off = random(nGr); for (int k = 0; k < nGr; k++) { const int i = (k * 7 + off) % nGr; r ^= r << 13; r ^= r >> 17; r ^= r << 5; const int X = m->gr[i][0], Y = m->gr[i][1], sd = r & 1 ? 1 : -1; const int n = sdKind == 1 ? 5 : 3; for (int t = 0; t < n; t++) { const int d = shake ? (r >> 4) & 7 : (a + (t == 0 ? 0 : t < 3 ? (t == 1 ? sd : -sd) : (t == 3 ? 2 * sd : -2 * sd))) & 7, nx = X + DX[d], ny = Y + DY[d]; if ((unsigned)nx > 127 || (unsigned)ny > 63 || bit_(m->occ, nx, ny) || bit_(m->wal, nx, ny)) continue; m->occ[(Y >> 3) * 128 + X] &= ~(1 << (Y & 7)); m->occ[(ny >> 3) * 128 + nx] |= 1 << (ny & 7); m->gr[i][0] = nx; m->gr[i][1] = ny; moved++; break; } } }
+  }
+  for (int i = 0; i < 1024; i++) fb()[i] = m->occ[i]; if (sdKind == 2) for (int yy = 0; yy < 64; yy++) for (int xx = 1; xx < 127; xx++) if (bit_(m->wal, xx, yy) && yy > 0 && yy < 63 && (!bit_(m->wal, xx, yy - 1) || !bit_(m->wal, xx, yy + 1) || !bit_(m->wal, xx - 1, yy) || !bit_(m->wal, xx + 1, yy))) dot(xx, yy);
+  if (moved > 150 && random(3) == 0) audioTone(2200 + random(1500), 2); mood(20, 34, 20);
+}
+// ── Snow globe: хатинка в кулі, струснеш — заметіль ──────────────────────────
+static float stir = 0; static void globeInit() { tiltZero(); stir = 1; for (auto& f : m->fl) f = {rnd(40, 88), rnd(8, 50), 0, 0, rnd(0, 6)}; }
+static void globeRun() {
+  float x = 0, y = 0, sp = 0; tiltRead(x, y, &sp); const float dt = uiDt(); if (sp > 260 || keyPressed(BTN_A)) { if (stir < 0.4f) audioEvent(SND_SELECT); stir = 1; } stir = max(0.0f, stir - dt * 0.22f); const int cx = 64, cy = 28;
+  u8g2.drawCircle(cx, cy, 27); u8g2.drawBox(45, 53, 38, 4); u8g2.drawBox(41, 57, 46, 7); u8g2.setDrawColor(0); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(63, "VOLTIX"); u8g2.setDrawColor(1);
+  for (int xx = -25; xx <= 25; xx++) { const int h = (int)(cy + 17 + 2 * sinf(xx * 0.2f)), b = cy + (int)sqrtf(676 - xx * xx); for (int yy = h; yy < b; yy++) dot(cx + xx, yy); }      // замет
+  u8g2.drawFrame(58, 33, 15, 13); u8g2.setDrawColor(0); u8g2.drawBox(59, 34, 13, 12); u8g2.setDrawColor(1); u8g2.drawTriangle(55, 34, 76, 34, 65, 25); u8g2.drawBox(69, 25, 2, 5); if ((millis() / 700) % 5) u8g2.drawFrame(61, 37, 4, 4); u8g2.drawBox(67, 39, 3, 7); for (int i = 0; i < 3; i++) u8g2.drawTriangle(48 - i - 1, 45 - i * 5 + 0, 48 + i * 0 + 5 - i, 45 - i * 5, 49, 38 - i * 5);      // хатинка й ялинка
+  { const float t = millis() * 0.001f; for (int i = 0; i < 3; i++) { const float k = fmodf(t * 0.6f + i * 0.33f, 1); if ((i + (int)(t * 6)) & 1) dot(70 + (int)(sinf(k * 5) * 2 + x * 6), 24 - (int)(k * 9)); } }      // дим
+  for (auto& f : m->fl) { f.life += dt; f.vx += (x * 30 + sinf(f.life * 2.1f) * 5 + (stir > 0 ? rnd(-260, 260) * stir : 0) - f.vx * 1.6f) * dt; f.vy += (7 + y * 22 + (stir > 0 ? rnd(-300, 240) * stir : 0) - f.vy * 1.6f) * dt; float nx = f.x + f.vx * dt, ny = f.y + f.vy * dt; const float dx = nx - cx, dy = ny - cy, r = sqrtf(dx * dx + dy * dy); if (r > 25) { nx = cx + dx / r * 25; ny = cy + dy / r * 25; f.vx *= 0.3f; f.vy *= 0.3f; } if (ny > cy + 16 + 2 * sinf((nx - cx) * 0.2f)) { ny = cy + 16 + 2 * sinf((nx - cx) * 0.2f); f.vx *= 0.8f; f.vy = 0; if (stir <= 0 && random(260) == 0) { nx = cx + rnd(-14, 14); ny = cy - 22; } } f.x = nx; f.y = ny; dot((int)nx, (int)ny); }
+  mood(140, 170, 40, 90);
+}
+// ── Saber: гуде, коли ним махають, і дзвенить від удару ──────────────────────
+static int sbCol = 0; static float sbOn = 0, sbSp = 0, sbHit = 0; static void saberInit() { tiltZero(); sbOn = 0; sbSp = sbHit = 0; for (int f = 200; f < 900; f += 90) audioTone(f, 14); }
+static void saberRun() {
+  static const uint8_t C[5][3] = {{0, 60, 255}, {255, 0, 0}, {0, 255, 30}, {190, 0, 255}, {255, 170, 0}}; float x = 0, y = 0, sp = 0; tiltRead(x, y, &sp); const float dt = uiDt(); if (keyPressed(BTN_LEFT)) sbCol = (sbCol + 4) % 5; if (keyPressed(BTN_RIGHT)) sbCol = (sbCol + 1) % 5; sbOn = min(1.0f, sbOn + dt * 2.5f); const float was = sbSp; sbSp += (sp - sbSp) * min(1.0f, dt * 14);
+  if (keyPressed(BTN_A) || (was > 380 && sp < was * 0.35f && sbHit <= 0)) { sbHit = 0.4f; for (int i = 0; i < 26; i++) { const float a = rnd(0, 6.28f), v = rnd(20, 90); m->sp[i] = {64, rnd(8, 40), cosf(a) * v, sinf(a) * v, rnd(0.2f, 0.6f)}; } for (int f : {1900, 1200, 1600, 700}) audioTone(f, 22); vibroGame(40); }
+  sbHit = max(0.0f, sbHit - dt); audioHold((uint16_t)(92 + min(520.0f, sbSp * 0.9f) + 6 * sinf(millis() * 0.05f))); const float b = min(1.0f, 0.35f + sbSp / 500 + sbHit * 2); setLed(C[sbCol][0] * b, C[sbCol][1] * b, C[sbCol][2] * b);
+  const float an = constrain(x, -1.0f, 1.0f) * 0.9f, sx = sinf(an), cy = cosf(an); const int L = (int)(46 * easeOutCubic(sbOn)); const int bx = 64, by = 50; const int glow = 5 + (int)(min(1.0f, sbSp / 400) * 7);
+  for (int yy = 0; yy < 64; yy++) for (int xx = 0; xx < 128; xx++) { const float dx = xx - bx, dy = by - yy, u = dx * sx + dy * cy, v = fabsf(dx * cy - dy * sx); if (u < 0 || u > L + glow) continue; const float e = v + max(0.0f, u - L); if (e < 2) dot(xx, yy); else if (e < 3) continue; else if (e < glow) shade(xx, yy, (int)(200 * (1 - (e - 2) / glow))); }
+  for (int k = -3; k <= 3; k++) u8g2.drawLine(bx + (int)(k * cy), by + (int)(k * sx) + 1, bx + (int)(k * cy - sx * 13), by + (int)(k * sx + cy * 13)); u8g2.setDrawColor(0); for (int i = 3; i < 12; i += 3) u8g2.drawLine(bx - (int)(3 * cy + sx * i), by + (int)(cy * i - 3 * sx), bx + (int)(3 * cy - sx * i), by + (int)(cy * i + 3 * sx)); u8g2.setDrawColor(1);
+  for (int i = 0; i < 26; i++) { Spark& s = m->sp[i]; if (s.life > 0) { s.life -= dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 90 * dt; u8g2.drawLine((int)s.x, (int)s.y, (int)(s.x - s.vx * 0.04f), (int)(s.y - s.vy * 0.04f)); } }
+}
+// ── Cube: гральний кубик крутиться разом із приставкою, а підкинутий — котиться
+static float cbR[9]; static float cbV[3]; static void cubeInit() { static const float I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; memcpy(cbR, I, sizeof I); tiltZero(); cbV[0] = 2; cbV[1] = 3; cbV[2] = 1; }
+static void spin3(float ax, float ay, float az) { const float w = sqrtf(ax * ax + ay * ay + az * az); if (w < 1e-5f) return; const float x = ax / w, y = ay / w, z = az / w, c = cosf(w), s = sinf(w), t = 1 - c; const float q[9] = {t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c}; float r[9]; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) r[i * 3 + j] = q[i * 3] * cbR[j] + q[i * 3 + 1] * cbR[3 + j] + q[i * 3 + 2] * cbR[6 + j]; memcpy(cbR, r, sizeof r); }
+static void cubeRun() {
+  float x = 0, y = 0, sp = 0; tiltRead(x, y, &sp); const float dt = uiDt(); if (sp > 450 || keyPressed(BTN_A)) { for (float& v : cbV) v = rnd(-16, 16); audioTone(300 + random(300), 10); vibroGame(8); } cbV[0] += (y * 9 - cbV[0]) * min(1.0f, dt * 1.6f); cbV[1] += (-x * 9 - cbV[1]) * min(1.0f, dt * 1.6f); cbV[2] *= 1 - min(1.0f, dt * 1.6f); spin3(cbV[0] * dt, cbV[1] * dt, cbV[2] * dt);
+  static const int8_t N[6][3] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}}; int seen = 0;
+  for (int f = 0; f < 6; f++) { float n[3], a[3], b[3]; const int8_t* q = N[f]; const float ua[3] = {(float)(q[0] == 0), (float)(q[0] != 0), 0}, ub[3] = {q[1] * ua[2] - q[2] * ua[1], q[2] * ua[0] - q[0] * ua[2], q[0] * ua[1] - q[1] * ua[0]}; for (int i = 0; i < 3; i++) { n[i] = cbR[i * 3] * q[0] + cbR[i * 3 + 1] * q[1] + cbR[i * 3 + 2] * q[2]; a[i] = cbR[i * 3] * ua[0] + cbR[i * 3 + 1] * ua[1] + cbR[i * 3 + 2] * ua[2]; b[i] = cbR[i * 3] * ub[0] + cbR[i * 3 + 1] * ub[1] + cbR[i * 3 + 2] * ub[2]; }
+    const float D = 5; auto P = [&](float u, float v, int& X, int& Y) { const float z = D + n[2] + a[2] * u + b[2] * v; X = 64 + (int)lroundf((n[0] + a[0] * u + b[0] * v) * 82 / z); Y = 32 + (int)lroundf((n[1] + a[1] * u + b[1] * v) * 82 / z); }; if (n[0] * n[0] + n[1] * n[1] + n[2] * (n[2] + D) >= 0) continue; seen++;
+    int X[4], Y[4]; P(-1, -1, X[0], Y[0]); P(1, -1, X[1], Y[1]); P(1, 1, X[2], Y[2]); P(-1, 1, X[3], Y[3]); const int l = (int)(255 * constrain(0.35f - n[2] * 0.45f - n[1] * 0.4f - n[0] * 0.25f, 0.12f, 1.0f)); int y0 = 63, y1 = 0; for (int i = 0; i < 4; i++) { y0 = min(y0, Y[i]); y1 = max(y1, Y[i]); }
+    for (int yy = max(0, y0); yy <= min(63, y1); yy++) { float lo = 200, hi = -200; for (int i = 0; i < 4; i++) { const int j = (i + 1) & 3; if ((Y[i] <= yy && Y[j] > yy) || (Y[j] <= yy && Y[i] > yy)) { const float xx = X[i] + (float)(X[j] - X[i]) * (yy - Y[i]) / (Y[j] - Y[i]); lo = min(lo, xx); hi = max(hi, xx); } } for (int xx = (int)ceilf(lo); xx <= (int)hi; xx++) shade(xx, yy, l); }
+    for (int i = 0; i < 4; i++) u8g2.drawLine(X[i], Y[i], X[(i + 1) & 3], Y[(i + 1) & 3]); const int num = f == 0 ? 0 : f == 1 ? 5 : f == 2 ? 1 : f == 3 ? 4 : f == 4 ? 2 : 3; static const uint16_t PP[6] = {0x010, 0x101, 0x111, 0x145, 0x155, 0x16D}; for (int k = 0; k < 9; k++) if (PP[num] >> k & 1) { int cx, cy; P((k % 3 - 1) * 0.55f, (k / 3 - 1) * 0.55f, cx, cy); u8g2.setDrawColor(l > 120 ? 0 : 1); u8g2.drawDisc(cx, cy, 2); u8g2.setDrawColor(1); } }
+}
+// ═══════════ Іграшки для мікрофона ═══════════════════════════════════════════
+static float mcLv = 0, mcMax = 12; static bool mcOn = false; static int mcN = 0; bool micStart(); void micStop(); int micRead(uint8_t* b, int n); bool micPresent();
+static float micLevel() { uint8_t b[256]; int n, lo = 255, hi = 0; while ((n = micRead(b, 256)) > 0) { mcN = n; if (n > 128) memcpy(m->au, b, 256); for (int i = 0; i < n; i++) { lo = min<int>(lo, b[i]); hi = max<int>(hi, b[i]); } } if (hi > lo) { const float v = hi - lo; mcMax = max(mcMax * 0.999f, max(v, 14.0f)); const float t = constrain((v - 5) / mcMax, 0.0f, 1.0f); mcLv += (t - mcLv) * (t > mcLv ? 0.6f : 0.2f); } return mcLv; }
+static void micInit() { mcOn = micStart(); mcLv = 0; mcMax = 12; for (int i = 0; i < 24; i++) m->bnd[i] = m->pk[i] = 0; }
+// ── Loud pet: звірятко слухає, відкриває рота разом із тобою, а в тиші засинає
+static void petRun() {
+  const float v = micLevel(); static float hush = 0, jump = 0, gape = 0; const float dt = uiDt(); if (v > 0.12f) hush = 0; else hush += dt; if (v > 0.85f && jump <= 0) { jump = 1; vibroGame(10); } jump = max(0.0f, jump - dt * 2); gape += (v - gape) * min(1.0f, dt * 25); const bool zz = hush > 5; const int cx = 64, cy = 36 - (int)(sinf(jump * 3.14f) * 9) + (zz ? (int)(sinf(millis() * 0.002f) * 1.5f) : 0); const int w = 26 + (int)(gape * 5), h = 20 + (int)(gape * 5);
+  for (int i = -4; i <= 4; i++) { const float a = i * 0.24f + sinf(millis() * 0.004f + i) * 0.05f, l = 7 + gape * 11 + (i & 1) * 2; const int x0 = cx + (int)(sinf(a) * w), y0 = cy - (int)(cosf(a) * h); u8g2.drawLine(x0, y0, x0 + (int)(sinf(a) * l), y0 - (int)(cosf(a) * l)); }      // шерсть стає дибки
+  u8g2.drawFilledEllipse(cx, cy, w, h); u8g2.setDrawColor(0); const bool bl = millis() % 3300 < 120; if (zz || bl) { u8g2.drawHLine(cx - 14, cy - 5, 9); u8g2.drawHLine(cx + 6, cy - 5, 9); } else { const int e = 5 + (int)(gape * 2); u8g2.drawDisc(cx - 10, cy - 5, e); u8g2.drawDisc(cx + 10, cy - 5, e); u8g2.setDrawColor(1); const int lx = (int)(sinf(millis() * 0.0011f) * 2); u8g2.drawDisc(cx - 10 + lx, cy - 5, 2); u8g2.drawDisc(cx + 10 + lx, cy - 5, 2); u8g2.setDrawColor(0); }
+  const int mh = 1 + (int)(gape * 9); u8g2.drawFilledEllipse(cx, cy + 8, 6 + (int)(gape * 5), mh); if (mh > 5) { u8g2.setDrawColor(1); u8g2.drawBox(cx - 4, cy + 8 - mh + 1, 3, 2); u8g2.drawBox(cx + 2, cy + 8 - mh + 1, 3, 2); u8g2.drawFilledEllipse(cx, cy + 8 + mh - 2, 4, 2); } u8g2.setDrawColor(1);
+  if (zz) { u8g2.setFont(u8g2_font_6x10_tf); for (int i = 0; i < 3; i++) { const float k = fmodf(millis() * 0.0004f + i * 0.33f, 1); u8g2.drawStr(96 + (int)(k * 18 + sinf(k * 9) * 3), 28 - (int)(k * 20), i ? "z" : "Z"); } } mood((uint8_t)(90 - gape * 90), (uint8_t)(120 - gape * 110), 12);
+}
+// ── Sound: стовпчики частот і коло хвилі ─────────────────────────────────────
+static void soundRun() {
+  static bool ring_ = false; if (keyPressed(BTN_A)) { ring_ = !ring_; audioTone(900, 10); u8g2.startTransition(0, 200); } const float v = micLevel(), dt = uiDt(); float mean = 0; for (int i = 0; i < 256; i++) mean += m->au[i]; mean /= 256;
+  for (int b = 0; b < 24; b++) { const float f = 2.2f * powf(1.19f, b), k = 2 * cosf(6.28318f * f / 256); float s1 = 0, s2 = 0; for (int i = 0; i < 256; i++) { const float s = m->au[i] - mean + k * s1 - s2; s2 = s1; s1 = s; } const float p = sqrtf(max(0.0f, s1 * s1 + s2 * s2 - k * s1 * s2)) / 128, t = min(1.0f, p * (1 + b * 0.09f) * 1.6f / max(6.0f, mcMax * 0.5f)); m->bnd[b] += (t - m->bnd[b]) * min(1.0f, dt * (t > m->bnd[b] ? 30 : 9)); m->pk[b] = max(m->bnd[b], m->pk[b] - dt * 0.35f); }
+  if (!ring_) { for (int b = 0; b < 24; b++) { const int h = (int)(m->bnd[b] * 58), x = 5 + b * 5; for (int yy = 0; yy < h; yy += 3) u8g2.drawBox(x, 61 - yy, 4, 2); u8g2.drawHLine(x, 60 - (int)(m->pk[b] * 58), 4); } }
+  else { int lx = 0, ly = 0, fx = 0, fy = 0; for (int i = 0; i <= 96; i++) { const float a = i * 0.0654498f, r = 17 + v * 5 + (m->au[(i % 96) * 2] - mean) * 16 / max(10.0f, mcMax) * (i > 88 ? (96 - i) / 8.0f : 1); const int x = 64 + (int)(sinf(a) * r * 1.25f), y = 32 - (int)(cosf(a) * r); if (i) u8g2.drawLine(lx, ly, x, y); else { fx = x; fy = y; } lx = x; ly = y; } (void)fx; (void)fy; u8g2.drawDisc(64, 32, 3 + (int)(v * 10)); }
+  int bi = 0; for (int b = 1; b < 24; b++) if (m->bnd[b] > m->bnd[bi]) bi = b; setLed((uint8_t)(v * (bi < 8 ? 255 : 60)), (uint8_t)(v * (bi >= 8 && bi < 16 ? 255 : 40)), (uint8_t)(v * (bi >= 16 ? 255 : 80)));
+}
+
+enum : uint8_t { TN_ANY, TN_IMU, TN_MIC };                     // чого потребує іграшка: без датчика її в списку немає
+struct Toy { const char* name; const uint8_t* icon; const char* hint; const char* keys; void (*init)(); void (*run)(); uint8_t need; };
 static const Toy TOYS[] = {
   {"Matrix", ICON_TERM, "falling code", "^v speed", matrixInit, matrixRun},
   {"Fireworks", ICON_STAR, "over the night city", "A: launch", fireworksInit, fireworksRun},
@@ -203,22 +279,30 @@ static const Toy TOYS[] = {
   {"Plasma", ICON_GLOBE, "four patterns", "A: next pattern", nullptr, plasmaRun},
   {"Game of Life", ICON_QR, "8192 cells", "A: new  ^v speed  < stop", lifeInit, lifeRun},
   {"Sketch", ICON_IMAGE, "draw with arrows", "A: pen  hold A: save", sketchInit, sketchRun},
+  {"Sand", ICON_TIMER, "tilt: sand, water", "A: sand, water, glass", sandInit, sandRun, TN_IMU},
+  {"Snow globe", ICON_STAR, "shake it", nullptr, globeInit, globeRun, TN_IMU},
+  {"Saber", ICON_FLASH, "swing it", "<> color  A: clash", saberInit, saberRun, TN_IMU},
+  {"Cube", ICON_DICE, "tilt and shake", nullptr, cubeInit, cubeRun, TN_IMU},
+  {"Loud pet", ICON_INVADER, "talk to it", nullptr, micInit, petRun, TN_MIC},
+  {"Sound", ICON_MUSIC, "sees the music", "A: view", micInit, soundRun, TN_MIC},
 };
 static const int NT_ = sizeof TOYS / sizeof TOYS[0];
+static uint8_t shown[NT_]; static int nShown = 0;
+static void sensors() { const bool im = imuHere(true), mc = micPresent(); nShown = 0; for (int i = 0; i < NT_; i++) if (TOYS[i].need != TN_ANY && (TOYS[i].need == TN_IMU ? im : mc)) shown[nShown++] = i; for (int i = 0; i < NT_; i++) if (TOYS[i].need == TN_ANY) shown[nShown++] = i; }      // нові — зверху
 static UiList tl; static int cur = -1; static uint32_t hintT = 0;
 bool toysPlaying() { return cur >= 0 && currentMode == MODE_TOYS; }      // заставка не вмикається, поки іграшка працює
-static void item(int i, int y, bool sel, void*) { uiIconLive(4, y, TOYS[i].icon, sel); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 8, TOYS[i].name); u8g2.setFont(u8g2_font_4x6_tf); uiTextFit(26, y + 15, TOYS[i].hint, 92); }
-static void leave() { if (cur == 4) imuEnd(); cur = -1; free(m); m = nullptr; }
+static void item(int k, int y, bool sel, void*) { const int i = shown[k]; uiIconLive(4, y, TOYS[i].icon, sel); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 8, TOYS[i].name); u8g2.setFont(u8g2_font_4x6_tf); uiTextFit(26, y + 15, TOYS[i].hint, 92); }
+static void leave() { if (cur >= 0) { if (cur == 4 || TOYS[cur].need == TN_IMU) imuEnd(); if (TOYS[cur].need == TN_MIC && mcOn) { micStop(); mcOn = false; } if (TOYS[cur].need) { audioHold(0); setLed(0, 0, 0); } } cur = -1; free(m); m = nullptr; }
 void appToysRun() {
-  if (navJustEntered()) { leave(); tl.cur = tl.idx; }
+  if (navJustEntered()) { leave(); sensors(); if (tl.idx >= nShown) tl = UiList(); tl.cur = tl.idx; }
   if (cur >= 0) {
     if (keyPressed(BTN_B)) { audioEvent(SND_BACK); leave(); keyConsumeAll(); u8g2.startTransition(-1); return; }
     u8g2.clearBuffer(); u8g2.setFontMode(1); u8g2.setBitmapMode(1); u8g2.setDrawColor(1); TOYS[cur].run();
     if (TOYS[cur].keys && millis() - hintT < 2600) { const uint32_t e = millis() - hintT; const float k = min(1.0f, min(e / 200.0f, (2600 - e) / 200.0f)); const int y = 64 - (int)(9 * k); u8g2.setDrawColor(0); u8g2.drawBox(0, y, 128, 9); u8g2.setDrawColor(1); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(y + 7, TOYS[cur].keys); }
     u8g2.sendBuffer(); return;
   }
-  tl.count = NT_; tl.top = 13; tl.rowH = 17; tl.visible = 3; tl.two = true; uiListInput(tl);
-  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { m = (Mem*)bigCalloc(sizeof(Mem)); if (!m) { uiToast("Not enough memory"); return; } cur = tl.idx; t0 = hintT = millis(); if (TOYS[cur].init) TOYS[cur].init(); audioEvent(SND_SELECT); keyConsumeAll(); u8g2.startTransition(1); return; }
+  tl.count = nShown; tl.top = 13; tl.rowH = 17; tl.visible = 3; tl.two = true; uiListInput(tl);
+  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { m = (Mem*)bigCalloc(sizeof(Mem)); if (!m) { uiToast("Not enough memory"); return; } const int c = shown[tl.idx]; if (TOYS[c].need == TN_IMU && !tiltStart()) { free(m); m = nullptr; return; } cur = c; t0 = hintT = millis(); if (TOYS[cur].init) TOYS[cur].init(); audioEvent(SND_SELECT); keyConsumeAll(); u8g2.startTransition(1); return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   u8g2.clearBuffer(); uiHeader("Toys"); uiListDraw(tl, item); u8g2.sendBuffer();
 }

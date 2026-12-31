@@ -4,7 +4,7 @@
 Запускається PlatformIO автоматично перед збіркою (extra_scripts) або вручну: python3 tools/build_web.py
 Рядки між «//#ultra» і «//#end» потрапляють лише у версію для Ultra: у старої плати мало місця.
 Пробіли й коментарі зі скриптів і стилів викидаються тут же, без сторонніх програм."""
-import gzip, json, os, re, zlib
+import gzip, json, os, re, shutil, subprocess, tempfile, zlib
 
 try:
     Import("env")  # noqa: F821 — під PlatformIO
@@ -98,6 +98,19 @@ page = page.replace("/*TEMPLATE*/''", json.dumps(tpl, ensure_ascii=False).replac
 # Версії в адресах списку й картинок ігор: браузер тримає їх у себе, доки прошивка не принесе інші
 tag = lambda b: f"{zlib.crc32(b):08x}"
 def blob(name, data): return [f"static const size_t {name}_LEN = {len(data)};", f"static const uint8_t {name}[] PROGMEM = {{"] + ["  " + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + "," for i in range(0, len(data), 24)] + ["};"]
+hp = os.path.join(ROOT, "src/system/web_page.h")
+old = open(hp, encoding="utf-8").read() if os.path.exists(hp) else ""
+def pack(small):
+    """gzip; якщо є 7z — він пакує той самий формат на ~3 % щільніше, а на світлій приставці важить кожен кілобайт"""
+    best = gzip.compress(small, 9, mtime=0); z = shutil.which("7z")
+    if z:
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "p"), os.path.join(d, "p.gz"); open(src, "wb").write(small)
+            if not subprocess.run([z, "a", "-tgzip", "-mx9", "-mfb=258", "-mpass=15", dst, src], capture_output=True).returncode:
+                b = bytearray(open(dst, "rb").read()); b[4:8] = b"\0" * 4
+                if b[3] == 8: b = b[:3] + b"\0" + b[4:10] + b[b.index(0, 10) + 1:]     # назва файла в заголовку не потрібна
+                if len(b) < len(best) and gzip.decompress(bytes(b)) == small: best = bytes(b)
+    return best
 games = open(os.path.join(ROOT, "docs/arduboy.txt"), "rb").read(); pics = open(os.path.join(ROOT, "docs/arduboy.pic"), "rb").read()
 page = page.replace("%LIST%", tag(games)).replace("%PICS%", tag(pics))
 
@@ -105,14 +118,15 @@ out = ["// Згенеровано tools/build_web.py з web/*.html|js — не �
 info = []
 for name, cond, text in (("Ultra", "#if defined(BOARD_ULTRA)", page), ("WROOM", "#else", re.sub(r"[ \t]*//#ultra.*?//#end[^\n]*\n", "", page, flags=re.S))):
     small = minify(text).encode("utf-8")
-    data = gzip.compress(small, 9, mtime=0)
+    data = pack(small)
     out += [cond, f'#define WEB_PAGE_TAG "{tag(small)}"'] + blob("WEB_PAGE_GZ", data)
-    if name == "Ultra": out += blob("WEB_LIST_GZ", gzip.compress(games, 9, mtime=0))
+    if name == "Ultra": out += blob("WEB_LIST_GZ", pack(games))
     info.append(f"{name}: {len(text)} → {len(small)} → {len(data)}")
 out.append("#endif")
-hp = os.path.join(ROOT, "src/system/web_page.h")
 new = "\n".join(out) + "\n"
-if not os.path.exists(hp) or open(hp, encoding="utf-8").read() != new:
+# та сама сторінка, лише без 7z під рукою, — лишаємо щільніше запакований файл із репозиторію
+sig = lambda t: re.findall(r'WEB_PAGE_TAG "\w+"', t)              # мітка Ultra охоплює і список ігор
+if old != new and not (sig(old) == sig(new) and len(old) < len(new)):
     open(hp, "w", encoding="utf-8").write(new)
 
 # окремий конвертер: стилі з index.html + інтерфейс + скрипт, без звернень до приставки

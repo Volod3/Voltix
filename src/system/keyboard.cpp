@@ -127,9 +127,11 @@ static void suggest() {
     return;
   }
   for (int i = 0; i < nUser && nSug < 2; i++) if (!strncmp(uw(i), low, nl) && strlen(uw(i)) > (size_t)nl) addSug(cased(uw(i)));
-  for (const uint8_t* d = ua ? WORDS_UA : WORDS_EN; *d && nSug < 3; d += *d + 1) {
-    if (*d <= np || d[1] != pre[0] || memcmp(d + 1, pre, np)) continue;
-    char w[28]; int n = 0; for (int i = 1; i <= *d && n < 25; i++) n += enc(d[i] >= 0x80 ? ABC[d[i] - 0x80] : d[i], w + n);
+  WordRd rd(ua ? WORDS_UA : WORDS_EN); uint8_t d[16];
+  while (nSug < 3) {
+    int l = rd.next(d); if (!l) break;
+    if (l <= np || memcmp(d, pre, np)) continue;
+    char w[32]; int n = 0; for (int i = 0; i < l; i++) n += enc(d[i] >= 0x80 ? ABC[d[i] - 0x80] : d[i], w + n);
     w[n] = 0; addSug(cased(w));
   }
 }

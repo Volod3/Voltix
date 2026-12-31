@@ -17,6 +17,12 @@ bool imuBegin();                                    // шукає датчик; 
 bool imuRead(ImuData& d);
 void imuEnd();                                      // звільнити EXP4 і EXP5
 
+// Нахил так, як його бачить людина, хоч би як припаяли датчик: x — праворуч, y — до себе (≈ −1…1). «Рівно» — те, як тримали під час tiltZero()
+bool tiltStart();                                   // увімкнути; першого разу просить нахилити праворуч. false — датчика немає або передумали
+bool tiltZero();
+bool tiltRead(float& x, float& y, float* spin = nullptr);      // spin — як швидко крутять, °/с
+bool imuHere(bool look = false);                      // чи під'єднано гіроскоп: look — перевірити зараз (≈1 мс), інакше — що бачили востаннє
+
 enum RadioKind : uint8_t { RADIO_NONE, RADIO_NRF24, RADIO_CC1101 };
 #if defined(BOARD_ULTRA)
 RadioKind radioBegin();

@@ -23,6 +23,7 @@ void radioEnd() {}
 bool radioCarrier(int ch) { return abs(ch - 12) < 9 ? random(3) == 0 : abs(ch - 62) < 8 ? random(2) == 0 : random(60) == 0; }
 int radioRssi(uint32_t hz) { float k = (hz % 100000000) / 1e6f; return -98 + (int)random(5) + (int)(50 * expf(-(k - 33.9f) * (k - 33.9f) * 90) * (millis() / 700 % 3 == 0)); }
 #endif
+static bool imuBusy() { return false; }
 #else
 
 // ── Гіроскоп MPU6050 ─────────────────────────────────────────────────────────
@@ -94,6 +95,7 @@ static bool probe() {
   }
   return false;
 }
+static bool imuBusy() { return bus != BUS_NO; }
 bool imuBegin() {
   if (bus != BUS_NO) return true;
   bus = BUS_SCREEN; if (probe()) return true;
@@ -272,3 +274,26 @@ bool nfcWrite(const char* data, bool link, char* err, size_t en) {
   return true;
 }
 #endif
+
+// Ігри та іграшки для гіроскопа з'являються в меню, лише коли він є. Поки ним хтось користується, він точно на місці
+static volatile bool imuFound = false;
+bool imuHere(bool look) { if (look) { const bool was = imuBusy(); imuFound = imuBegin(); if (!was) imuEnd(); } return imuFound; }
+
+static float g0[3] = {0, 0, 1}; static bool gGet(float* g, float* spin = nullptr) { ImuData d; if (!imuRead(d)) return false; g[0] = d.ax; g[1] = d.ay; g[2] = d.az; if (spin) *spin = sqrtf(d.gx * d.gx + d.gy * d.gy + d.gz * d.gz); return true; }
+bool tiltZero() { float s[3] = {0, 0, 0}, g[3]; for (int i = 0; i < 6; i++) { if (!gGet(g)) return false; for (int k = 0; k < 3; k++) s[k] += g[k]; delay(2); } const float l = sqrtf(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]); if (l < 0.5f) return true; for (int k = 0; k < 3; k++) g0[k] = s[k] / l; return true; }
+bool tiltRead(float& x, float& y, float* spin) {              // вниз по схилу — туди, куди покотилася б кулька
+  float g[3]; if (!gGet(g, spin)) return false; float r[3] = {0, 0, 0}; const int a = max(1, (int)vs.imuAxis) - 1; r[a >> 1] = a & 1 ? -1 : 1;
+  const float d[3] = {g[0] - g0[0], g[1] - g0[1], g[2] - g0[2]}, u[3] = {g0[1] * r[2] - g0[2] * r[1], g0[2] * r[0] - g0[0] * r[2], g0[0] * r[1] - g0[1] * r[0]}; x = -(d[0] * r[0] + d[1] * r[1] + d[2] * r[2]); y = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]; return true;
+}
+bool tiltStart() {
+  if (!imuBegin()) { uiToast("No gyroscope there", nullptr, 1500); return false; } delay(30); if (!tiltZero()) { imuEnd(); return false; } if (vs.imuAxis >= 1 && vs.imuAxis <= 6) return true;
+  const uint32_t t0 = millis(); keyConsumeAll(); int held = 0; for (;;) {                  // один раз: яка вісь датчика дивиться праворуч
+    uiFrameBegin(); systemLoop(); float g[3]; if (!gGet(g) || keyPressed(BTN_B)) { imuEnd(); keyConsumeAll(); u8g2.startTransition(-1); return false; }
+    int a = 0; float m = 0; for (int k = 0; k < 3; k++) { const float d = g[k] - g0[k]; if (fabsf(d) > fabsf(m)) { m = d; a = k; } } held = fabsf(m) > 0.3f && millis() - t0 > 900 ? held + 1 : 0;
+    u8g2.clearBuffer(); uiHeader("Gyroscope"); const float k = 0.5f - 0.5f * cosf(millis() * 0.0025f), s = sinf(k * 0.5f), c = cosf(k * 0.5f); auto X = [&](float x, float y) { return 64 + (int)roundf(x * c - y * s); }; auto Y = [&](float x, float y) { return 32 + (int)roundf(x * s + y * c); };
+    const float q[8] = {-24, -9, 24, -9, 24, 9, -24, 9}; for (int i = 0; i < 4; i++) { const int j = (i + 1) & 3; u8g2.drawLine(X(q[i * 2], q[i * 2 + 1]), Y(q[i * 2], q[i * 2 + 1]), X(q[j * 2], q[j * 2 + 1]), Y(q[j * 2], q[j * 2 + 1])); } u8g2.drawLine(X(-10, -6), Y(-10, -6), X(10, -6), Y(10, -6)); u8g2.drawLine(X(-10, 6), Y(-10, 6), X(10, 6), Y(10, 6)); u8g2.drawLine(X(-10, -6), Y(-10, -6), X(-10, 6), Y(-10, 6)); u8g2.drawLine(X(10, -6), Y(10, -6), X(10, 6), Y(10, 6)); u8g2.drawDisc(X(17, 0), Y(17, 0), 2); u8g2.drawDisc(X(-17, 0), Y(-17, 0), 2);
+    u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(60, "Tilt it to the right"); u8g2.sendBuffer();
+    if (held > 12) { vs.imuAxis = a * 2 + (m > 0 ? 1 : 0) + 1; settingsSave(); audioEvent(SND_SUCCESS); for (int i = 0; i < 70; i++) { uiFrameBegin(); systemLoop(); u8g2.clearBuffer(); uiHeader("Gyroscope"); u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(60, "Now hold it level"); u8g2.drawRFrame(40, 23, 49, 19, 2); u8g2.drawFrame(54, 26, 21, 13); u8g2.sendBuffer(); frameLimiter(); } keyConsumeAll(); u8g2.startTransition(1); return tiltZero(); }
+    frameLimiter();
+  }
+}

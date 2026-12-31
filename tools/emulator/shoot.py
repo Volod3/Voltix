@@ -54,6 +54,8 @@ def run(L, name, steps, outdir):
             for x in ks: L.emu_key(x, 1, 1)
             for x in ks: L.emu_key(x, 0, st[2])
             L.emu_run(st[2] + 200)
+        elif k == "press": L.emu_key(KEYS[st[1]], 1, 1); L.emu_run(20)          # натиснути й не відпускати (до "release")
+        elif k == "release": L.emu_key(KEYS[st[1]], 0, 1); L.emu_run(20)
         elif k == "wait":
             L.emu_run(st[1])
         elif k == "env":
