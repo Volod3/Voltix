@@ -520,10 +520,16 @@ static void slidesDraw() {
 #else
 static bool slides() { return false; } static void slidesKeys() {} static void slidesDraw() {} static float shTo = 0;
 #endif
+// Перечитати теку, а вибраною лишити ту саму гру: щойно скачана зсуває список. Повернулись із гри рідним кодом — вибрати її
+static void rescan() {
+  char f[FS_NAME] = ""; const int o = nApps, at = l.idx; if (at < o) strlcpy(f, app[at].file, sizeof f); scanApps(); if (o && at >= o) l.idx = at + nApps - o;
+  const char* v = gamesView ? vgmPath() : ""; if (v[0]) { const char* b = strrchr(v, '/'); strlcpy(f, b ? b + 1 : v, sizeof f); }
+  if (f[0]) for (int i = 0; i < nApps; i++) if (!strcmp(app[i].file, f)) l.idx = i; if (l.idx > nApps + 1) l.idx = 0; l.cur = l.idx;
+}
 void appLuaRun() {
   const bool g = currentMode == MODE_MYGAMES; if (g != gamesView) { gamesView = g; appsGen = fsGen - 1; nApps = 0; l = UiList(); scr = S_LIST; scanApps(); }
-  if (navJustEntered()) { if (!pendingFile[0]) direct = false; if (!front) { scanApps(); scr = S_LIST; uiMenuClose(); } }
-  if (getting) { if (!getGamesRun()) { getting = false; scanApps(); u8g2.startTransition(-1); keyConsumeAll(); } return; }
+  if (navJustEntered()) { if (!pendingFile[0]) direct = false; if (!front) { rescan(); scr = S_LIST; uiMenuClose(); } }
+  if (getting) { if (!getGamesRun()) { getting = false; rescan(); u8g2.startTransition(-1); keyConsumeAll(); } return; }
   if (pendingFile[0]) { char p[FS_NAME]; strlcpy(p, pendingFile, sizeof p); pendingFile[0] = 0; if (Run* r = findRun(p)) appStop(r); else if (front) appStop(front); uiMenuCancel(); scanApps(); for (int i = 0; i < nApps; i++) if (!strcmp(app[i].file, p)) { l.idx = i; l.cur = i; launch(i); break; } return; }
   if (front) { extern uint32_t ledOwnT; if (luaLed) ledOwnT = uiStamp(); runFront(); return; }
   if (luaLed) { luaLed = false; setLed(0, 0, 0); }
