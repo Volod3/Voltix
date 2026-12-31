@@ -4,6 +4,10 @@
 #include "nfc.h"
 #include "modpins.h"
 #include <Wire.h>
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+#include "i2cbus.h"
+#define OWN_BUS 1
+#endif
 void audioReclaimPins(); void audioPinsHold(bool on);
 
 #if defined(GAMEOS_EMU)
@@ -53,10 +57,14 @@ static bool busOn() {
 }
 #endif
 static bool regRead(uint8_t r, uint8_t* b, int n) {
+#if defined(OWN_BUS)
+  if (bus == BUS_SCREEN) return busRead(0, addr, &r, 1, b, n) == BUS_OK;
+#else
   if (bus == BUS_SCREEN) {
     Wire.beginTransmission(addr); Wire.write(r); if (Wire.endTransmission(false) || (int)Wire.requestFrom((int)addr, n) != n) return false;
     for (int i = 0; i < n; i++) b[i] = Wire.read(); return true;
   }
+#endif
 #if defined(BOARD_ULTRA)
   if (bus == BUS_EXP) {
     i2cStart(); bool ok = i2cPut(addr << 1) && i2cPut(r); if (ok) { i2cStart(); ok = i2cPut(addr << 1 | 1); }
@@ -67,7 +75,11 @@ static bool regRead(uint8_t r, uint8_t* b, int n) {
   return false;
 }
 static bool regWrite(uint8_t r, uint8_t v) {
+#if defined(OWN_BUS)
+  if (bus == BUS_SCREEN) { const uint8_t b[2] = {r, v}; return busWrite(0, addr, b, 2, nullptr, 0) == BUS_OK; }
+#else
   if (bus == BUS_SCREEN) { Wire.beginTransmission(addr); Wire.write(r); Wire.write(v); return Wire.endTransmission() == 0; }
+#endif
 #if defined(BOARD_ULTRA)
   if (bus == BUS_EXP) { i2cStart(); bool ok = i2cPut(addr << 1) && i2cPut(r) && i2cPut(v); i2cStop(); return ok; }
 #endif

@@ -2,6 +2,7 @@
 #include "sleep.h"
 #include "../voltix.h"
 #include <Wire.h>
+#include "i2cbus.h"
 
 #if DISPLAY_ASYNC
 // ═══════════ Задача екрана (Ultra) ═══════════════════════════════════════════
@@ -15,13 +16,25 @@ static TaskHandle_t txTask = nullptr; static SemaphoreHandle_t txFree = nullptr;
 static uint32_t* txErrs = nullptr;
 static void (*txRecover)() = nullptr;
 
-static bool sendSpan(uint8_t page, uint8_t x0, uint8_t x1, const uint8_t* d) {
+static int sendSpan(uint8_t page, uint8_t x0, uint8_t x1, const uint8_t* d) {
   uint8_t c = x0 + 2;                                  // SH1106: пам'ять 132 стовпці, видимі з 2-го
   const uint8_t head[7] = {0x80, (uint8_t)(0xB0 | page), 0x80, (uint8_t)(c & 15), 0x80, (uint8_t)(0x10 | (c >> 4)), 0x40};
-  Wire.beginTransmission(oledAddr);
-  Wire.write(head, sizeof head); Wire.write(d + x0, x1 - x0 + 1);
-  return Wire.endTransmission() == 0;
+  return busWrite(0, oledAddr, head, sizeof head, d + x0, x1 - x0 + 1);
 }
+// Те саме для u8g2: запуск екрана, сон. Одночасно ними користується лише хтось один
+static uint8_t busBytes(u8x8_t* u, uint8_t msg, uint8_t n, void* p) {
+  static uint8_t b[40], k = 0; const uint8_t* d = (const uint8_t*)p;
+  switch (msg) {
+    case U8X8_MSG_BYTE_INIT: busBegin(0, u->pins[U8X8_PIN_I2C_DATA], u->pins[U8X8_PIN_I2C_CLOCK], u->bus_clock ? u->bus_clock : 400000); break;
+    case U8X8_MSG_BYTE_START_TRANSFER: k = 0; break;
+    case U8X8_MSG_BYTE_SEND: while (n-- && k < sizeof b) b[k++] = *d++; break;
+    case U8X8_MSG_BYTE_END_TRANSFER: busWrite(0, u8x8_GetI2CAddress(u) >> 1, b, k, nullptr, 0); break;
+    case U8X8_MSG_BYTE_SET_DC: break;
+    default: return 0;
+  }
+  return 1;
+}
+static volatile int16_t txContrast = -1; static int16_t lastContrast = -1;      // яскравість теж шле задача екрана: основний цикл шини не торкається і чекати на неї не може
 
 uint16_t displayLate[8][2]; uint8_t displayLateN = 0;     // кадри, що дісталися екрана пізніше ніж за 45 мс: коли, скільки (команда jank)
 static volatile uint32_t txAt = 0;
@@ -29,11 +42,11 @@ uint32_t displayShown = 0, displayLost = 0;              // скільки ка�
 static void displayTask(void*) {
   uint8_t bad = 0;
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY); int fail = BUS_OK;
+    const int c = txContrast; if (c >= 0) { txContrast = -1; const uint8_t k[3] = {0, 0x81, (uint8_t)c}; fail = busWrite(0, oledAddr, k, 3, nullptr, 0); if (!fail) lastContrast = c; else if (txContrast < 0) txContrast = c; }
     xSemaphoreTake(txLock, portMAX_DELAY);
     memcpy(txNow, txNext, 1024); bool force = txForce; txForce = false; txPending = false; const uint32_t at = txAt;
     xSemaphoreGive(txLock); xSemaphoreGive(txFree);
-    bool fail = false;
     for (uint8_t p = 0; p < 8 && !fail; p++) {
       const uint8_t* n = txNow + p * 128; uint8_t* o = txShown + p * 128;
       int x = 0;
@@ -42,17 +55,17 @@ static void displayTask(void*) {
         if (x >= 128) break;
         int a = x, last = x;                            // відрізок; малі однакові проміжки дешевше послати, ніж починати пакет
         for (x++; x < 128 && x - last <= 10; x++) if (force || n[x] != o[x]) last = x;
-        if (!sendSpan(p, a, last, n)) { fail = true; break; }
+        if ((fail = sendSpan(p, a, last, n))) break;
         memcpy(o + a, n + a, last - a + 1);
         x = last + 1;
       }
     }
     if (!fail) { bad = 0; displayShown++; const uint32_t late = millis() - at; if (late > 45) { displayLate[displayLateN & 7][0] = (uint16_t)min(65535u, (unsigned)(at / 10)); displayLate[displayLateN & 7][1] = (uint16_t)min(65535u, (unsigned)late); displayLateN = displayLateN == 255 ? 8 : displayLateN + 1; } continue; }
-    // збій шини (поганий контакт, просідання): повторюємо кадр цілком, після кількох поспіль — заново запускаємо екран
+    // Збій шини (поганий контакт, просідання): повторюємо кадр цілком. Екран не відгукнувся зовсім — могло пропасти живлення, і він забув налаштування: запускаємо заново
     if (txErrs) (*txErrs)++;
     txForce = true;
     vTaskDelay(pdMS_TO_TICKS(bad < 5 ? 5 : 200));
-    if (++bad >= 5 && txRecover) txRecover();
+    if ((++bad >= 5 || fail == BUS_NACK) && txRecover) txRecover();
     if (bad > 200) bad = 5;
     xTaskNotifyGive(txTask);
   }
@@ -71,14 +84,13 @@ void VoltixDisplay::push(const uint8_t* frame, bool force) {
 }
 
 bool VoltixDisplay::begin() {
-  Wire.setBufferSize(192);
+  getU8x8()->byte_cb = busBytes;
   bool ok = U8G2_SH1106_128X64_NONAME_F_HW_I2C::begin();
-  Wire.setTimeOut(30);
   uint8_t a = getU8x8()->i2c_address >> 1; if (a && a < 0x78) oledAddr = a;
   if (!txTask) {
     memset(txShown, 0, 1024);
     txLock = xSemaphoreCreateMutex(); txFree = xSemaphoreCreateBinary(); txErrs = &errs;
-    txRecover = [] { ::u8g2.initDisplay(); ::u8g2.setPowerSave(0); };
+    txRecover = [] { ::u8g2.initDisplay(); ::u8g2.setPowerSave(0); if (txContrast < 0) txContrast = lastContrast; };
     xTaskCreatePinnedToCore(displayTask, "display", 3072, nullptr, 4, &txTask, 1);      // не на ядрі Wi-Fi: запуск радіо забирав його цілком, і екран стояв 0.37 с посеред вступу
   }
   contrastNow = -1;
@@ -93,7 +105,11 @@ uint32_t displayWaitUs = 0;
 void VoltixDisplay::setContrast(uint8_t v) {
   v = powerContrast(v);
   if (contrastNow == v) return;                         // заставка просить те саме щокадру — не займаємо шину
-  contrastNow = v; U8G2::setContrast(v);
+  contrastNow = v;
+#if DISPLAY_ASYNC
+  if (txTask) { txContrast = v; xTaskNotifyGive(txTask); return; }
+#endif
+  U8G2::setContrast(v);
 }
 void VoltixDisplay::setPowerSave(uint8_t off) { U8G2::setPowerSave(off); }
 
@@ -212,7 +228,11 @@ uint32_t displayBusHz(uint8_t level) {
 void displaySetSpeed(uint8_t level) {
   uint32_t hz = displayBusHz(level);
   u8g2.setBusClock(hz);
+#if DISPLAY_ASYNC
+  busSpeed(0, hz);
+#else
   Wire.setClock(hz);
+#endif
   u8g2.invalidate();
 }
 

@@ -33,9 +33,10 @@ static float frameMaxMs = 0, frameSumMs = 0; static uint32_t frameN = 0, slowN =
 void usbFrameStat(float ms) { frameSumMs += ms; frameN++; if (ms > frameMaxMs) frameMaxMs = ms; if (ms > 25) slowN++; }
 
 #if !defined(GAMEOS_EMU)
-extern "C" volatile uint16_t busStuck, busNack, busLost, busSlow; extern "C" volatile uint8_t busCore;      // busguard.c
 #if defined(BOARD_ULTRA)
-extern "C" void busJam(void); void busJamNow() { busJam(); }
+#include "i2cbus.h"
+#else
+extern "C" volatile uint16_t busStuck, busNack, busLost, busSlow;      // busguard.c
 #endif
 #endif
 // Самописець пригальмовувань: що саме затримало кадр довше ніж на 30 мс (команда jank); в іграх Arduboy екран чекає на кадр від чипа, там межа вища
@@ -91,7 +92,11 @@ static void mem() {
   Serial.printf("screen %s, %u fps, frame work avg %.1f ms, max %.1f ms, >25 ms: %u of %u | oled bus errors %u\n", modeName(currentMode), u8g2.fps(),
     frameN ? frameSumMs / frameN : 0, frameMaxMs, (unsigned)slowN, (unsigned)frameN, (unsigned)u8g2.busErrors());
 #if !defined(GAMEOS_EMU)
-  { Serial.printf("screen bus: no answer %u, lost %u, too slow %u, stuck %u, core %u\n", busNack, busLost, busSlow, busStuck, busCore); }
+#if defined(BOARD_ULTRA)
+  for (int i = 0; i < 2; i++) { volatile BusStat& b = busStat[i]; Serial.printf("%s bus: sent %u, no answer %u, late %u, longest %.1f ms\n", i ? "meter" : "screen", (unsigned)b.sent, (unsigned)b.nack, (unsigned)b.late, b.worstUs / 1000.0f); b.worstUs = 0; }
+#else
+  Serial.printf("screen bus: no answer %u, lost %u, too slow %u, stuck %u\n", busNack, busLost, busSlow, busStuck);
+#endif
 #endif
   frameSumMs = frameMaxMs = 0; frameN = slowN = 0;
   static const char* const T[] = {"loopTask", "display", "audio", "web", "ai", "inet", "wifi", "tiT", "btController", "nimble_host", "snoop", "bhconn", "esp_timer", "IDLE0", "IDLE1"};
@@ -212,7 +217,7 @@ static void run(char* s) {
   else if (!strcmp(s, "buz")) buzTest(arg);
   else if (!strcmp(s, "jank")) jankShow();
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
-  else if (!strcmp(s, "busjam")) { extern void busJamNow(); busJamNow(); Serial.println("jammed"); }
+  else if (!strcmp(s, "busjam")) { const int ms = constrain(atoi(arg), 1, 3000); uiUnlock(); busJam(ms); uiLock(); Serial.printf("jammed for %d ms\n", ms); }      // busjam <мс>: притиснути лінію екрана до нуля — перевірка, що після збою він сам оживає
 #endif
   else if (!strcmp(s, "eco")) { extern int powerForce; powerForce = *arg ? atoi(arg) : -1; Serial.printf("cpu %u MHz\n", (unsigned)getCpuFrequencyMhz()); }
   else if (!strcmp(s, "apps")) { for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }

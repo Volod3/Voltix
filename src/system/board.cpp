@@ -185,24 +185,19 @@ static PowerInfo pw = {false, 3.9f, 0, 0, PWR_BATTERY, -1, -1, 0};
 const PowerInfo& powerInfo() { return pw; }
 
 #if HAS_INA226
-#include <Wire.h>
+#include "i2cbus.h"
 #if !defined(GAMEOS_EMU)
 // ── INA226: шунт 0.01 Ом, 0.25 мА на одиницю; «+» — розряд, «−» — заряд ───────
 static const uint8_t INA = 0x40;
 static bool inaRead(uint8_t reg, uint16_t& v) {
-  Wire1.beginTransmission(INA); Wire1.write(reg);
-  if (Wire1.endTransmission(false) != 0) { Wire1.endTransmission(true); return false; }
-  if (Wire1.requestFrom((uint8_t)INA, (uint8_t)2) != 2) return false;
-  v = (uint16_t)Wire1.read() << 8; v |= Wire1.read();
-  return true;
+  uint8_t b[2]; if (busRead(1, INA, &reg, 1, b, 2) != BUS_OK) return false; v = (uint16_t)(b[0] << 8 | b[1]); return true;
 }
 static bool inaWrite(uint8_t reg, uint16_t v) {
-  Wire1.beginTransmission(INA); Wire1.write(reg); Wire1.write((uint8_t)(v >> 8)); Wire1.write((uint8_t)v);
-  return Wire1.endTransmission() == 0;
+  const uint8_t b[3] = {reg, (uint8_t)(v >> 8), (uint8_t)v}; return busWrite(1, INA, b, 3, nullptr, 0) == BUS_OK;
 }
 static bool meterRead(float& volts, float& mA) {
   static bool bus = false, ready = false; static uint32_t probeT = 0;
-  if (!bus) { bus = true; Wire1.begin(PIN_INA_SDA, PIN_INA_SCL, 400000); Wire1.setTimeOut(20); }
+  if (!bus) { bus = true; busBegin(1, PIN_INA_SDA, PIN_INA_SCL, 400000); }
   if (!ready) {
     if (probeT && millis() - probeT < 5000) return false;
     probeT = millis();

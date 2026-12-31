@@ -13,7 +13,7 @@
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
 #include <driver/gpio.h>
-#include <Wire.h>
+#include "i2cbus.h"
 #endif
 
 void setLed(uint8_t r, uint8_t g, uint8_t b);
@@ -59,7 +59,7 @@ static void goSleep(uint32_t sec) {
   while (digitalRead(BTN_A) == LOW) delay(10);                          // інакше сон скінчиться тієї ж миті
   delay(30);
 #if HAS_INA226
-  Wire1.beginTransmission(0x40); Wire1.write(0); Wire1.write(0x45); Wire1.write(0x20); Wire1.endTransmission();   // вимірювач теж спить
+  { const uint8_t b[3] = {0, 0x45, 0x20}; busWrite(1, 0x40, b, 3, nullptr, 0); }      // вимірювач теж спить
 #endif
 #if HAS_PROMICRO
   digitalWrite(IR_PIN, LOW); pinMode(IR_PIN, OUTPUT); digitalWrite(IR_PIN, LOW);
