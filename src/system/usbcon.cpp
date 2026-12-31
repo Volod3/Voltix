@@ -32,6 +32,12 @@ static float frameMaxMs = 0, frameSumMs = 0; static uint32_t frameN = 0, slowN =
 // Викликає loop(): скільки триває корисна робота кадру (без очікування)
 void usbFrameStat(float ms) { frameSumMs += ms; frameN++; if (ms > frameMaxMs) frameMaxMs = ms; if (ms > 25) slowN++; }
 
+#if !defined(GAMEOS_EMU)
+extern "C" volatile uint16_t busStuck, busNack, busLost, busSlow; extern "C" volatile uint8_t busCore;      // busguard.c
+#if defined(BOARD_ULTRA)
+extern "C" void busJam(void); void busJamNow() { busJam(); }
+#endif
+#endif
 // Самописець пригальмовувань: що саме затримало кадр довше ніж на 30 мс (команда jank); в іграх Arduboy екран чекає на кадр від чипа, там межа вища
 static struct { uint32_t at; uint16_t ms; uint8_t mode; const char* what; } jk[32]; static uint32_t jkN = 0, jkT = 0;
 void jankMark(const char* what) { uint32_t n = micros(); if (what && jkT && n - jkT > (*what == 'w' ? 50000 : currentMode == MODE_ARDUBOY ? 60000 : 30000)) jk[jkN++ % 32] = {millis(), (uint16_t)min(65535u, (unsigned)((n - jkT) / 1000)), (uint8_t)currentMode, what}; jkT = n; }
@@ -84,6 +90,9 @@ static void mem() {
     (unsigned)memFreePsram(), (unsigned)memPsramSize(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
   Serial.printf("screen %s, %u fps, frame work avg %.1f ms, max %.1f ms, >25 ms: %u of %u | oled bus errors %u\n", modeName(currentMode), u8g2.fps(),
     frameN ? frameSumMs / frameN : 0, frameMaxMs, (unsigned)slowN, (unsigned)frameN, (unsigned)u8g2.busErrors());
+#if !defined(GAMEOS_EMU)
+  { Serial.printf("screen bus: no answer %u, lost %u, too slow %u, stuck %u, core %u\n", busNack, busLost, busSlow, busStuck, busCore); }
+#endif
   frameSumMs = frameMaxMs = 0; frameN = slowN = 0;
   static const char* const T[] = {"loopTask", "display", "audio", "web", "ai", "inet", "wifi", "tiT", "btController", "nimble_host", "snoop", "bhconn", "esp_timer", "IDLE0", "IDLE1"};
   for (const char* n : T) { TaskHandle_t h = xTaskGetHandle(n); if (h) Serial.printf("  %-13s stack left %u\n", n, (unsigned)uxTaskGetStackHighWaterMark(h)); }
@@ -202,6 +211,9 @@ static void run(char* s) {
   else if (!strcmp(s, "mem")) mem();
   else if (!strcmp(s, "buz")) buzTest(arg);
   else if (!strcmp(s, "jank")) jankShow();
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+  else if (!strcmp(s, "busjam")) { extern void busJamNow(); busJamNow(); Serial.println("jammed"); }
+#endif
   else if (!strcmp(s, "eco")) { extern int powerForce; powerForce = *arg ? atoi(arg) : -1; Serial.printf("cpu %u MHz\n", (unsigned)getCpuFrequencyMhz()); }
   else if (!strcmp(s, "apps")) { for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_FILES_VIEW && i != MODE_CONNECT && i != MODE_JAMMER) Serial.println(modeName(i)); }
   else if (!strcmp(s, "cp") || !strcmp(s, "mv")) copyFile(arg, *s == 'm');

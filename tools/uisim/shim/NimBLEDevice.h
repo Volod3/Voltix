@@ -16,7 +16,7 @@ class NimBLECharacteristic { public: void setValue(const uint8_t*, size_t) {} vo
 class NimBLEService { public: NimBLEUUID getUUID() { return NimBLEUUID(0x1812); } };
 class NimBLEServer {
  public: NimBLEServerCallbacks* cb = nullptr; bool was = false;
-  void setCallbacks(NimBLEServerCallbacks* c) { cb = c; }
+  void setCallbacks(NimBLEServerCallbacks* c, bool = true) { cb = c; }
   std::vector<uint16_t> getPeerDevices() { return {}; } int disconnect(uint16_t) { return 0; }
   void poll() { if (emuBleConnected != was) { was = emuBleConnected; ble_gap_conn_desc d{}; if (was) cb->onConnect(this, &d); else cb->onDisconnect(this); } }
 };

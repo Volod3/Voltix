@@ -4,7 +4,8 @@
 //          Відповідь з'являється слово за словом; поки ШІ пише, A або B його зупиняє.
 //          У порожній розмові — готові запитання: вибрати стрілками й натиснути A.
 // Асистент: карусель логотипів; ←/→ — гортати, A — вибрати, ↓ — ключі.
-// Картинка: меню → «Picture»: останні знімки екрана й фото з /photos (їх кладе веб-меню). Її бачать Gemini, Qwen, Mistral, Claude.
+// Файли:   меню → «Add a file»: картинки, відео, звук, тексти, програми — до чотирьох одразу. Картинки бачать Gemini, Qwen, Mistral, ChatGPT і Claude, текст читають усі.
+//          Те саме з програми Files: меню файла → «Ask AI».
 // Програми: ШІ пише → приставка сама запускає код на кілька секунд із «руками» замість гравця → помилка й знімки йдуть назад до ШІ.
 // Ключі:   Google / Groq / OpenRouter / Mistral / Pollinations, свій сервіс і модель.
 #include "../voltix.h"
@@ -26,6 +27,7 @@ static int pickIdx = 0; static float pickPos = 0, pickVel = 0; static uint32_t p
 static float shownN = 0;                                 // скільки байтів відповіді вже «надруковано»
 static bool reveal = false;
 
+static void ask(const char* title) { input[0] = 0; aiWarm(); kbOpen(title, input, sizeof input, KB_SMART); typing = true; }      // доки людина пише, з'єднання вже готується
 static void go(Scr s, int dir) { scr = s; keyConsumeAll(); u8g2.startTransition(dir); audioEvent(dir > 0 ? SND_SELECT : SND_BACK); }
 
 // ═══════════════════════════ Чат ════════════════════════════════════════════
@@ -262,30 +264,46 @@ static int block(const char* t, int x, int y, bool draw, int* lines, int* w1, in
   return h;
 }
 // Службові повідомлення для ШІ людині показуємо коротко
+static const char* bare(const char* t) { char k, f[FS_PATH]; while (aiAtt(t, k, f, sizeof f)) {} return t; }      // саме запитання, без доданих файлів
 static const char* view(const AiMsg& m) {
+  if (m.me) if (const char* c = strstr(m.text, "\n[words from the sound]\n")) { static char b[440]; const char* q = bare(m.text); const char* w = c + 24; int n = 0; for (const char* p = w; *p; p++) n += *p == ' '; snprintf(b, sizeof b, "%.*s\n+ %d words heard", (int)min((long)(c - q), 400L), q, n + 1); return b; }
   if (m.me) if (const char* c = strstr(m.text, "\n[copied text]\n")) { static char b[440]; const int k = min((int)(c - m.text), 400); snprintf(b, sizeof b, "%.*s\n+ copied, %u b", k, m.text, (unsigned)strlen(c + 15)); return b; }
-  if (!m.tool) return m.text;
+  if (!m.tool) return m.me ? bare(m.text) : m.text;
   if (!strncmp(m.text, "The console tested it", 21)) return "Test passed. Now checking how it looks.";
   if (!strncmp(m.text, "There was no code", 17)) return "No code came. Asking again.";
-  if (!strncmp(m.text, "EDIT FAILED", 11)) return "The edit did not fit. Asking again.";
+  if (!strncmp(m.text, "EDIT FAILED", 11)) return "Rewriting the app with the change.";
+  if (!strncmp(m.text, "CUT OFF", 7)) return "Long app. Writing the rest.";
   if (!strncmp(m.text, "LOOKS WRONG: ", 13)) return "It works, but looks wrong. Fixing.";
   if (!strncmp(m.text, "TEST FAILED: ", 13) || !strncmp(m.text, "DRAW FAILED: ", 13)) { static char b[200]; const char* e = strchr(m.text, '\n'); snprintf(b, sizeof b, "Test failed: %.*s", min(140, (int)(e ? e - m.text - 13 : strlen(m.text) - 13)), m.text + 13); return b; }
   return m.text;
 }
 // Поки ШІ пише програму, замість стіни коду — лічильник рядків
 static const char* liveView(const char* s) {
-  const char* a = strstr(s, "```"); if (!a) a = strstr(s, "--[["); const char* ed = strstr(s, "<<<<<<<"); if (ed && (!a || ed < a)) a = ed; if (!a) return s;
+  const char* a = strstr(s, "```"); if (!a) a = strstr(s, "--[["); const char* ed = strstr(s, "<<<"); if (ed && (!a || ed < a)) a = ed; if (!a) return s;
   const char* e = strncmp(a, "```", 3) ? nullptr : strstr(a + 3, "```"); int lines = 0; for (const char* p = a; *p && p != e; p++) lines += *p == '\n';
   static char b[420]; int k = min(300, (int)(a - s)); while (k && (s[k] & 0xC0) == 0x80) k--;
   snprintf(b, sizeof b, "%.*s%s: %d lines%s", k, s, ed ? "Changing the code" : !strncmp(a, "```draw", 7) ? "Drawing" : !strncmp(a, "```music", 8) ? "Composing" : "Writing the app", lines, e ? ", done" : ""); return b;
 }
 
-struct MInfo { const char* p; uint32_t t; int16_t h, lines, w1; };
+struct MInfo { const char* p; uint32_t t; int16_t h, lines, w1, chips; };
 static MInfo miC[AI_MSGS];
 static const MInfo& msgInfo(int i, const AiMsg& m) {      // розкладка з кешем: тексти готових повідомлень не змінюються
   MInfo& c = miC[i % AI_MSGS];
-  if (c.p != m.text || c.t != m.t || !c.h) { int l, w; c.h = block(view(m), 0, 0, false, &l, &w); c.lines = l; c.w1 = w; c.p = m.text; c.t = m.t; }
+  if (c.p != m.text || c.t != m.t || !c.h) { int l, w; c.h = block(view(m), 0, 0, false, &l, &w); c.lines = l; c.w1 = w; c.p = m.text; c.t = m.t; c.chips = 0; if (m.me) { const char* q = m.text; char k, f[FS_PATH]; while (aiAtt(q, k, f, sizeof f)) c.chips += 12; } }
   return c;
+}
+// Додані файли — рядком «значок і назва» над бульбашкою із запитанням
+static void chips(const char* t, int y) {
+  char k, f[FS_PATH]; u8g2.setFont(u8g2_font_5x7_tf);
+  for (; aiAtt(t, k, f, sizeof f); y += 12) {
+    if (y < 1 || y > 63) continue; const char* nm = strrchr(f, '/') + 1; u8g2.setFont(u8g2_font_4x6_t_cyrillic); const int w = min(BW, uiUTF8Width(nm) + 17), x = 125 - w; u8g2.drawRFrame(x, y, w, 11, 3);
+    const int ix = x + 4, iy = y + 2;
+    if (k == 'p' || k == 'v') { u8g2.drawFrame(ix, iy, 8, 7); u8g2.drawPixel(ix + 2, iy + 2); u8g2.drawLine(ix + 1, iy + 5, ix + 4, iy + 3); u8g2.drawLine(ix + 4, iy + 3, ix + 6, iy + 5); }
+    else if (k == 's') { static const uint8_t H[] = {3, 5, 7, 4, 6}; for (int i = 0; i < 4; i++) u8g2.drawVLine(ix + i * 2, iy + (7 - H[i]) / 2, H[i]); }
+    else { u8g2.drawFrame(ix, iy, 6, 7); u8g2.drawHLine(ix + 2, iy + 2, 2); u8g2.drawHLine(ix + 2, iy + 4, 2); }
+    uiTextFit(x + 14, y + 8, nm, w - 17);
+  }
+  u8g2.setFont(UI_FONT);
 }
 
 // Відповідь «друкується» з рівною швидкістю, навіть якщо з мережі приходить ривками
@@ -354,16 +372,16 @@ static void drawChat() {
   for (int i = 0; i < n; i++) {
     AiMsg m = aiMsg(i);
     bool typingNow = reveal && !busy && i == n - 1 && !m.me;
-    int h, w, ex = 0, ey = 0; const char* txt = view(m);
+    int h, w, ex = 0, ey = 0, ch = 0; const char* txt = view(m);
     if (typingNow) { txt = typed(m.text); if (shownN >= strlen(m.text)) reveal = false; int l, w1; h = block(txt, 0, 0, false, &l, &w1) + 4; w = l == 1 ? min(BW, w1 + 9) : BW; }
-    else { const MInfo& mf = msgInfo(i, m); h = mf.h + 4; w = mf.lines == 1 ? min((int)BW, mf.w1 + 9) : BW; }
+    else { const MInfo& mf = msgInfo(i, m); h = mf.h + 4; w = mf.lines == 1 ? min((int)BW, mf.w1 + 9) : BW; ch = mf.chips; }
     if (!m.me) answerTop = y - y0;
     if (!m.me && !m.tool && (readMsg < 0 || y < 44)) readMsg = i;
-    if (y + h > 12 && y < 64) {
+    if (y + h + ch > 12 && y < 64) {
       float a = easeOutCubic(min(1.0f, (now - m.t) / 260.0f));       // нове виїжджає збоку
       int x = m.me ? 125 - w : 1;
       if (a >= 1.0f || x + w + (int)((1 - a) * 30) <= 128 || m.me) {
-        if (m.me) { int up = (int)roundf((1 - a) * 12); y += up; u8g2.drawRBox(x, y, w, h, 4); u8g2.setDrawColor(0); block(txt, x + 4, y + 1, true, nullptr, nullptr); u8g2.setDrawColor(1); y -= up; }
+        if (m.me) { int up = (int)roundf((1 - a) * 12); y += up; if (ch) chips(m.text, y); y += ch; up += ch; u8g2.drawRBox(x, y, w, h, 4); u8g2.setDrawColor(0); block(txt, x + 4, y + 1, true, nullptr, nullptr); u8g2.setDrawColor(1); y -= up; }
         else {
           if (m.tool) { for (int yy = max(12, y); yy < min(64, y + h); yy++) if (yy & 1) u8g2.drawPixel(x, yy); u8g2.drawVLine(x + 1, max(12, y), max(0, min(64, y + h) - max(12, y))); }      // вивід команди чи перевірки — без рамки, зі смужкою
           else u8g2.drawRFrame(x, y, w, h, 4);
@@ -372,7 +390,7 @@ static void drawChat() {
         }
       }
     }
-    y += h + 4;
+    y += h + ch + 4;
     if (i == n - 1 && !m.me && !m.tool && !busy && !typingNow) {      // хто відповів і скільки ще можна питати
       char lt[40], c[64]; if (aiLimText(m.bot, lt, sizeof lt)) { snprintf(c, sizeof c, "%s: %s", aiBot(m.bot).name, lt); u8g2.setFont(u8g2_font_4x6_tf); if (y + 3 > 17 && y < 64) uiTextFit(4, y + 3, c, 120); y += 8; }
     }
@@ -384,15 +402,16 @@ static void drawChat() {
       int l, w1, ex = 0, ey = 0, h = block(txt, 0, 0, false, &l, &w1) + 4, w = l == 1 ? min(BW, w1 + 14) : BW;
       if (y < 64) { u8g2.drawRFrame(1, y, w, h, 4); block(txt, 5, y + 1, true, nullptr, nullptr, &ex, &ey); if (ey > 12) u8g2.drawBox(min(ex + 2, 1 + BW - 4), ey - 7, 3, 7); }
       y += h + 4;
-    } else {                                              // думає: логотип «дихає», крапки біжать хвилею
+    } else {                                              // думає: логотип «дихає», поруч — що саме зараз робиться і скільки вже триває
       if (y < 64) {
-        const int w = aiWaitLeft(); u8g2.drawRFrame(1, y, w ? 118 : 50, 20, 6);
-        u8g2.drawXBM(6, y + 2 + (int)roundf(sinf(now / 260.0f)), 16, 16, aiBot(aiWho()).logo);
-        if (w) {                                            // безкоштовний сервіс просить паузу: кажемо, чого чекаємо і скільки
-          char b[28]; snprintf(b, sizeof b, "%s: %d s", aiBot(aiWho()).prov == AP_FREE ? "Free AI, wait" : aiBot(aiWho()).name, w); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(25, y + 9, b);
-          u8g2.drawFrame(25, y + 12, 88, 4); u8g2.drawBox(25, y + 12, max(1, 88 * (aiWaitAll() - w) / max(1, aiWaitAll())), 4);
-        }
-        else for (int k = 0; k < 3; k++) u8g2.drawDisc(30 + k * 7, y + 10 - (int)roundf(max(0.0f, sinf(now / 170.0f - k * 0.9f)) * 3), 1);
+        static const char* const DO[] = {"Connecting", "Sending", "Thinking", "Writing", "Waiting", "Listening", "Writing"};
+        const int w = aiWaitLeft(), sec = aiSecs(), pct = aiSentPct(); const AiPhase ph = aiPhase(); const AiBot& who = aiBot(aiWho()); char b[28], c[12];
+        u8g2.drawRFrame(1, y, 118, 20, 6); u8g2.drawXBM(6, y + 2 + (int)roundf(sinf(now / 260.0f)), 16, 16, who.logo);
+        if (w) snprintf(b, sizeof b, "%s", who.prov == AP_FREE ? "Free AI: pause" : "Minute limit"); else strlcpy(b, DO[ph], sizeof b); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(25, y + 9, b); int x = 26 + u8g2.getStrWidth(b);
+        if (!w) for (int k = 0; k < 3; k++) u8g2.drawPixel(x + 1 + k * 3, y + 8 - (int)roundf(max(0.0f, sinf(now / 170.0f - k * 0.9f)) * 3));
+        if (w || sec > 1) { snprintf(c, sizeof c, "%d s", w ? w : sec); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(114 - u8g2.getStrWidth(c), y + 9, c); }
+        if (w || (ph == PH_SEND && pct && pct < 100)) { u8g2.drawFrame(25, y + 12, 88, 4); u8g2.drawBox(25, y + 12, max(1, 88 * (w ? aiWaitAll() - w : pct) / max(1, w ? aiWaitAll() : 100)), 4); }      // пауза, яку просить сервіс, або великий файл у дорозі
+        else { const float p = fmodf(now / 1400.0f, 2.0f), q = easeInOutQuad(p > 1 ? 2 - p : p); const int z = 25 + (int)(q * 72); for (int k = 25; k < 113; k += 4) u8g2.drawPixel(k, y + 14); u8g2.drawBox(z, y + 13, 16, 3); }
       }
       y += 24;
     }
@@ -410,7 +429,7 @@ static void drawChat() {
     u8g2.drawRFrame(0, yy, 128, 26, 5);
     u8g2.setFont(UI_FONT); uiTextFit(6, yy + 10, aiError(), 116);
     u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(6, yy + 19, strstr(aiError(), "ey") ? "A: enter the key" : strstr(aiError(), "Wi-Fi") ? "A: open Wi-Fi" : "A: try again");
+    u8g2.drawStr(6, yy + 19, strstr(aiError(), "ey") ? "A: enter the key" : strstr(aiError(), "Wi-Fi") ? "A: open Wi-Fi" : strstr(aiError(), "Bluetooth") ? "A: turn it off and go on" : "A: try again");
   }
 }
 
@@ -560,55 +579,79 @@ static void runChats() {
   u8g2.sendBuffer();
 }
 
-// ═══════════════════════════ Картинки ═══════════════════════════════════════
-struct PicF { char path[FS_NAME + 10]; uint32_t t; }; static PicF* pics = nullptr; static int nPics = 0; static UiList picsL; static uint8_t* thumb = nullptr; static int thumbI = -1; static bool thumbOk = false;
-static void picsScan() {
-  const int MAX = 40; if (!pics) pics = (PicF*)bigCalloc(sizeof(PicF) * MAX); nPics = 0; picsL = UiList(); thumbI = -1; if (!pics) return;
-  for (const char* dir : {"/photos", "/shots", "/images"}) {
-    File d = LittleFS.open(dir); if (!d || !d.isDirectory()) continue;
-    for (File f = d.openNextFile(); f && nPics < MAX; f = d.openNextFile()) {
-      const char* b = strrchr(f.name(), '/'); b = b ? b + 1 : f.name(); const char* e = strrchr(b, '.'); if (f.isDirectory() || !e) continue;
-      bool ok = false; for (const char* x : {".vxi", ".png", ".jpg", ".jpeg", ".webp"}) ok |= !strcasecmp(e, x); if (!ok) continue;
-      PicF& p = pics[nPics++]; snprintf(p.path, sizeof p.path, "%s/%s", dir, b); p.t = f.getLastWrite();
-    }
+// ═══════════════════════════ Файли для ШІ ═══════════════════════════════════
+#if HAS_PSRAM
+struct AiF { char path[FS_PATH]; uint32_t t, n; char k; bool on; }; static AiF* fl = nullptr; static int nFl = 0, tab = 0; static uint8_t* pick = nullptr; static int nPick = 0; static UiList picsL; static int seen = -1; static uint8_t* thumb = nullptr; static char snip[4][24]; static bool thumbOk = false;
+static const int FMAX = 160; static const char* const TAB[] = {"All files", "Pictures", "Texts", "Apps", "Sounds"}; static const int TABS = 5;
+static int tabOf(const AiF& f) { const char* e = strrchr(f.path, '.'); return f.k == 'p' || f.k == 'v' ? 1 : f.k == 's' ? 4 : e && (!strcasecmp(e, ".vap") || !strcasecmp(e, ".lua")) ? 3 : 2; }
+static void tabSet(int t) { tab = t; nPick = 0; for (int i = 0; i < nFl; i++) if (!t || tabOf(fl[i]) == t) pick[nPick++] = i; picsL = UiList(); seen = -1; }
+static void dirFiles(const char* dir, int deep) {
+  File d = LittleFS.open(dir); if (!d || !d.isDirectory()) return;
+  for (File f = d.openNextFile(); f && nFl < FMAX; f = d.openNextFile()) {
+    const char* b = strrchr(f.name(), '/'); b = b ? b + 1 : f.name(); if (b[0] == '.' || b[0] == '_') continue; char p[FS_PATH]; snprintf(p, sizeof p, "%s/%s", strcmp(dir, "/") ? dir : "", b);
+    if (f.isDirectory()) { static const char* const NO[] = {"/ai", "/arduboy", "/data", "/bios", "/friends", "/sys", "/link"}; bool no = false; for (const char* x : NO) no |= !strcmp(p, x); if (deep && !no) dirFiles(p, deep - 1); continue; }
+    static const char* const OWN[] = {"/kb_words.txt", "/ai_key.txt", "/templates.txt"}; bool own = false; for (const char* x : OWN) own |= !strcmp(p, x); if (own) continue;      // службові файли системи
+    const char k = aiFileKind(p); if (!k || k == 'd' || !f.size()) continue; if (k == 'f') { const char* e = strrchr(b, '.'); bool ok = false; for (const char* x : {".txt", ".md", ".lua", ".vap", ".csv", ".json", ".log", ".ir", ".rtttl", ".thm", ".ini", ".c", ".h", ".cpp", ".ino", ".py", ".js", ".html", ".xml", ".yml"}) ok |= e && !strcasecmp(e, x); if (!ok) continue; }
+    AiF& a = fl[nFl++]; strlcpy(a.path, p, sizeof a.path); a.t = f.getLastWrite(); a.n = f.size(); a.k = k; a.on = false;
   }
-  for (int i = 1; i < nPics; i++) { PicF t = pics[i]; int j = i; while (j && pics[j - 1].t < t.t) { pics[j] = pics[j - 1]; j--; } pics[j] = t; }     // найновіші — зверху
 }
-static void picItem(int i, int y, bool, void*) { char b[FS_NAME + 10]; strlcpy(b, strrchr(pics[i].path, '/') + 1, sizeof b); if (char* e = strrchr(b, '.')) *e = 0; u8g2.setFont(UI_FONT); uiTextFit(4, y + UI_BASE(13), b, 62); }
+static void filesFind() {
+  if (!fl) fl = (AiF*)bigCalloc(sizeof(AiF) * FMAX); if (!pick) pick = (uint8_t*)bigAlloc(FMAX); nFl = nPick = 0; if (!fl || !pick) return; aiAttClear(); dirFiles("/", 2);
+  for (int i = 1; i < nFl; i++) { AiF t = fl[i]; int j = i; while (j && fl[j - 1].t < t.t) { fl[j] = fl[j - 1]; j--; } fl[j] = t; }     // найновіші — зверху
+  tabSet(0);
+}
+static void picItem(int i, int y, bool, void*) {
+  const AiF& f = fl[pick[i]]; char b[FS_NAME + 10]; strlcpy(b, strrchr(f.path, '/') + 1, sizeof b); u8g2.setFont(UI_FONT);
+  if (f.on) { u8g2.drawLine(3, y + 6, 5, y + 8); u8g2.drawLine(5, y + 8, 9, y + 3); } uiTextFit(f.on ? 12 : 4, y + UI_BASE(13), b, f.on ? 54 : 62);
+}
+static void look(const AiF& f) {                          // мініатюра картинки або перші рядки тексту
+  thumbOk = false; for (auto& l : snip) l[0] = 0; if (!thumb) thumb = (uint8_t*)bigAlloc(1024); if (!thumb) return; File h = LittleFS.open(f.path); if (!h) return; uint8_t b[128]; const char* e = strrchr(f.path, '.');
+  if (f.k == 'p' || f.k == 'v') { const bool vid = f.k == 'v'; if (e && !strcasecmp(e, vid ? ".vxv" : ".vxi") && h.read(b, 8) == 8 && b[4] == 128 && b[6] == 64) { if (vid) h.seek(14 + 3); thumbOk = h.read(thumb, 1024) == 1024; } return; }
+  if (f.k != 'f') return; const int n = h.read(b, 127); b[max(n, 0)] = 0; int l = 0, k = 0;
+  for (const char* p = (const char*)b; *p && l < 4;) { if (*p == '\r') { p++; continue; } if (*p == '\n') { if (k) { l++; k = 0; } p++; continue; } int z = 1; while ((p[z] & 0xC0) == 0x80) z++; if (k + z < (int)sizeof snip[0]) { memcpy(snip[l] + k, p, z); k += z; snip[l][k] = 0; } p += z; }
+}
 static void runPics() {
-  picsL.count = nPics; picsL.top = 13; picsL.rowH = 12; picsL.visible = 4;
-  if (nPics) uiListInput(picsL);
-  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { go(CHAT, -1); return; }
-  if (nPics && keyPressed(BTN_A)) {
-    if (!aiAttach(pics[picsL.idx].path)) { uiToast("Too big for AI"); audioEvent(SND_ERROR); return; }
-    if (!aiSees()) uiToast("Better with Gemini or Claude", ICON_CHAT, 2200);
-    go(CHAT, -1); input[0] = 0; kbOpen("Ask about it", input, sizeof input, KB_SMART); typing = true; return;
+  picsL.count = nPick; picsL.top = 13; picsL.rowH = 12; picsL.visible = 4; int marked = 0; for (int i = 0; i < nFl; i++) marked += fl[i].on;
+  if (nPick) uiListInput(picsL);
+  if (keyPressed(BTN_RIGHT)) { int t = tab; do t = (t + 1) % TABS; while (t && [&] { for (int i = 0; i < nFl; i++) if (tabOf(fl[i]) == t) return false; return true; }()); tabSet(t); u8g2.startTransition(1); audioEvent(SND_NAV); }      // порожні вкладки пропускаємо
+  if (keyPressed(BTN_LEFT)) { int t = tab; do t = (t + TABS - 1) % TABS; while (t && [&] { for (int i = 0; i < nFl; i++) if (tabOf(fl[i]) == t) return false; return true; }()); tabSet(t); u8g2.startTransition(-1); audioEvent(SND_NAV); }
+  if (keyPressed(BTN_B)) { go(CHAT, -1); return; }
+  bool fired = false; const float hold = nPick ? uiHold(BTN_A, 450, fired) : 0; AiF* cur = nPick ? &fl[pick[picsL.idx]] : nullptr;
+  if (fired) { if (!cur->on && marked >= AI_ATT) { uiToast("Four files at most"); audioEvent(SND_ERROR); } else { cur->on = !cur->on; audioEvent(cur->on ? SND_TOGGLE_ON : SND_BACK); } keyConsumeAll(); }
+  if (cur && keyTapped(BTN_A, 400)) {
+    if (!cur->on && marked < AI_ATT) cur->on = true; aiAttClear(); const char* why = nullptr; bool eyes = false; for (int i = 0; i < nFl && !why; i++) if (fl[i].on) { why = aiAttach(fl[i].path); eyes |= fl[i].k == 'p' || fl[i].k == 'v'; }
+    if (why) { cur->on = false; aiAttClear(); uiToast(why); audioEvent(SND_ERROR); return; }
+    if (eyes && !aiSees()) uiToast("Better with Gemini or Claude", ICON_CHAT, 2200);
+    go(CHAT, -1); ask("Ask about it"); return;
   }
-  u8g2.clearBuffer(); u8g2.setFontMode(1);
-  if (nPics) {
-    uiHeader("Picture"); u8g2.setClipWindow(0, 12, 70, 64); uiListDraw(picsL, picItem); u8g2.setMaxClipWindow();
-    if (thumbI != picsL.idx) {                             // мініатюра: знімок удвічі менший
-      thumbI = picsL.idx; thumbOk = false; if (!thumb) thumb = (uint8_t*)bigAlloc(1024); const char* p = pics[thumbI].path; size_t n = strlen(p); uint8_t h[8];
-      if (thumb && n > 4 && !strcasecmp(p + n - 4, ".vxi")) { File f = LittleFS.open(p); thumbOk = f && f.read(h, 8) == 8 && h[4] == 128 && h[6] == 64 && f.read(thumb, 1024) == 1024; }
-    }
-    u8g2.setDrawColor(0); u8g2.drawBox(70, 12, 58, 52); u8g2.setDrawColor(1); u8g2.drawRFrame(72, 17, 56, 32, 3);
-    if (thumbOk) { for (int y = 0; y < 28; y++) for (int x = 0; x < 52; x++) { int sx = x * 128 / 52, sy = y * 64 / 28; if (thumb[sy * 16 + (sx >> 3)] >> (sx & 7) & 1) u8g2.drawPixel(74 + x, 19 + y); } }
-    else { u8g2.drawXBM(92, 25, 16, 16, ICON_IMAGE); }
-    u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(73, 58, "A: ask AI");
-  } else { uiHeader("Picture"); u8g2.setFont(UI_FONT); uiCenterStr(28, "No pictures yet"); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(42, "Take a screenshot or send"); uiCenterStr(50, "a photo from the web menu"); }
+  u8g2.clearBuffer(); u8g2.setFontMode(1); char hd[24]; if (marked) snprintf(hd, sizeof hd, marked == 1 ? "%d file added" : "%d files added", marked); else snprintf(hd, sizeof hd, "< %s >", TAB[tab]); uiHeader(hd);
+  if (nPick) {
+    u8g2.setClipWindow(0, 12, 70, 64); uiListDraw(picsL, picItem); u8g2.setMaxClipWindow(); cur = &fl[pick[picsL.idx]];
+    if (seen != pick[picsL.idx]) { seen = pick[picsL.idx]; look(*cur); }
+    u8g2.setDrawColor(0); u8g2.drawBox(70, 12, 58, 52); u8g2.setDrawColor(1); u8g2.drawRFrame(72, 15, 56, 32, 3); u8g2.setFont(u8g2_font_4x6_tf);
+    if (thumbOk) { for (int y = 0; y < 28; y++) for (int x = 0; x < 52; x++) { int sx = x * 128 / 52, sy = y * 64 / 28; if (thumb[sy * 16 + (sx >> 3)] >> (sx & 7) & 1) u8g2.drawPixel(74 + x, 17 + y); } }
+    else if (snip[0][0]) { u8g2.setClipWindow(73, 16, 126, 46); u8g2.setFont(u8g2_font_4x6_t_cyrillic); for (int i = 0; i < 4; i++) uiDrawUTF8(75, 23 + i * 7, snip[i]); u8g2.setMaxClipWindow(); u8g2.setFont(u8g2_font_4x6_tf); }
+    else u8g2.drawXBM(92, 23, 16, 16, cur->k == 's' ? ICON_MUSIC : ICON_IMAGE);
+    char z[20]; if (cur->n < 1024) snprintf(z, sizeof z, "%u B", (unsigned)cur->n); else snprintf(z, sizeof z, "%u KB", (unsigned)(cur->n + 512) / 1024); u8g2.drawStr(73, 54, z);
+    if (hold > 0.3f) u8g2.drawBox(73, 58, (int)(54 * hold), 3); else u8g2.drawStr(73, 62, (millis() / 2200) & 1 ? "hold A: more" : "A: ask AI");
+  } else { u8g2.setFont(UI_FONT); uiCenterStr(30, "Nothing here yet"); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(43, "Send photos, texts and sounds"); uiCenterStr(51, "from the web menu"); }
   u8g2.sendBuffer();
 }
+#else
+static void filesFind() {}
+static void runPics() { go(CHAT, -1); }
+#endif
 
 // ═══════════════════════════ Меню розмови ═══════════════════════════════════
 static bool runMenu() {                                   // true — екран змінився, кадр уже не потрібен
   static const char* const LEN[3] = {"Short", "Medium", "Long"};
   enum { M_WRITE, M_COPY, M_ABOUT, M_PIC, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_AGENT, M_KEYS, M_CLEAR, M_N };
-  UiMenuItem it[M_N] = {{"Write", ""}, {"Copy answer", ""}, {"Ask on copied", ""}, {"Picture", aiAttached()[0] ? "added" : ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Can act", HAS_PSRAM ? (vs.aiAgent ? "yes" : "no") : "Ultra"}, {"Keys, limits", ""}, {"Clear chat", ""}};
+  UiMenuItem it[M_N] = {{"Write", ""}, {"Copy answer", ""}, {"Ask on copied", ""}, {"Add a file", ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Can act", HAS_PSRAM ? (vs.aiAgent ? "yes" : "no") : "Ultra"}, {"Keys, limits", ""}, {"Clear chat", ""}};
   switch (uiMenuRun(it, M_N)) {
-    case M_WRITE: uiMenuClose(); input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return true;
+    case M_WRITE: uiMenuClose(); ask("Message"); return true;
     case M_COPY: { uiMenuClose(); int k = readMsg; if (k < 0 || k >= aiCount() || aiMsg(k).me) for (k = aiCount() - 1; k >= 0 && (aiMsg(k).me || aiMsg(k).tool); k--) {} if (k < 0) { uiToast("No answer yet"); audioEvent(SND_ERROR); break; } clipSetText(aiMsg(k).text); uiToast("Answer copied", ICON_CHECK, 1200); audioEvent(SND_SHUTTER); break; }
-    case M_ABOUT: if (!clipText()[0]) { audioEvent(SND_ERROR); uiToast("Nothing is copied yet"); break; } uiMenuClose(); input[0] = 0; kbOpen("What to do with it?", input, sizeof input, KB_SMART); typing = withClip = true; return true;
-    case M_PIC: uiMenuClose(); if (!HAS_PSRAM) { uiToast("Only on Ultra"); break; } picsScan(); go(PICS, 1); return true;
+    case M_ABOUT: if (!clipText()[0]) { audioEvent(SND_ERROR); uiToast("Nothing is copied yet"); break; } uiMenuClose(); ask("What to do with it?"); withClip = true; return true;
+    case M_PIC: uiMenuClose(); if (!HAS_PSRAM) { uiToast("Only on Ultra"); break; } filesFind(); go(PICS, 1); return true;
     case M_NEW: {
       uiMenuClose(); int k = -1;
       for (int i = 0; i < AI_CHATS && k < 0; i++) if (!aiChatMsgCount(i)) k = i;
@@ -658,10 +701,13 @@ static bool saveArt(char kind, const char* name, const char* body, char* path, s
 }
 static bool runActions() {                                // true — відкрився інший екран
   if (!actionsDue || reveal || aiTermBusy()) return false; actionsDue = false;
-  if (offerLater && !aiPendingApp() && !(aiEditError()[0] && rounds < ROUNDS)) aiReoffer();      // ШІ відповів «усе гаразд» (або не відповів): пропонуємо перевірене
+  if (offerLater && !aiPendingApp() && !(aiEditError()[0] && rounds < ROUNDS)) { aiReoffer(); aiEditDone(); }      // ШІ відповів «усе гаразд» (або не відповів): пропонуємо перевірене
   else if (aiState() == AI_ERROR) return false;            // відповіді не було: кнопка «ще раз» продовжить з того самого місця
   static char m[640];
-  if (aiEditError()[0] && rounds < ROUNDS) { snprintf(m, sizeof m, "EDIT FAILED: %s\nNothing was changed. The SEARCH lines must be copied from the current code exactly.", aiEditError()); audioEvent(SND_ERROR); if (goOn(m)) return true; }
+  if (aiEditError()[0]) {                                 // це не помилка людини, тож і не турбуємо: ШІ сам дописує обірване або надсилає програму цілком
+    if (!strncmp(aiEditError(), "your answer was cut off", 23)) strcpy(m, "CUT OFF: your answer stopped in the middle of the code. Continue exactly from the place where it stopped: only the rest of the code, nothing that was already sent, no explanations."); else snprintf(m, sizeof m, "EDIT FAILED: %s", aiEditError());
+    aiEditDone(); if (rounds < ROUNDS) { if (goOn(m)) return true; } else { aiNote("This change did not work out, the app is as it was. Say it in other words or choose another assistant: menu, Bot."); return false; }
+  }
   if (aiPendingAppNew()) tested = failed = false;
   if (failed && !aiPendingApp() && rounds < ROUNDS) { if (goOn("There was no code in your answer. Send the edit blocks that fix the error.")) return true; }
   if (const char* code = aiPendingApp()) {
@@ -711,12 +757,15 @@ static bool runActions() { return false; }
 #endif
 
 // ═══════════════════════════ Вхід ═══════════════════════════════════════════
-static void send(const char* t) { shownN = 0; reveal = false; stick = true; rounds = 0; tested = looked = failed = offerLater = false; aiAsk(t); }
+static void send(const char* t) { shownN = 0; reveal = false; stick = true; rounds = 0; tested = looked = failed = offerLater = false; aiAsk(t);
+  if (!(vs.tips & 1) && aiState() == AI_BUSY && !aiNeedsKey(aiBot(max(0, aiWho())).prov)) { vs.tips |= 1; settingsSave(); uiHogSay("This AI is free, so it may keep what you write. No passwords here, ok?"); }      // чесно і лише раз
+}
 void aiChatSend(const char* t) { if (currentMode != MODE_AI) navGo(MODE_AI); send(t); }                                  // питання з веб-меню
 void appAiRun() {
   if (navJustEntered()) { typing = editing = false; actionsDue = fromTerm; fromTerm = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose();
 #if HAS_PSRAM
-    viewing = false; extern const char* aiAboutApp(); extern void aiAboutDone(); if (aiAboutApp()[0]) { aiAboutDone(); if (aiState() != AI_BUSY) { input[0] = 0; kbOpen("What to change?", input, sizeof input, KB_SMART); typing = true; } }      // My apps → Ask AI
+    viewing = false; if (aiAttCount() && aiState() != AI_BUSY) ask("Ask about it");      // Files → Ask AI
+    extern const char* aiAboutApp(); extern void aiAboutDone(); if (aiAboutApp()[0]) { aiAboutDone(); if (aiState() != AI_BUSY) { ask("What to change?"); } }      // My apps → Ask AI
 #endif
   }
 #if HAS_PSRAM
@@ -729,7 +778,7 @@ void appAiRun() {
   if (typing) {
     KbResult r = kbRun();
     if (r == KB_DONE && withClip) { String q(input[0] ? input : "?"); q += "\n[copied text]\n"; q += clipText(); send(q.c_str()); }
-    else if (r == KB_DONE && (input[0] || aiAttached()[0])) send(input); else if (r == KB_CANCEL) aiAttach(nullptr);
+    else if (r == KB_DONE && (input[0] || aiAttCount())) send(input); else if (r == KB_CANCEL) aiAttClear();
     if (r != KB_RUNNING) { typing = withClip = false; u8g2.startTransition(-1); }
     return;
   }
@@ -744,11 +793,12 @@ void appAiRun() {
         audioEvent(SND_SELECT);
         if (st == AI_ERROR && strstr(aiError(), "ey")) { keysL = UiList(); for (int i = 0; i < NK; i++) if (KEY_P[i] == aiBot(vs.aiBot).prov) keysL.idx = keysL.cur = i; go(KEYS, 1); return; }
         if (st == AI_ERROR && strstr(aiError(), "Wi-Fi")) { navGo(MODE_WIFI); return; }
+        if (st == AI_ERROR && strstr(aiError(), "Bluetooth")) { extern void btSetEnabled(bool); extern bool bleStackUp(); btSetEnabled(false); for (int i = 0; i < 100 && bleStackUp(); i++) delay(20); }      // пам'яті світлої приставки на обох не вистачає
         if (st == AI_ERROR) { shownN = 0; stick = true; aiRetry(); return; }
         if (!aiCount() && ideaL.idx == 2) {                    // розумніший ШІ: безкоштовний ключ Gemini, а якщо він уже є — просто ввімкнути
           audioEvent(SND_SELECT); if (aiHasKey(AP_GOOGLE)) { useBotOf(AP_GOOGLE); return; } keysL = UiList(); openHow(1); go(KEYS, 1); return; }
         if (!aiCount() && ideaL.idx) { send(IDEA_ASK[ideaL.idx]); return; }
-        input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return;
+        ask("Message"); return;
       }
       if (keyPressed(BTN_RIGHT)) uiMenuOpen();
       if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { atomsFree(); audioEvent(SND_BACK); navBack(); return; }

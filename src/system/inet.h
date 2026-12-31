@@ -60,6 +60,7 @@ String urlEncode(const char* s);
 // Код каже, на якому зірвалось: < 0 — свої та HTTPClient (−1…−11), решта — відповідь сервера (404, 503…).
 enum : int { NE_DNS = -20, NE_TCP = -21, NE_TLS = -22, NE_MEM = -23, NE_NONET = -24, NE_LOGIN = -25, NE_CUT = -26, NE_FILE = -27, NE_DISK = -28, NE_BIG = -100, NE_URL = -101 };
 const char* netWhy(int code, char* b, size_t n);        // те саме словами, до 39 літер
+int netBlame(int code);                                 // сервер мовчить — він сам чи весь інтернет? Повертає code, NE_NONET або NE_LOGIN
 struct NetRec { uint32_t at; char host[30]; int16_t code; uint16_t dns, link, all; uint32_t bytes; int16_t tls; bool warm; };      // один запит: коли, куди, чим скінчився, мс на кожен крок
 const NetRec* netRec(int i);                            // i-й з кінця (0 — останній); nullptr — більше немає
 void netNote(const char* host, int code, uint32_t dns, uint32_t link, uint32_t all, uint32_t bytes, int tls = 0, bool warm = false);

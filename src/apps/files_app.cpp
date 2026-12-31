@@ -2,6 +2,7 @@
 // ↑/↓ — вибір, A — відкрити, утримати A — меню файлу (інфо, перейменувати, видалити),
 // B — тека вище / вихід. Зверху шлях, знизу заповненість пам'яті.
 #include "../voltix.h"
+#include "../system/ai.h"
 #include "../system/board.h"
 #include "../system/clip.h"
 #include "../system/disks.h"
@@ -170,7 +171,7 @@ static void disksRun() {
 static bool runMenu() {                                   // true — відкрився інший екран
   enum { F_OPEN, F_EDIT, F_COPY, F_MOVE, F_RENAME, F_DELETE, F_SEND, F_FILE, F_DIR,
 #if HAS_PSRAM
-    F_DISKS,
+    F_ASK, F_DISKS,
 #endif
     F_PASTE, F_N };
 #if HAS_PSRAM
@@ -182,7 +183,7 @@ static bool runMenu() {                                   // true — відкр
   char sz[12] = ""; const Entry& e = ents[fl.idx]; if (!e.dir && e.size != NO_SIZE) fmtSize(e.size, sz, sizeof sz);
   UiMenuItem it[F_N] = {{"Open", sz}, {"Edit", ""}, {"Copy", ""}, {"Move", ""}, {"Rename", ""}, {"Delete", ""}, {"Send", ""}, {"New file", ""}, {"New folder", ""},
 #if HAS_PSRAM
-    {"Disks", ""},
+    {"Ask AI", ""}, {"Disks", ""},
 #endif
     {"Paste here", ""}};
   int r = uiMenuRun(it, clipFile()[0] ? F_N : F_PASTE);      // «Paste» — лише коли є що вставляти
@@ -197,6 +198,7 @@ static bool runMenu() {                                   // true — відкр
       inEditor = true; u8g2.startTransition(1); return true;
     case F_COPY: case F_MOVE: clipSetFile(p, r == F_MOVE); uiToast("Now open a folder", ICON_FOLDER); audioEvent(SND_SHUTTER); return false;
 #if HAS_PSRAM
+    case F_ASK: { aiAttClear(); const char* why = e.dir ? "One file at a time" : aiAttach(p); if (why) { uiToast(why); audioEvent(SND_ERROR); return false; } navGo(MODE_AI); return true; }      // чат сам відкриє клавіатуру: запитання про цей файл
     case F_DISKS: disksOpen(); return true;
 #endif
     case F_SEND: if (e.dir) { uiToast("One file at a time", ICON_FOLDER); audioEvent(SND_ERROR); return false; } { extern void friendsSend(const char* path); friendsSend(p); } return true;

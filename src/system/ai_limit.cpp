@@ -64,7 +64,7 @@ bool aiLimText(int b, char* o, size_t n) {
   if (l.left >= 0 && l.all > 0) snprintf(o, n, "%d of %d left today", (int)l.left, (int)l.all);
   else if (l.all > 0 && l.used) snprintf(o, n, "%d of %d left today", max(0, (int)l.all - l.used), (int)l.all);
   else if (l.month <= 100) snprintf(o, n, "%d%% of this month left", l.month);
-  else if (aiBot(b).prov == AP_FREE) snprintf(o, n, "1 answer in 45 seconds");
+  else if (aiBot(b).prov == AP_FREE) snprintf(o, n, "one answer per 45 s");
   else if (l.used) snprintf(o, n, l.used == 1 ? "1 answer today" : "%d answers today", l.used); else return false;
   return true;
 }

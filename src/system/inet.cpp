@@ -35,7 +35,7 @@ int netLink(WiFiClientSecure* tls, WiFiClient* plain, const char* host, uint16_t
   return e == -0x7F00 || e == -0x0010 || e == -0x2880 ? NE_MEM : e < -1 ? NE_TLS : NE_TCP;                 // −1 — до шифрування не дійшло
 }
 // Сервер мовчить — він сам чи весь інтернет? Крихітна сторінка Google відповідає 204; інша відповідь — це Wi-Fi показує свою сторінку входу
-static int blame(int code) {
+int netBlame(int code) {
   if (code >= 0 || code == NE_MEM || code <= NE_FILE || netState() != NET_CONNECTED) return code;
   static uint32_t t = 0; static int last = 0; if (t && millis() - t < 15000) return last ? last : code;
   WiFiClient c; int r = NE_NONET; if (!netLink(nullptr, &c, "clients3.google.com", 80, 4000)) {
@@ -131,7 +131,7 @@ static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String
 }
 static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) { return httpDo(url, out, timeoutMs, nullptr, nullptr, HAS_PSRAM ? 300000 : 60000, "Voltix/" VOLTIX_VERSION); }
 // Причина словами — одразу в рядок помилки екрана
-static void setWhy(InetJob j, int code) { char b[40]; setErr(j, netWhy(blame(code), b, sizeof b)); }
+static void setWhy(InetJob j, int code) { char b[40]; setErr(j, netWhy(netBlame(code), b, sizeof b)); }
 
 // ── Останні дані на диску ────────────────────────────────────────────────────
 // Погода й курс з'являються одразу, навіть після вимкнення, а свіжі підтягуються слідом. Координати міста теж не питаємо щоразу.

@@ -1,6 +1,6 @@
 // GameOS — чат зі штучним інтелектом
 // ──────────────────────────────────────────────────────────────────────────────
-// Асистент «Assistant» працює одразу, без ключа й реєстрації (Pollinations, відкрита модель).
+// Асистент «Assistant» працює одразу, без ключа й реєстрації: безкоштовні моделі шлюзу Kilo, запасний — Pollinations.
 // З безкоштовним ключем: GPT-OSS і Qwen (один ключ Groq), Gemini (Google), Mistral, GLM (OpenRouter).
 // З платним: ChatGPT (OpenAI), Claude, DeepSeek (Pollinations). Ключі: Keys у чаті або файли /ai/<сервіс>.key через веб-меню.
 //
@@ -14,7 +14,7 @@
 enum AiState : uint8_t { AI_IDLE, AI_BUSY, AI_DONE, AI_ERROR };
 struct AiMsg { bool me; uint8_t bot; uint32_t t; const char* text; bool tool; };   // t — коли з'явилось (для анімації)
 
-enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_FREE, AP_CLAUDE, AP_OPENAI, AP_COUNT };
+enum AiProv : uint8_t { AP_POLL, AP_OPENROUTER, AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_FREE, AP_CLAUDE, AP_OPENAI, AP_KILO, AP_COUNT };
 struct AiBot { const char* name; const char* by; const uint8_t* logo; const uint8_t* big; AiProv prov; const char* model; bool eyes; };   // eyes — розуміє картинки; logo 16×16, big 32×32
 
 #if HAS_PSRAM
@@ -38,9 +38,16 @@ void aiSetKey(AiProv p, const char* key);
 String aiGetKey(AiProv p);
 
 void aiAsk(const char* text);          // додає повідомлення і надсилає розмову поточному асистенту
-// Картинка до наступного запитання: знімок .vxi, .png, .jpg або .webp. У розмові вона лишається рядком «[pic /шлях]»
-bool aiAttach(const char* path);       // false — такого файлу немає або він завеликий; nullptr — прибрати
-const char* aiAttached();              // шлях або ""
+// Файли до наступного запитання (до чотирьох): картинки, відео .vxv, звук, текст, програми. У розмові вони лишаються рядками «[pic /шлях]» і «[file /шлях]»
+#define AI_ATT 4
+const char* aiAttach(const char* path);    // nullptr — додано, інакше причина, чому ні
+int aiAttCount(); const char* aiAttached(int i); void aiAttClear();
+char aiFileKind(const char* path);     // 'p' — картинка, 'v' — відео, 's' — звук, 'd' — PDF, 'f' — текст, 0 — ШІ таке не прочитає
+bool aiAtt(const char*& text, char& kind, char* path, size_t n);       // наступний додаток на початку повідомлення; text переходить за нього
+void aiWarm();                         // клавіатура відкрилась: з'єднатись із сервісом заздалегідь
+// Що саме зараз робиться і скільки секунд минуло від запитання: «думає» й «не може з'єднатись» мають виглядати по-різному
+enum AiPhase : uint8_t { PH_LINK, PH_SEND, PH_THINK, PH_WRITE, PH_PAUSE, PH_HEAR, PH_DONE };
+AiPhase aiPhase(); int aiSecs(); int aiSentPct();
 // Продовжити розмову самому: результат команди чи перевірки програми йде до ШІ як повідомлення приставки
 bool aiContinue(const char* result, const uint8_t* shots = nullptr);   // shots — два кадри 128×64 (2 КБ) або nullptr
 const char* aiTrace();                 // коди й тривалість спроб останнього запиту
@@ -63,7 +70,8 @@ const char* aiPendingApp();            // текст програми .vap аб�
 const char* aiPendingAppName();
 const char* aiPendingAppPath();        // куди писати: файл програми, яку правили, або новий
 void aiAppInstalled();                 // записано: далі розмова йде про цей файл
-const char* aiEditError();             // правка не лягла на код (або "")
+const char* aiEditError();             // правка не лягла на код або відповідь обірвалась (або "")
+void aiEditDone();
 char aiPendingArt(const char** name, const char** body);   // 'D' — малюнок (код Lua), 'M' — мелодія (RTTTL), 0 — немає
 void aiPendingArtDone();
 bool aiPendingAppNew();                // програма щойно надійшла (питання скидає прапорець)

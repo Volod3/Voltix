@@ -85,6 +85,12 @@ float temperatureRead();
 typedef uint32_t TickType_t;
 #define pdMS_TO_TICKS(x) (x)
 inline void vTaskDelay(TickType_t t) { simDelay(t); }
+#ifndef portMUX_INITIALIZER_UNLOCKED
+typedef int portMUX_TYPE;                                // емулятор однопотоковий: захищати нічого
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(m) ((void)(m))
+#define portEXIT_CRITICAL(m) ((void)(m))
+#endif
 
 class String {
  public:

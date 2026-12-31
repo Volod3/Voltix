@@ -244,7 +244,7 @@ static const WebSet WSETS[] = {
   {"showClock", 0, &vs.showClock, 0, 1}, {"bootLogo", 0, &vs.bootLogo, 0, 1}, {"toastTime", 1, &vs.toastTime, 0, 2},
   {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
   {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
-  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 9}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"abLogo", 0, &vs.abLogo, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
+  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 10}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"abLogo", 0, &vs.abLogo, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
   {"panelTile", 1, &vs.panelTile, 0, 4}, {"powerSave", 1, &vs.powerSave, 0, 2}, {"autoOff", 1, &vs.autoOff, 0, 4}, {"hogWarn", 0, &vs.hogWarn, 0, 1},
 };
 
@@ -358,13 +358,15 @@ static void hOpen() {                                           // ?app=назв
 // Чат з телефона: {"q": "питання", "pic": "/photos/a.jpg"} — розмова відкривається й на екрані приставки
 static void hAiGet() {
   JsonDocument d; AiState s = aiState(); d["busy"] = s == AI_BUSY; if (s == AI_ERROR) d["error"] = aiError(); d["bot"] = aiBot(vs.aiBot).name; d["eyes"] = aiSees();
-  if (s == AI_BUSY) { String l = aiLive(); d["live"] = l.substring(0, 6000); }
+  if (s == AI_BUSY) { String l = aiLive(); d["live"] = l.substring(0, 6000); static const char* const PH[] = {"link", "send", "think", "write", "pause", "hear", "done"}; d["phase"] = PH[aiPhase()]; d["secs"] = aiSecs(); d["left"] = aiWaitLeft(); const int w = aiWho(); if (w >= 0) d["who"] = aiBot(w).name; }
   JsonArray a = d["msgs"].to<JsonArray>(); for (int i = max(0, aiCount() - 12); i < aiCount(); i++) { AiMsg m = aiMsg(i); JsonObject o = a.add<JsonObject>(); o["who"] = m.me ? "me" : m.tool ? "tool" : "ai"; String t = m.text; o["text"] = t.substring(0, 6000); }
   sendJson(d);
 }
 static void hAiAsk() {
   JsonDocument d; if (readJson(d)) return fail("зіпсований запит"); if (aiState() == AI_BUSY) return fail("ШІ ще відповідає", 409);
-  const char* pic = d["pic"] | ""; const char* q = d["q"] | ""; if (*pic && !aiAttach(pic)) return fail("картинка завелика", 413); if (!*pic) aiAttach(nullptr); if (!*q && !*pic) return fail("порожнє питання");
+  const char* q = d["q"] | ""; aiAttClear(); const char* why = nullptr; const char* one = d["pic"] | ""; if (*one) why = aiAttach(one);
+  for (JsonVariant f : d["files"].as<JsonArray>()) if (!why) { const char* p = f | ""; why = safePath(p) ? aiAttach(p) : "Bad path"; }
+  if (why) { aiAttClear(); return fail(why, 413); } if (!*q && !aiAttCount()) return fail("порожнє питання");
   sysWake(); extern void aiChatSend(const char*); aiChatSend(q); ok();
 }
 static void hIrSend() {
