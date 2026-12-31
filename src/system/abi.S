@@ -234,7 +234,60 @@ voltixAbi:
   .long u8g2_SetMaxClipWindow
   .long u8g2_font_6x10_tr
   .long u8g2_font_7x13B_tr
+  .long _Z10gPauseDropv
+  .long _Z10mpLobbyRunPKcRb
+  .long _Z10uiListDrawR6UiListPFviibPvES1_
+  .long _Z11mpLobbyOpenh
+  .long _Z11uiListInputR6UiList
+  .long _Z12sndSpaceOverv
+  .long _Z4gSinf
+  .long _Z5gLoadPKcPvj
+  .long _Z5gSavePKcPKvj
+  .long _Z5mpEndv
+  .long _Z6mpRecvPvi
+  .long _Z6mpSendPKvh
+  .long _Z6uiIconiiPKh
+  .long _Z8bigAllocj
+  .long _Z8mpLinkedv
+  .long _Z9keyRepeath
+  .long _Z9uiSpinneriii
+  .long _Z9uiTextFitiiPKci
+  .long _Z9uiTextRowiiPKcib
+  .long _ZN2r33boxERK2V3S2_fih
+  .long _ZN2r33dotERK2V3ii
+  .long _ZN2r33fogEffh
+  .long _ZN2r33rotEfff
+  .long _ZN2r33skyEPFhRK2V3E
+  .long _ZN2r33triERK2V3S2_S2_ihb
+  .long _ZN2r34ballERK2V3fih
+  .long _ZN2r34hashEii
+  .long _ZN2r34limbERK2V3S2_ffih
+  .long _ZN2r34lineERK2V3S2_i
+  .long _ZN2r34openEv
+  .long _ZN2r34showEb
+  .long _ZN2r35beginEv
+  .long _ZN2r35closeEv
+  .long _ZN2r35floorEfPFhfffEh
+  .long _ZN2r35lightE2V3ff
+  .long _ZN2r35noiseEff
+  .long _ZN2r36cameraE2V3ffff
+  .long _ZN2r36quad_tERK2V3S2_S2_S2_ihb
+  .long _ZN2r37projectERK2V3RfS3_S3_
+  .long _ZN2r37skyRowsEPFv2V3RKS0_iPhE
+  .long _ZN2r39floorRowsEfPFvfffffiPhEh
+  .long __extendsfdf2
+  .long logf
+  .long malloc
+  .long strlcat
+  .long strlcpy
+  .long strstr
+  .long u8g2_DrawEllipse
+  .long u8g2_DrawFilledEllipse
+  .long u8g2_DrawTriangle
+  .long u8g2_font_haxrcorp4089_t_cyrillic
+  .long u8g2_font_helvB08_tr
+  .long u8g2_font_ncenB12_tr
 voltixAbiN:
-  .long 117
+  .long 170
 #endif
 #endif

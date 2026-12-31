@@ -4,7 +4,7 @@ type = game
 hint = find the mines
 about = Classic minesweeper. A opens a cell, hold A to put a flag. The first cell is always safe. Clear the field and the next one has more mines. Your best time is saved.
 author = Voltix
-version = 1.1
+version = 1.2
 icon =
 ................
 .......##.......
@@ -34,10 +34,10 @@ function init() wins = 0; reset(); st = "title" end
 local function place(sx, sy) local n = 0; while n < mines do local x, y = math.random(0, CW - 1), math.random(0, CH - 1); if not m[id(x, y)] and (math.abs(x - sx) > 1 or math.abs(y - sy) > 1) then m[id(x, y)] = true; n = n + 1 end end; placed = true end
 local function count(x, y) local n = 0; around(x, y, function(a, b) if m[id(a, b)] then n = n + 1 end end); return n end
 local function reveal(x, y)
-  local q = {{x, y}}
+  local q, seen = {id(x, y)}, {[id(x, y)] = true}             -- номери клітинок, а не таблиці: на лайтовій пам'яті мало
   while #q > 0 do
-    local c = table.remove(q); local i = id(c[1], c[2])
-    if not open[i] and not flag[i] then open[i] = true; left = left - 1; if count(c[1], c[2]) == 0 then around(c[1], c[2], function(a, b) if not open[id(a, b)] then q[#q + 1] = {a, b} end end) end end
+    local i = table.remove(q); local cx, cy = i % CW, i // CW
+    if not open[i] and not flag[i] then open[i] = true; left = left - 1; if count(cx, cy) == 0 then around(cx, cy, function(a, b) local n = id(a, b); if not open[n] and not seen[n] then seen[n] = true; q[#q + 1] = n end end) end end
   end
 end
 function update(dt)

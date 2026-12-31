@@ -1,7 +1,7 @@
 Cave.vap|Cave|hold A to fly|5608|An old drone in a long cave. Hold A to climb, let go to sink. Pick up crystals for 25 points. The tunnel gets narrower and faster with every metre.
 Echo.vap|Echo|repeat the tune|4213|The console plays a tune with four lights. Repeat it with the arrows. Every round adds one more note and plays a little faster.
-Jumper.vap|Jumper|jump to the stars|5443|It jumps by itself, you steer left and right. Springs throw you high, dotted platforms break after one jump. Leave the screen at one side to appear at the other.
-Mines.vap|Mines|find the mines|5680|Classic minesweeper. A opens a cell, hold A to put a flag. The first cell is always safe. Clear the field and the next one has more mines. Your best time is saved.
+Jumper.vap|Jumper|jump to the stars|5417|It jumps by itself, you steer left and right. Springs throw you high, dotted platforms break after one jump. Leave the screen at one side to appear at the other.
+Mines.vap|Mines|find the mines|5862|Classic minesweeper. A opens a cell, hold A to put a flag. The first cell is always safe. Clear the field and the next one has more mines. Your best time is saved.
 Moon lander.vap|Moon lander|land softly|5525|A runs the engine, left and right push sideways. Touch the pad slowly and straight. The pad gets smaller on every level and there is less fuel. Fuel left is points.
 Night road.vap|Night road|3D night race|6095|A night highway in 3D. Left and right steer, A is gas, down is the brake. Overtake for extra metres. Three crashes and the race is over.
 Tower.vap|Tower|stack blocks|5106|Press A to drop a block onto the tower. What sticks out falls off. Three exact hits in a row make the block wider again.

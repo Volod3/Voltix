@@ -3,7 +3,7 @@
 hopper | hopper.cpp | Hopper | 3D hop | HOPPER | Hopper | 1.0 | all | Hop from tile to tile above the void. The road turns, sinks and speeds up.
 blocks | blocks.cpp | Blocks | falling pieces | BLOCKS | Blocks | 1.0 | all | The classic: turn the falling pieces, fill whole lines, do not reach the top.
 2048 | g2048.cpp | 2048 | slide and add | G2048 | 2048 | 1.0 | all | Slide all tiles at once, equal ones join. Get to 2048 and further. One step back is allowed.
-bunker | bunker.cpp | Bunker | 3D shooter | BUNKER | Bunker | 1.0 | light | A 3D shooter in a bunker full of robots: doors, keys, three guns and a boss on every fifth floor.
+bunker | bunker.cpp | Bunker | 3D, online | BUNKER | Bunker | 1.0 | light | A 3D shooter in a bunker full of robots: doors, keys, three guns and a boss on every fourth floor. A duel with a friend.
 shahed | shahed.cpp | Shahed | 3D, online | SHAHED | Shahed | 1.0 | light | Guard the field with a gun, a searchlight, a dog and a granny, or fly the hacked drone back to its own launch truck. A duel with a friend: one flies, the other defends, then swap.
 fishing | fish.cpp | Fishing | 3D, online | FISHING | Fishing | 1.0 | light | Cast, wait, strike and fight 13 kinds of fish in five places. Shop, gear that wears out, levels, records and a match with a friend.
 parkour | parkour.cpp | Parkour | 3D, online | PARKOUR | Parkour | 1.0 | light | Run, vault, climb and wall-run over six levels: roofs, a port, a night train, a giant kitchen. Medals, outfits, a ghost of your best run and a race with a friend.

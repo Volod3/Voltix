@@ -424,7 +424,7 @@ static const ListItem GAMES[] = {
   {"Flappy", ICON_FLAPPY, MODE_FLAPPY, "race, online"},
   {"Tanks", ICON_TANK, MODE_TANKS, "bot, online"},
 #if HAS_PSRAM                                                    // великі: на легкій їх можна скачати (My games → Get games)
-  {"Bunker", ICON_BUNKER, MODE_BUNKER, "3D shooter"},
+  {"Bunker", ICON_BUNKER, MODE_BUNKER, "3D, online"},
   {"Shahed", ICON_SHAHED, MODE_SHAHED, "3D, online"},
   {"Fishing", ICON_FISHING, MODE_FISHING, "3D, online"},
   {"Parkour", ICON_PARKOUR, MODE_PARKOUR, "3D, online"},

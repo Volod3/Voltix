@@ -38,12 +38,12 @@ static void raster(const P& p0, const P& p1, const P& p2, uint8_t val) {
   const P *a = &p0, *b = &p1, *c = &p2; if (a->y > b->y) std::swap(a, b); if (b->y > c->y) std::swap(b, c); if (a->y > b->y) std::swap(a, b);
   if (c->y <= 0 || a->y >= H) return; const float d = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y); if (fabsf(d) < 0.02f) return;
   const float wx = ((b->w - a->w) * (c->y - a->y) - (c->w - a->w) * (b->y - a->y)) / d, wy = ((c->w - a->w) * (b->x - a->x) - (b->w - a->w) * (c->x - a->x)) / d;
-  const int y0 = max(0, (int)ceilf(max(a->y, -1.0f) - 0.5f)), y1 = min(H - 1, (int)ceilf(min(c->y, 65.0f) - 0.5f) - 1); const float kac = (c->x - a->x) / (c->y - a->y), kab = b->y > a->y ? (b->x - a->x) / (b->y - a->y) : 0, kbc = c->y > b->y ? (c->x - b->x) / (c->y - b->y) : 0; const int32_t step = (int32_t)(wx * 4096);
+  const int y0 = max(0, (int)ceilf(max(a->y, -1.0f) - 0.5f)), y1 = min(H - 1, (int)ceilf(min(c->y, 65.0f) - 0.5f) - 1); const float kac = (c->x - a->x) / (c->y - a->y), kab = b->y > a->y ? (b->x - a->x) / (b->y - a->y) : 0, kbc = c->y > b->y ? (c->x - b->x) / (c->y - b->y) : 0; const uint32_t step = (uint32_t)(int32_t)constrain(wx * 4096, -2e9f, 2e9f);      // майже ребром до нас нахил глибини величезний: без знаку переповнення не страшне
   for (int y = y0; y <= y1; y++) {
     const float yc = y + 0.5f; float l = a->x + kac * (yc - a->y), r = yc < b->y ? a->x + kab * (yc - a->y) : b->x + kbc * (yc - b->y); if (l > r) std::swap(l, r); if (r <= 0 || l >= W) continue;
     const int x0 = l <= 0.5f ? 0 : (int)ceilf(l - 0.5f), x1 = r >= W ? W - 1 : (int)ceilf(r - 0.5f) - 1; if (x0 > x1) continue;
-    int32_t w = (int32_t)(constrain(a->w + (x0 + 0.5f - a->x) * wx + (yc - a->y) * wy, 0.0f, 65000.0f) * 4096); uint16_t* z = zb + y * W; uint8_t* g = gb + y * W;
-    for (int x = x0; x <= x1; x++, w += step) { const int32_t q = w >> 12; if (q > z[x]) { z[x] = q; g[x] = val; } }
+    uint32_t w = (uint32_t)(constrain(a->w + (x0 + 0.5f - a->x) * wx + (yc - a->y) * wy, 0.0f, 65000.0f) * 4096); uint16_t* z = zb + y * W; uint8_t* g = gb + y * W;
+    for (int x = x0; x <= x1; x++, w += step) { const int32_t q = (int32_t)w >> 12; if (q > z[x]) { z[x] = q; g[x] = val; } }
   }
 }
 static P scr(const V3& v) { const float k = 1 / v.z; return {W / 2 + v.x * F * k, H / 2 - v.y * F * k, DEEP * k}; }
