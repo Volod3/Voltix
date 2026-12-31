@@ -2090,6 +2090,7 @@ void loop() {
  case MODE_NATIVE: { extern void vgmRun(); vgmRun(); break; }
 #if HAS_PSRAM
  case MODE_FISHING: { extern void gameFishingReset(), gameFishingRun(); if (gNeedReset) { gameFishingReset(); gNeedReset = false; } gameFishingRun(); break; }
+ case MODE_PARKOUR: { extern void gameParkourReset(), gameParkourRun(); if (gNeedReset) { gameParkourReset(); gNeedReset = false; } gameParkourRun(); break; }
  case MODE_NOVA: { extern void gameNovaReset(), gameNovaRun(); if (gNeedReset) { gameNovaReset(); gNeedReset = false; } gameNovaRun(); break; }
  case MODE_BUNKER: { extern void gameBunkerReset(), gameBunkerRun(); if (gNeedReset) { gameBunkerReset(); gNeedReset = false; } gameBunkerRun(); break; }
  case MODE_MARBLE: { extern void gameMarbleReset(), gameMarbleRun(); if (gNeedReset) { gameMarbleReset(); gNeedReset = false; } gameMarbleRun(); break; }

@@ -50,7 +50,7 @@ def game(name):                                    # гра за назвою: �
     return ([vgm(name)] if own else []) + H + [("key", "a"), ("wait", 300)] + [("key", "down", 150)] * i + [("key", "a"), ("wait", 1200)]
 
 
-ALLGAMES = ["Snake", "Pong", "Invaders", "Arkanoid", "Hopper", "Flappy", "Tanks", "Bunker", "Nova", "Fishing", "Blocks", "2048"]
+ALLGAMES = ["Snake", "Pong", "Invaders", "Arkanoid", "Hopper", "Flappy", "Tanks", "Bunker", "Nova", "Fishing", "Parkour", "Blocks", "2048"]
 ACCEPT = [("set", "enter", 1)]                 # «Enter» фізичної клавіатури: підтвердити набраний текст
 
 def _ask(text): return [("key", "a"), ("wait", 400), ("type", text)]

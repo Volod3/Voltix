@@ -427,6 +427,7 @@ static const ListItem GAMES[] = {
   {"Bunker", ICON_BUNKER, MODE_BUNKER, "3D shooter"},
   {"Nova", ICON_NOVA, MODE_NOVA, "3D flight"},
   {"Fishing", ICON_FISHING, MODE_FISHING, "3D, online"},
+  {"Parkour", ICON_PARKOUR, MODE_PARKOUR, "3D, online"},
   {"Marble", ICON_MARBLE, MODE_MARBLE, "tilt it, 3D"},           // остання: видно, лише коли є гіроскоп
 #endif
 };
