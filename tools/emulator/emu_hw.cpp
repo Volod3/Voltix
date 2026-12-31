@@ -159,7 +159,7 @@ InetStatus inetStatus(InetJob j) {
   if (j == IJ_SHOP && ist[j] == IS_BUSY) { const uint32_t all = inetSize; inetGot = min<uint32_t>(all, (millis() - reqT[j]) * all / 900); }      // «завантаження» триває 0,9 с і росте
   if (ist[j] == IS_BUSY && millis() - reqT[j] > 900) {
     if (netState() != NET_CONNECTED || emuNetErr) { ist[j] = IS_ERROR; return ist[j]; }
-    if (j == IJ_SHOP && saveTo.size()) { File f = LittleFS.open(saveTo.c_str(), "w"); const char* b = inetBody(j); if (f) { f.write((const uint8_t*)b, strlen(b)); f.close(); } inetSaved = strlen(b); saveTo.clear(); fsInvalidate(); }
+    if (j == IJ_SHOP && saveTo.size()) { const size_t sl = saveTo.rfind('/'); if (sl && sl != std::string::npos) LittleFS.mkdir(saveTo.substr(0, sl).c_str()); File f = LittleFS.open(saveTo.c_str(), "w"); const char* b = inetBody(j); if (f) { f.write((const uint8_t*)b, strlen(b)); f.close(); } inetSaved = strlen(b); saveTo.clear(); fsInvalidate(); }
     fill(j); ist[j] = IS_OK;
   }
   return ist[j];

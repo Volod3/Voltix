@@ -20,7 +20,7 @@
 static String* L = nullptr;
 static int nL = 0;
 static char path[FS_PATH];
-static bool dirty = false, closed = false, menuOn = false, typing = false, insertAfterType = false;
+static bool dirty = false, closed = false, menuOn = false, leaving = false, typing = false, insertAfterType = false;
 static UiList lineL, menuL;
 static char buf[ED_LINE_CAP]; static bool more = false, isVap = false;
 
@@ -143,7 +143,10 @@ bool editorRun() {
   if (menuOn) {
     menuL.count = sizeof EMENU / sizeof EMENU[0]; menuL.top = 13; menuL.rowH = 12; menuL.visible = 4;
     uiListInput(menuL);
-    if (keyPressed(BTN_B)) { menuOn = false; audioEvent(SND_BACK); return true; }
+    if (keyPressed(BTN_B)) {                                     // хто йшов до виходу і тисне B ще раз — хоче вийти, а не лишитись
+      audioEvent(SND_BACK); if (leaving && uiConfirm("Exit, not saving?", "Changes will be lost")) return exitNow();
+      menuOn = leaving = false; keyConsumeAll(); return true;
+    }
     if (keyPressed(BTN_A)) {
       audioEvent(SND_SELECT); keyConsume(BTN_A);               // інакше відпускання A одразу відкривало б клавіатуру
       switch (menuL.idx) {
@@ -175,13 +178,13 @@ bool editorRun() {
   uiListInput(lineL);
   uint32_t h = keyHeldMs(BTN_A);
   lineL.hold = h > 250 ? min(1.0f, (h - 250) / 350.0f) : 0;
-  if (h >= 600) { keyConsume(BTN_A); lineL.hold = 0; menuOn = true; menuL.idx = menuL.cur = 0; audioEvent(SND_SELECT); return true; }
+  if (h >= 600) { keyConsume(BTN_A); lineL.hold = 0; menuOn = true; leaving = false; menuL.idx = menuL.cur = 0; audioEvent(SND_SELECT); return true; }
   if (keyTapped(BTN_A, 600)) { startEdit(false); audioEvent(SND_SELECT); return true; }
   if (keyPressed(BTN_RIGHT)) { if (insertLine(lineL.idx + 1, "")) { lineL.idx++; startEdit(true); } return true; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) {
     audioEvent(SND_BACK);
     if (!dirty) return exitNow();
-    menuOn = true; menuL.idx = menuL.cur = 5;                      // «Save & exit» під рукою
+    menuOn = leaving = true; menuL.idx = menuL.cur = 5; // «Save & exit» під рукою
     uiToast("Unsaved changes", ICON_TEXT);
     keyConsumeAll();
     return true;

@@ -32,7 +32,8 @@ static float shake = 0;
 // мережевий стан (хост → гість) і кнопки (гість → хост)
 struct NetState { int16_t bx, by, p1, p2; uint8_t s1, s2, ev; };
 struct NetInput { int16_t p2; };
-static uint8_t evOut = 0;             // біти подій для звуку в гостя: 1 стіна, 2 ракетка, 4 гол
+static uint8_t evOut = 0;             // біти подій для звуку в гостя: 1 стіна, 2 ракетка, 4 гол; 8 — господар на паузі
+static bool hostWaits = false;        // у гостя: господар поставив паузу
 
 static float leftH() { return mode == BOT && diff == 0 ? PH_EASY : PH; }          // на Easy ракетка гравця довша
 
@@ -44,7 +45,7 @@ static void serve(int dir) {
 }
 
 static void newGame() {
-  s1 = s2 = 0; p1 = p2 = (H - PH) / 2;
+  s1 = s2 = 0; p1 = p2 = (H - PH) / 2; hostWaits = false;
   serve(random(2) ? 1 : -1);
   scr = PLAY; acc = 0; overT = 0; brain.reset(H);
   setLed(0, 0, 180);
@@ -99,6 +100,23 @@ static void drawField() {
   if (millis() >= serveT || (millis() / 120) & 1) u8g2.drawDisc((int)roundf(bx) + sx, (int)roundf(by), fl ? 3 : 2);
   if (hitFlash) hitFlash--;
   if (shake > 0) shake *= 0.85f;
+}
+
+// Обмін з другом — у кожному стані партії. Якби господар мовчав у паузі чи на підсумку, друг за 3 с бачив би «Opponent left»,
+// а загублений останній пакет (7:0) не дійшов би ніколи. Тож рахунок летить увесь час, а стан гостя з нього й випливає.
+static void netStep() {
+  if (host) {
+    NetInput in; if (mpRecv(&in, sizeof in) == sizeof in) p2 = in.p2 / 16.0f;
+    const NetState st = {(int16_t)(bx * 16), (int16_t)(by * 16), (int16_t)(p1 * 16), (int16_t)(p2 * 16), (uint8_t)s1, (uint8_t)s2, (uint8_t)(evOut | (scr == PAUSE ? 8 : 0))};
+    mpSend(&st, sizeof st); evOut = 0; return;
+  }
+  const NetInput in = {(int16_t)(p2 * 16)}; mpSend(&in, sizeof in);
+  NetState st; if (mpRecv(&st, sizeof st) != sizeof st) return;
+  bx = st.bx / 16.0f; by = st.by / 16.0f; p1 = st.p1 / 16.0f; s1 = st.s1; s2 = st.s2; hostWaits = st.ev & 8;
+  if (st.ev & 1) sndPongWall(); if (st.ev & 2) { sndPongPaddle(); hitFlash = 6; } if (st.ev & 4) { sndPongScore(); shake = 3; }
+  const bool over = s1 >= WIN || s2 >= WIN;
+  if (over && scr == PLAY) { scr = OVER; overT = millis(); if (s2 > s1) audioEvent(SND_SUCCESS); else sndPongLose(); }
+  else if (!over && scr == OVER) { scr = PLAY; u8g2.startTransition(0, 300); }                    // господар почав іще раз
 }
 
 static void drawMenu() {
@@ -157,15 +175,18 @@ void run() {
     else if (r == MP_CANCEL) scr = MENU;
     return;
   }
+  if (mode == ONLINE) {
+    netStep(); if (!mpLinked()) { gPauseDrop(); uiToast("Opponent left", nullptr, 1500); mpEnd(); scr = MENU; u8g2.startTransition(0, 300); return; }
+  }
   if (scr == PAUSE) {
     if (!gPaused()) { u8g2.clearBuffer(); drawField(); gPauseOpen(); }
     const GAct a = gPauseRun(); if (a == G_NONE) return;
-    if (a == G_PLAY) scr = PLAY; else if (a == G_RESTART) newGame(); else { if (mode == ONLINE) mpEnd(); scr = MENU; u8g2.startTransition(0, 300); }
+    if (a == G_PLAY || (a == G_RESTART && mode == ONLINE && !host)) scr = PLAY; else if (a == G_RESTART) newGame(); else { if (mode == ONLINE) mpEnd(); scr = MENU; u8g2.startTransition(0, 300); }
     return;
   }
   if (scr == OVER) {
     if (millis() - overT > 600) {
-      if (keyPressed(BTN_A)) { if (mode == ONLINE && !mpLinked()) { mpEnd(); scr = MENU; } else newGame(); keyConsumeAll(); u8g2.startTransition(0, 300); return; }
+      if (keyPressed(BTN_A) && (mode != ONLINE || host)) { newGame(); keyConsumeAll(); u8g2.startTransition(0, 300); return; }
       if (keyPressed(BTN_B)) { if (mode == ONLINE) mpEnd(); scr = MENU; keyConsumeAll(); u8g2.startTransition(0, 300); return; }
     }
     u8g2.clearBuffer(); drawField();
@@ -176,7 +197,7 @@ void run() {
     u8g2.setDrawColor(0); u8g2.drawRBox(64 - w / 2, 18, w, 30, 5); u8g2.setDrawColor(1); u8g2.drawRFrame(64 - w / 2, 18, w, 30, 5);
     if (e > 0.9f) {
       u8g2.setFont(UI_FONT); uiCenterStr(31, t);
-      u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(42, "A: again   B: menu");
+      u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(42, mode == ONLINE && !host ? "friend starts   B: menu" : "A: again   B: menu");
       if (youWin && mode != LOCAL2) for (int k = 0; k < 6; k++) { int ph = (millis() / 90 + k * 5) % 20; if (ph < 6) u8g2.drawPixel(20 + k * 18, 14 - ph / 2); }
     }
     u8g2.sendBuffer();
@@ -190,18 +211,10 @@ void run() {
   if (mode == ONLINE && !host) {
     // гість: керує правою ракеткою, решту бере від хоста
     p2 = constrain(p2 + myMove * dt, 0.0f, H - PH);
-    NetInput in = {(int16_t)(p2 * 16)}; mpSend(&in, sizeof in);
-    NetState st;
-    if (mpRecv(&st, sizeof st) == sizeof st) {
-      bx = st.bx / 16.0f; by = st.by / 16.0f; p1 = st.p1 / 16.0f; s1 = st.s1; s2 = st.s2;
-      if (st.ev & 1) sndPongWall(); if (st.ev & 2) { sndPongPaddle(); hitFlash = 6; } if (st.ev & 4) { sndPongScore(); shake = 3; }
-      if (s1 >= WIN || s2 >= WIN) { scr = OVER; overT = millis(); }
-    }
     serveT = 0;
   } else {
     p1 = constrain(p1 + myMove * dt, 0.0f, H - leftH());
     if (mode == LOCAL2) p2 = constrain(p2 + ((keyDown(BTN_A) ? PV : 0) - (keyDown(BTN_B) ? PV : 0)) * dt, 0.0f, H - PH);
-    if (mode == ONLINE) { NetInput in; if (mpRecv(&in, sizeof in) == sizeof in) p2 = in.p2 / 16.0f; }
     // фіксований крок фізики; «Game speed» з налаштувань трохи прискорює або сповільнює
     const float step = 1.0f / 120;
     acc += dt * (16.0f / gameTickMs(16));
@@ -211,14 +224,10 @@ void run() {
       physics(step); acc -= step;
       if (scr != PLAY) break;
     }
-    if (mode == ONLINE) {
-      NetState st = {(int16_t)(bx * 16), (int16_t)(by * 16), (int16_t)(p1 * 16), (int16_t)(p2 * 16), (uint8_t)s1, (uint8_t)s2, evOut};
-      mpSend(&st, sizeof st); evOut = 0;
-    }
   }
-  if (mode == ONLINE && !mpLinked()) { uiToast("Opponent left", nullptr, 1500); mpEnd(); scr = MENU; return; }
   u8g2.clearBuffer();
   drawField();
+  if (mode == ONLINE && !host && hostWaits) { u8g2.setFont(UI_FONT); u8g2.setDrawColor(0); u8g2.drawBox(26, 24, 76, 13); u8g2.setDrawColor(1); uiCenterStr(34, "Friend paused"); }
   if (mode == LOCAL2 && !(s1 + s2) && millis() < serveT + 1800) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(9, 62, "up, down"); u8g2.drawStr(102, 62, "B, A"); uiCenterStr(62, "<: pause"); }      // хто чим грає і як вийти: B тут — ракетка
   if (mode == ONLINE) { u8g2.setFont(u8g2_font_4x6_tf); char b[12]; snprintf(b, sizeof b, "%ums", (unsigned)mpPingMs()); u8g2.drawStr(1, 63, b); }
   u8g2.sendBuffer();

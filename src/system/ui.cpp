@@ -914,7 +914,10 @@ static void dialogIcon(const char* title, int x, int y, uint32_t e) {
   u8g2.setDrawColor(1);
 }
 
+// Коротка підказка не закриває заголовок вікна, що відкрилось під нею; справжні повідомлення лишаються
+static void toastAway() { const uint32_t now = millis(); if (toastDur && now - toastStart < toastDur && !(noteT && now - noteT < noteMs)) toastStart = now - toastDur; }
 bool uiConfirm(const char* title, const char* l1, const char* l2) {
+  toastAway();
   // фон — поточний кадр, затемнений сіткою
   uint8_t* buf = u8g2.getBufferPtr();
   static uint8_t bg[1024]; memcpy(bg, buf, 1024);
@@ -949,6 +952,7 @@ bool uiConfirm(const char* title, const char* l1, const char* l2) {
 }
 
 void uiMessage(const char* title, const char* l1, const char* l2, uint16_t ms) {
+  toastAway();
   uint8_t* buf = u8g2.getBufferPtr();
   static uint8_t bg[1024]; memcpy(bg, buf, 1024);
   dimBackground(bg);

@@ -79,6 +79,7 @@ GAct gTitle(const char* name, const char* hint, uint32_t best, void (*back)(floa
 static uint8_t held[1024]; static bool pausedNow = false; static GAct pauseAct = G_NONE;
 void gPauseOpen() { memcpy(held, u8g2.getBufferPtr(), 1024); pausedNow = true; pauseAct = G_NONE; uiMenuOpen(0, "Paused"); }
 bool gPaused() { return pausedNow; }
+void gPauseDrop() { if (!pausedNow) return; pausedNow = false; pauseAct = G_NONE; uiMenuCancel(); }
 GAct gPauseRun() {
   static char vol[8]; snprintf(vol, sizeof vol, buzVol ? "%d/5" : "off", buzVol);
   const UiMenuItem M[5] = {{"Resume", nullptr}, {"Sound", vol}, {"Screenshot", nullptr}, {"Restart", nullptr}, {"Exit", nullptr}};

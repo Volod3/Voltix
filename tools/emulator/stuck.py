@@ -44,10 +44,12 @@ def one(seed, secs):
             elif a < .45: key("a", 900, 300); log.append("A…")
             else: k = R.choice("up down down left right a a a b".split()); key(k, 60, R.choice([60, 200, 700])); log.append(k)
         where = state()
-        for step in ("b b b last b b b last b left last b b hold b last b b ab b b b left last b ab b left last b b ab b b hold b b b b b".split()):
+        for step in ("b b b last b b b last b left last b b hold b last b b ab b b b left last b ab b left last b b ab b b hold b b b b b b yes b b yes b b b last b yes b last b b b yes b b last b".split()):
             if state() == "Main menu": break
             if step == "hold": key("b", 1500, 400)
             elif step == "last": key("up", 60, 250); key("a", 60, 700)      # меню паузи: останній пункт — «Exit»
+            elif step == "yes":
+                if state() in ("My apps", "My games", "Files", "Notes"): key("right", 60, 300); key("a", 60, 700)   # «Вийти, не зберігши?» — «Yes»
             elif step == "left": key("left", 60, 400)                      # гра на двох: B — ракетка, пауза — ←
             elif step == "ab": key("a+b", 1900, 500); key("up"); key("a", 60, 900)
             else: key("b", 60, 420)

@@ -2006,6 +2006,7 @@ void loop() {
  if (!_ssActive) {
 
  applyMenuLed();
+ if (gNeedReset) { extern void gPauseDrop(); gPauseDrop(); }      // меню паузи попередньої гри нову не стосується
  switch(currentMode) {
  case MODE_MENU:
  launcherMainRun();

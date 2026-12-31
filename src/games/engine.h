@@ -22,6 +22,7 @@ GAct gTitle(const char* name, const char* hint, uint32_t best, void (*back)(floa
 GAct gOver(const char* title, uint32_t score, uint32_t best, bool record, const char* note = nullptr);   // поверх останнього кадру; note — напис замість рекорду
 void gPauseOpen();
 bool gPaused();
+void gPauseDrop();                                            // забути паузу: запускається інша гра або зник суперник
 GAct gPauseRun();                                             // меню поверх застиглого кадру: G_PLAY / G_RESTART / G_EXIT
 
 // Рекорд: мітка + 4 байти в EEPROM (карта — config.h)
