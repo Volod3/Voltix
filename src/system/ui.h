@@ -153,6 +153,12 @@ void kbRemoteSeen();                // сторінка набору на тел
 
 // ── Сповіщення поверх будь-якого екрана ──────────────────────────────────────
 void uiToast(const char* text, const uint8_t* icon = nullptr, uint16_t ms = 1600);
+// Важливе (повідомлення, гра докачалась, відповідь ШІ): видно й на заставці — екран світлішає, блимає світлодіод, A відкриває те, про що мова
+void uiNotify(const char* text, const uint8_t* icon, uint32_t color, void (*open)() = nullptr, uint16_t ms = 3500);
+bool uiLit();                         // на екрані щось, заради чого заставка має світити
+bool uiNotifyOpen();                  // екран розбудили кнопкою A: відкрити; false — нема чого
+bool ssOn();                          // іде заставка
+void ssShow();                        // показати її просто зараз (Settings → Show it now)
 void uiOverlay();
 void uiOverlayUndo();                      // прибрати лічильник кадрів із буфера, коли кадр уже пішов на екран
 inline uint32_t uiStamp() { uint32_t t = millis(); return t ? t : 1; }   // мітка часу, де 0 — «немає»; ніколи не з майбутнього

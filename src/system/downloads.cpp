@@ -46,7 +46,7 @@ bool dlListTake(const char*& text, size_t& len) { if (!listReady) return false; 
 static bool whole(const char* b, size_t len) { return len > 99 && *b == ':' && strstr(b + len - min<size_t>(len, 24), ":00000001FF"); }
 static void fail(int i, const char* why, bool again) {
   Item& x = q[i]; strlcpy(x.why, why, sizeof x.why); if (again && x.tries < 2) { x.st = DL_WAIT; x.tries++; x.t = millis() + 1200 * x.tries; return; }      // дві спроби ще, з паузою
-  x.st = DL_FAIL; dlGen++; char t[64]; snprintf(t, sizeof t, "%.20s: %s", x.name, why); uiToast(t, ICON_GLOBE, 3200); audioEvent(SND_ERROR);
+  x.st = DL_FAIL; dlGen++; char t[64]; snprintf(t, sizeof t, "%.20s: %s", x.name, why); audioEvent(SND_ERROR); uiNotify(t, ICON_GLOBE, 0xFF2000);
 }
 void dlService() {
   if (chan == C_FREE && !n && !listUrl.length()) return;
@@ -64,7 +64,7 @@ void dlService() {
     if (was == C_LIST) { listReady = s == IS_OK && *inetBody(IJ_SHOP) == '!'; if (!listReady) inetFree(IJ_SHOP); return; }
     inetFree(IJ_SHOP); if (was != C_GAME || cur < 0) return;
     if (s != IS_OK) { shown = 0; char why[40]; strlcpy(why, inetError(IJ_SHOP), sizeof why); fail(cur, why, strncmp(why, "Disk", 4) && !strstr(why, "404")); return; }
-    char t[40]; snprintf(t, sizeof t, "%.24s is ready", q[cur].name); pop(cur); uiToast(t, ICON_CHECK, 1800); audioEvent(SND_SUCCESS); return;
+    static char got[FS_PATH]; strlcpy(got, q[cur].path, sizeof got); char t[40]; snprintf(t, sizeof t, "%.24s is ready", q[cur].name); pop(cur); audioEvent(SND_SUCCESS); uiNotify(t, ICON_CHECK, 0x10FF30, [] { extern void arduboyOpen(const char*); if (strstr(got, ".hex")) arduboyOpen(got); }, 2200); return;
   }
   if (listUrl.length()) { inetAbort = false; if (inetFetch(listUrl.c_str(), IJ_SHOP)) chan = C_LIST; listUrl = String(); return; }
   for (int i = 0; i < n; i++) if (q[i].st == DL_WAIT && (int32_t)(millis() - q[i].t) >= 0) {

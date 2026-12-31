@@ -156,8 +156,10 @@ static void drawWave() {                                    // друг маха
 }
 void friendsOverlay() { if (linkWaveT) { drawWave(); u8g2.setDrawColor(1); } }
 
+static bool readNow = false; void friendsRead() { readNow = true; navGo(MODE_FRIENDS); }
 void appFriendsRun() {
   if (navJustEntered()) { linkApp(true); scr = S_LIST; pl = UiList(); askedT = millis(); uiMenuClose(); }
+  if (readNow) { readNow = false; LinkPeer* p = linkFind(linkFrom); if (p && p->friendly && scr != S_TYPE && scr != S_NAME) { memcpy(who, p->mac, 6); linkChat(p); gen = linkGen - 1; scrollT = scrollY = 1e6f; scr = S_CHAT; } }      // зі сповіщення — одразу в розмову
   if (scr != S_TYPE && scr != S_NAME && runMove()) return;
   switch (scr) {
     case S_CHAT: runChat(); return; case S_WHAT: runWhat(); return; case S_PICK: runPick(); return;

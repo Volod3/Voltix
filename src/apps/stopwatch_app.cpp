@@ -44,7 +44,7 @@ void appStopwatchRun() {
   if (nLaps) { lapL.count = nLaps; lapL.top = 39; lapL.rowH = 8; lapL.visible = 3; lapL.wrap = false; uiListInput(lapL); }
   animTo(lapFlash, 0, 0.2f);
 
-  uint32_t e = elapsed();
+  uint32_t e = elapsed(); if (run) mood(85, 118, 10);
   u8g2.clearBuffer();
   // маленький циферблат: стрілка секунд обертається плавно
   int cx = 13, cy = 22;

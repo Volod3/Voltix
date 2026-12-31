@@ -10,10 +10,28 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/xtensa_context.h>
+#include <esp_private/panic_internal.h>
+#include <soc/soc_memory_layout.h>
 #if defined(BOARD_ULTRA)
 #include <esp_core_dump.h>
 #endif
 RTC_NOINIT_ATTR static uint32_t crashMagic, crashMode, crashTool, crashUptime, hangN, hangBt[12];
+// Місце збою — ще до того, як система почне його друкувати і зберігати: буває, що на тому вона й застрягає, і тоді після перезапуску
+// не лишалося нічого, крім «зависло». Це працює на обох платах, а знімок пам'яті — лише на Ultra.
+static const uint32_t PANIC = 0x50414E49;
+RTC_NOINIT_ATTR static struct { uint32_t magic, cause, addr, core, n, bt[14]; char task[12]; } pan;
+extern "C" void __real_esp_panic_handler(panic_info_t*);
+extern "C" void __wrap_esp_panic_handler(panic_info_t* i) {
+  static bool once = false;
+  if (!once && i && i->frame) {
+    once = true; const XtExcFrame* e = (const XtExcFrame*)i->frame; const TaskHandle_t t = xTaskGetCurrentTaskHandleForCPU(i->core);
+    pan.cause = e->exccause + (i->pseudo_excause ? 100 : 0); pan.addr = e->excvaddr; pan.core = i->core; pan.n = 0; strlcpy(pan.task, t ? pcTaskGetTaskName(t) : "?", sizeof pan.task);
+    esp_backtrace_frame_t f = {}; f.pc = e->pc; f.sp = e->a1; f.next_pc = e->a0;
+    pan.magic = PANIC;
+    do pan.bt[pan.n++] = (f.pc & 0x3FFFFFFF) | 0x40000000; while (pan.n < 14 && f.next_pc && esp_ptr_in_dram((void*)f.sp) && esp_backtrace_get_next_frame(&f));
+  }
+  __real_esp_panic_handler(i);
+}
 #else
 static uint32_t crashMagic, crashMode, crashTool, crashUptime;
 #include <esp_system.h>
@@ -54,17 +72,17 @@ void loopAlive() { aliveT = millis(); }
 void crashGuardBegin() {}
 #endif
 
-// Ultra: знімок пам'яті з аварії — яка задача впала і де саме (адреси розшифровує tools/usb.py crash)
-static void coreInfo(File& f) {
-#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
-  size_t addr, len; if (esp_core_dump_image_get(&addr, &len) != ESP_OK) return;
-  static esp_core_dump_summary_t c;
-  if (esp_core_dump_get_summary(&c) == ESP_OK) {
-    f.printf("  task %s, cause %u, pc 0x%08x, addr 0x%08x\n  backtrace", c.exc_task, (unsigned)c.ex_info.exc_cause, (unsigned)c.exc_pc, (unsigned)c.ex_info.exc_vaddr);
-    for (uint32_t i = 0; i < c.exc_bt_info.depth && i < 16; i++) f.printf(" 0x%08x", (unsigned)c.exc_bt_info.bt[i]);
+// Де саме впало: задача, причина (понад 100 — сторожовий таймер або пам'ять) і адреси функцій. Розшифровує tools/usb.py crash
+static void panicInfo(File& f) {
+#if !defined(GAMEOS_EMU)
+  if (pan.magic == PANIC) {
+    f.printf("  task %s, core %u, cause %u, addr 0x%08x\n  backtrace", pan.task, (unsigned)pan.core, (unsigned)pan.cause, (unsigned)pan.addr);
+    for (uint32_t i = 0; i < pan.n && i < 14; i++) f.printf(" 0x%08x", (unsigned)pan.bt[i]);
     f.print("\n");
   }
+#if defined(BOARD_ULTRA)
   esp_core_dump_image_erase();
+#endif
 #endif
 }
 
@@ -90,13 +108,16 @@ void crashCheckOnBoot() {
     LittleFS.mkdir("/logs");
     { File o = LittleFS.open("/logs/crash.log", "r"); size_t n = o ? o.size() : 0; if (o) o.close(); if (n > 12000) LittleFS.remove("/logs/crash.log"); }   // журнал не росте без меж
     File f = LittleFS.open("/logs/crash.log", "a");
-    if (f) { f.printf("%s, tool %u, uptime %u s, v%s\n", lastReport, crashTool, crashUptime, VOLTIX_VERSION); coreInfo(f);
+    if (f) { f.printf("%s, tool %u, uptime %u s, v%s\n", lastReport, crashTool, crashUptime, VOLTIX_VERSION); panicInfo(f);
 #if !defined(GAMEOS_EMU)
       if (hang) { f.print("  main loop stuck at"); for (uint32_t i = 0; i < hangN && i < 12; i++) f.printf(" 0x%08x", (unsigned)hangBt[i]); f.print("\n"); }
 #endif
       f.close(); }
   }
   crashMagic = 0;
+#if !defined(GAMEOS_EMU)
+  pan.magic = 0;
+#endif
 }
 
 // Показати сповіщення вже після заставки

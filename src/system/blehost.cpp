@@ -147,7 +147,10 @@ static struct { uint16_t h; uint8_t id; } rids[10]; static int nRids = 0;
 bool bleStackUp() { return stackWanted || NimBLEDevice::getInitialized(); }
 // Wi-Fi і Bluetooth ділять одне радіо: з WIFI_PS_NONE система одразу перезавантажується, тому режим
 // змінюємо ДО запуску стека, а не після.
-void bleCoexSync() { WiFi.setSleep(bleStackUp() ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE); }
+// Під заставкою радіо теж дрімає між маяками роутера: це десятки міліампер, а повідомлення від друга однаково повторюється, доки дійде.
+static bool nap = false;
+void bleCoexSync() { WiFi.setSleep(bleStackUp() || nap ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE); }
+void netNap(bool on) { if (on == nap) return; nap = on; if (!bleStackUp() && WiFi.getMode() == WIFI_STA) bleCoexSync(); }
 void bleInit() {
   if (NimBLEDevice::getInitialized()) { stackWanted = true; esp_coex_preference_set(ESP_COEX_PREFER_BALANCE); return; }
   stackWanted = true; bleCoexSync(); esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);
@@ -329,6 +332,7 @@ void bhDisconnect() { state = BH_IDLE; }
 void bhEmuReport(const uint8_t* d, int len) { pushReport(d, len); }
 bool bleStackUp() { return false; }
 void bleCoexSync() {}
+void netNap(bool) {}
 bool airStart(AirCb cb, bool, uint32_t, void (*end)()) { Air a = {}; strcpy(a.name, "Galaxy Buds"); a.rssi = -60; cb(NimBLEAddress(), a); if (end) end(); return false; }
 void airStop() {}
 #endif

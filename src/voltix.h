@@ -19,6 +19,7 @@ void loopAlive();                              // «головний цикл ж
 #include "system/settings.h"
 #include "system/ui.h"
 #include "system/icons.h"
+#include "system/lights.h"
 #if CFG_USE_NEOPIXEL
  #include <Adafruit_NeoPixel.h>
 #endif
@@ -57,19 +58,11 @@ enum GameMode {
 // ── Дисплей, LED ──────────────────────────────────────────────────────────────
 extern VoltixDisplay u8g2;
 #if CFG_USE_NEOPIXEL
-// show() просять по кілька разів за кадр, а кожна відправка заново запускає драйвер RMT.
-// Шлемо лише тоді, коли колір справді змінився.
+// Один світлодіод на всіх: show() домішує світло подій (system/lights.cpp) і шле лише те, що справді змінилось.
 class StatusLed : public Adafruit_NeoPixel {
 public:
   using Adafruit_NeoPixel::Adafruit_NeoPixel;
-  void show() {
-    uint16_t n = numPixels() * 3; const uint8_t* p = getPixels();
-    if (p && n <= sizeof sent) { if (valid && !memcmp(sent, p, n)) return; memcpy(sent, p, n); valid = true; }
-    Adafruit_NeoPixel::show();
-  }
-  void begin() { valid = false; Adafruit_NeoPixel::begin(); }
-private:
-  uint8_t sent[12]; bool valid = false;
+  void show(); void begin();
 };
 extern StatusLed strip;
 #endif
@@ -91,7 +84,7 @@ extern uint32_t _flashDur;
 // ── Кнопки, вихід ────────────────────────────────────────────────────────────
 bool btn(uint8_t pin);
 bool checkExit();
-bool isGameMode();
+bool isGameMode(); bool modeIsGame();
 void sysWake();                  // скинути таймер заставки (активність)
 
 // ── Інтерфейс ────────────────────────────────────────────────────────────────

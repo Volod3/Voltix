@@ -30,6 +30,7 @@ class Httpd {
   bool socketSend(int id, const uint8_t* data, size_t n, bool text = false);      // false — попереднє ще не пішло
   int  clients() const;
   uint32_t served = 0, refused = 0, dropped = 0;                     // відповіли, не вистачило місця, обірвались
+  volatile uint32_t lastMs = 0;                                      // коли востаннє щось просили
  private:
   WebFn missing = nullptr;
 };

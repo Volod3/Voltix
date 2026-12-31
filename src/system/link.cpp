@@ -13,7 +13,8 @@ enum : uint8_t { L_HELLO = 1, L_HERE, L_ACK,                                    
 static uint32_t stamp(uint32_t t) { return t ? t : 1; }      // 0 — «не було»; «now | 1» давало мітку з майбутнього, і різниця часу ставала величезною
 static const int MAXP = 8, D = 228, W = 16, RXN = HAS_PSRAM ? 40 : 20, MSGN = HAS_PSRAM ? 60 : 12; static const uint32_t LOG_MAX = HAS_PSRAM ? 16000 : 4000, SEEN = 4500;
 static LinkPeer peers[MAXP]; static int nPeers = 0; static bool loaded = false, appOpen = false, backOpen = false; static char myName[17] = "";
-uint32_t linkGen = 0, linkWaveT = 0; char linkWaveWho[17] = ""; LinkXfer linkX = {};
+uint32_t linkGen = 0, linkWaveT = 0; char linkWaveWho[17] = ""; LinkXfer linkX = {}; uint8_t linkFrom[6] = {};
+void friendsRead();                                          // friends_app.cpp: відкрити Friends на розмові з linkFrom
 
 // ── Прийом: колбек кладе, linkLoop() розбирає ────────────────────────────────
 struct Rx { uint8_t mac[6], len, d[250]; }; static Rx* rx = nullptr; static volatile uint8_t rh = 0, rt = 0;
@@ -174,17 +175,17 @@ static void handle(const Rx& r, uint32_t now) {
   }
   if (type < L_FREQ || type > L_STOP || n < 1) return; put(r.mac, L_ACK, d, 1); if (!firstTime(*p, d[0])) return; char b[64];
   switch (type) {
-    case L_FREQ: text(1, sizeof p->name); if (s[0]) strcpy(p->name, s); if (p->friendly) { post(p->mac, L_FOK, myName, strlen(myName)); break; } p->asks = true; audioEvent(SND_SUCCESS); if (currentMode != MODE_FRIENDS) { snprintf(b, sizeof b, "%s wants to be friends", p->name); uiToast(b, ICON_CHAT, 2600); } break;
-    case L_FOK: if (!p->friendly) { p->friendly = true; p->asks = false; store(); snprintf(b, sizeof b, "You and %s are friends", p->name); uiToast(b, ICON_CHECK, 2200); audioEvent(SND_SUCCESS); } break;
+    case L_FREQ: text(1, sizeof p->name); if (s[0]) strcpy(p->name, s); if (p->friendly) { post(p->mac, L_FOK, myName, strlen(myName)); break; } p->asks = true; audioEvent(SND_NOTIFY); memcpy(linkFrom, p->mac, 6); if (currentMode != MODE_FRIENDS || ssOn()) { snprintf(b, sizeof b, "%s wants to be friends", p->name); uiNotify(b, ICON_CHAT, 0xFF50A0, friendsRead); } break;
+    case L_FOK: if (!p->friendly) { p->friendly = true; p->asks = false; store(); snprintf(b, sizeof b, "You and %s are friends", p->name); audioEvent(SND_SUCCESS); uiNotify(b, ICON_CHECK, 0x10FF30, friendsRead, 2600); } break;
     case L_FNO: snprintf(b, sizeof b, "%s said no", p->name); uiToast(b, ICON_CHAT); break;
     case L_MSG: case L_WAVE: {
-      if (!p->friendly) break; if (type == L_WAVE) { strcpy(s, "*waves*"); strlcpy(linkWaveWho, p->name, sizeof linkWaveWho); linkWaveT = stamp(now); } else text(1, 181); const uint32_t at = epoch(); logAdd(p->mac, '<', at, s); audioEvent(SND_SUCCESS); sysWake();
-      if (chatWith(p->mac)) show('<', 0, at, s); else { if (p->unread < 99) p->unread++; if (type == L_MSG) { snprintf(b, sizeof b, "%s: %.40s", p->name, s); clean(b); uiToast(b, ICON_CHAT, 3000); } } } break;
+      if (!p->friendly) break; if (type == L_WAVE) { strcpy(s, "*waves*"); strlcpy(linkWaveWho, p->name, sizeof linkWaveWho); linkWaveT = stamp(now); } else text(1, 181); const uint32_t at = epoch(); logAdd(p->mac, '<', at, s); audioEvent(SND_NOTIFY); memcpy(linkFrom, p->mac, 6);
+      if (chatWith(p->mac)) { show('<', 0, at, s); sysWake(); light(0xA020FF, LF_BEAT, 1500); } else { if (p->unread < 99) p->unread++; snprintf(b, sizeof b, "%s: %.40s", p->name, s); clean(b); uiNotify(type == L_MSG ? b : nullptr, ICON_CHAT, 0xA020FF, friendsRead, 4500); } } break;      // заставку не вимикаємо: сповіщення лягає поверх неї, а A відкриває розмову
     case L_OFFER: {
       if (!p->friendly || n < 8) break; const uint8_t id = d[1]; uint32_t size; memcpy(&size, d + 2, 4); const bool busy = linkX.st == LX_ASKING || linkX.st == LX_OFFER || linkX.st == LX_SEND || linkX.st == LX_TAKE; text(6, 65); for (char* c = s; *c; c++) if (strchr("/\\:*?\"<>|", *c)) *c = '_'; if (s[0] == '.') s[0] = '_';
       if (busy || !s[0] || !size || size > 4000000) { post(p->mac, L_NO, &id, 1); break; }
-      linkX = {}; memcpy(linkX.mac, p->mac, 6); strlcpy(linkX.name, s, sizeof linkX.name); linkX.size = size; xTotal = (size + D - 1) / D; xId = id; linkX.t0 = now; linkX.st = LX_OFFER; audioEvent(SND_SUCCESS); sysWake();
-      if (currentMode != MODE_FRIENDS) { snprintf(b, sizeof b, "%s sends a file: open Friends", p->name); uiToast(b, ICON_CHAT, 3000); } } break;
+      linkX = {}; memcpy(linkX.mac, p->mac, 6); strlcpy(linkX.name, s, sizeof linkX.name); linkX.size = size; xTotal = (size + D - 1) / D; xId = id; linkX.t0 = now; linkX.st = LX_OFFER; audioEvent(SND_NOTIFY); memcpy(linkFrom, p->mac, 6);
+      if (currentMode != MODE_FRIENDS) { snprintf(b, sizeof b, "%s sends a file: open Friends", p->name); uiNotify(b, ICON_CHAT, 0xFFB000, [] { navGo(MODE_FRIENDS); }, 6000); } else { sysWake(); light(0xFFB000, LF_BEAT, 1500); } } break;
     case L_TAKE: if (mine && linkX.st == LX_ASKING && n > 1 && d[1] == xId) { xf = LittleFS.open(linkX.path, "r"); if (!xf || !xStart()) { post(linkX.mac, L_STOP, &xId, 1); xFail("Cannot read the file"); } else linkX.st = LX_SEND; } break;
     case L_NO: if (mine && linkX.st == LX_ASKING && n > 1 && d[1] == xId) xFail("Your friend said no"); break;
     case L_END: if (mine && linkX.st == LX_TAKE && n > 5 && d[1] == xId) { uint32_t c; memcpy(&c, d + 2, 4); xFinish(c); } break;

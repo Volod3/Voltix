@@ -15,7 +15,7 @@ extern LinkXfer linkX;
 void linkLoop();                                   // у systemLoop()
 void linkApp(bool open);                           // екран Friends відкрито: шукаємо й показуємось
 int linkCount(); LinkPeer* linkPeer(int i); LinkPeer* linkFind(const uint8_t* mac); bool linkOnline(const LinkPeer& p);
-int linkUnread();
+int linkUnread(); extern uint8_t linkFrom[6];      // linkFrom — хто озвався останнім: його розмову й відкриває сповіщення
 void linkBefriend(LinkPeer& p); void linkReply(LinkPeer& p, bool yes); void linkForget(LinkPeer& p);
 void linkChat(LinkPeer* p);                        // яку розмову відкрито (nullptr — жодної)
 int linkMsgs(); const LinkMsg& linkMsg(int i); extern uint32_t linkGen;      // linkGen зростає, коли в розмові щось змінилось

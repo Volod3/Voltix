@@ -73,6 +73,7 @@ void appTerminalRun() {
   if (navJustEntered()) { mode = T_SHOW; uiMenuClose(); if (!started) { started = true; add(runHere("fastfetch").c_str()); shellAct(); add("A: type  >: commands  B: back\n"); } }
   if (mode == T_MATRIX || mode == T_TRAIN) { if (keyPressed(BTN_A) || keyPressed(BTN_B)) { mode = T_SHOW; keyConsumeAll(); } else if (mode == T_MATRIX) drawMatrix(); else drawTrain(); return; }
   if (mode == T_AI) {                                        // ШІ пише відповідь: B — зупинити
+    { const uint8_t h = millis() >> 4; mood(h, h + 60, 7); }
     sysWake(); String o; if (keyPressed(BTN_B)) { aiTermStop(); mode = T_SHOW; add("^C\n"); keyConsumeAll(); }
     else switch (aiTermStep(o)) {
       case AT_TEXT: add(o.c_str()); fxT = millis(); break;

@@ -140,12 +140,12 @@ static void hKey() {
   ok();
 }
 
+bool webBusy() { if (server.lastMs && millis() - server.lastMs < 15000) return true; for (Viewer* v : vw) if (v) return true; return false; }      // сторінку відкрито: радіо й процесор на повну
 static void hMessage() {
   String t = server.arg("text");
   if (!t.length()) return fail("порожньо");
-  sysWake();
-  uiToast(t.c_str(), ICON_WEB, 3000);
   audioEvent(SND_NOTIFY);
+  uiNotify(t.c_str(), ICON_WEB, 0x00C0FF, nullptr, 4000);
   ok();
 }
 
@@ -244,7 +244,7 @@ static const WebSet WSETS[] = {
   {"showClock", 0, &vs.showClock, 0, 1}, {"bootLogo", 0, &vs.bootLogo, 0, 1}, {"toastTime", 1, &vs.toastTime, 0, 2},
   {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
   {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
-  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 10}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"abLogo", 0, &vs.abLogo, 0, 1}, {"abView", 1, &vs.abView, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
+  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 10}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"abLogo", 0, &vs.abLogo, 0, 1}, {"ledCalm", 1, &vs.ledCalm, 0, 1}, {"ssDark", 1, &vs.ssDark, 0, 3}, {"abView", 1, &vs.abView, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
   {"panelTile", 1, &vs.panelTile, 0, 4}, {"powerSave", 1, &vs.powerSave, 0, 2}, {"autoOff", 1, &vs.autoOff, 0, 4}, {"hogWarn", 0, &vs.hogWarn, 0, 1},
 };
 
@@ -252,7 +252,7 @@ static void hGetSettings() {
   JsonDocument d;
   d["brightness"] = displayBrightness; d["invert"] = invertColors;
   d["volume"] = buzVol; d["audioOut"] = vs.audioOut; d["theme"] = vs.theme; d["bootSound"] = vs.bootSound;
-  d["led"] = ledEnabled; d["ledBrightness"] = ledBrightness; d["ledEffect"] = ledColorIndex; d["d2"] = builtinLedEnabled;
+  d["led"] = ledEnabled; d["ledBrightness"] = ledBrightness; d["ledEffect"] = vs.ledFixed ? ledColorIndex : -1; d["d2"] = builtinLedEnabled;
   d["fpsCap"] = vs.fpsCap; d["showFps"] = vs.showFps; d["animSpeed"] = vs.animSpeed; d["dispSpeed"] = vs.dispSpeed;
   d["sleep"] = ssTimeoutSec; d["keyRepeat"] = vs.keyRepeat; d["vibration"] = vibrationEnabled;
   d["apSsid"] = vs.apSsid; d["apPassSet"] = strlen(vs.apPass) > 0; d["apOnBoot"] = vs.apOnBoot; d["autoConnect"] = vs.autoConnect;
@@ -282,7 +282,7 @@ static void hPostSettings() {
   if (d["bootSound"].is<bool>()) vs.bootSound = d["bootSound"];
   if (d["led"].is<bool>()) { ledEnabled = d["led"]; if (!ledEnabled) setLed(0, 0, 0); }
   if (d["ledBrightness"].is<int>()) ledBrightness = constrain((int)d["ledBrightness"], 5, 255);
-  if (d["ledEffect"].is<int>()) ledColorIndex = constrain((int)d["ledEffect"], 0, ledColorCount - 1);
+  if (d["ledEffect"].is<int>()) { const int k = d["ledEffect"]; vs.ledFixed = k >= 0; if (k >= 0) ledColorIndex = min(k, ledColorCount - 1); }      // -1 — у кожного екрана свій
   if (d["d2"].is<bool>()) builtinLedEnabled = d["d2"];
   if (d["fpsCap"].is<int>()) vs.fpsCap = constrain((int)d["fpsCap"], 0, 2);
   if (d["showFps"].is<bool>()) vs.showFps = d["showFps"];
@@ -398,7 +398,7 @@ static void hLed() {
   if (readJson(d)) return fail("зіпсований запит");
   if (d["off"].is<bool>() && d["off"]) { webLedMode = 0; webLedColor = 0; }
   if (d["color"].is<const char*>()) { webLedColor = strtoul((const char*)d["color"] + 1, nullptr, 16); webLedMode = 1; }
-  if (d["effect"].is<int>()) { webLedMode = -1; ledColorIndex = constrain((int)d["effect"], 0, ledColorCount - 1); saveSettings(); }
+  if (d["effect"].is<int>()) { const int k = d["effect"]; webLedMode = -1; vs.ledFixed = k >= 0; if (k >= 0) ledColorIndex = min(k, ledColorCount - 1); saveSettings(); settingsSave(); }
   ok();
 }
 static void hReboot() { ok(); flushResp(); server.flush(); delay(300); ESP.restart(); }

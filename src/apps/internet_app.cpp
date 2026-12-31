@@ -82,8 +82,14 @@ static void runTest() {
 }
 
 // ═══════════════════════════ Погода ══════════════════════════════════════════
+// Світлодіод — кольору неба за вікном
+static void weatherLight(const WeatherData& w) {
+  const int c = w.code; const bool snow = (c >= 71 && c <= 77) || c == 85 || c == 86; static uint32_t boltT = 0; const uint32_t now = millis();
+  if (c >= 95) { mood(176, 196, 16); if ((int32_t)(now - boltT) >= 0) { if (boltT) light(0xFFFFFF, LF_TWICE, 260); boltT = now + 1500 + random(3500); } }      // гроза: спалахи
+  else if (snow) mood(138, 150, 30, 60); else if (c >= 51) mood(150, 172, 12); else if (c >= 3) mood(140, 160, 34, 110); else if (w.isDay) mood(22, 40, 26); else mood(168, 192, 40);
+}
 static void weatherNow(int ox) {
-  const WeatherData& w = inetWeather;
+  const WeatherData& w = inetWeather; weatherLight(w);
   char b[24];
   snprintf(b, sizeof b, "%d", (int)lroundf(w.temp));
   u8g2.setFont(u8g2_font_logisoso22_tf);

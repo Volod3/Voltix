@@ -728,6 +728,9 @@ static char toastText[40];
 static const uint8_t* toastIcon = nullptr;
 static uint32_t toastStart = 0, toastDur = 0;
 
+static uint32_t noteT = 0; static uint16_t noteMs = 0; static void (*noteGo)() = nullptr;
+void uiNotify(const char* text, const uint8_t* icon, uint32_t color, void (*open)(), uint16_t ms) { if (text) uiToast(text, icon, ms); light(color, LF_BEAT, 1500); noteT = uiStamp(); noteMs = ms + 1500; noteGo = open; }
+bool uiNotifyOpen() { if (!noteT || !noteGo || millis() - noteT > noteMs) return false; void (*f)() = noteGo; noteGo = nullptr; noteT = 0; if (toastDur) toastStart = millis() - toastDur; f(); return true; }      // відкрили — картка ховається
 void uiToast(const char* text, const uint8_t* icon, uint16_t ms) {
   strlcpy(toastText, text, sizeof(toastText));
   static const float K[3] = {0.6f, 1.0f, 1.7f};
@@ -838,6 +841,7 @@ static void drawCharge() {
   char b[8]; snprintf(b, sizeof b, "%d%%", (int)roundf(pct * k)); u8g2.setFontMode(1); u8g2.setFont(u8g2_font_7x13B_tf); u8g2.drawStr(x + 52, y + 15, b); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x + 52, y + 23, powerInfo().state == PWR_PLUGGED ? "on cable" : "charging"); u8g2.setMaxClipWindow();
 }
 
+bool uiLit() { extern uint32_t linkWaveT; return (toastDur && noteT && millis() - noteT < noteMs) || linkWaveT || chT || hogT; }
 void uiOverlay() {
   uint32_t now = millis();
   if (vs.showFps) drawFps();                                 // під усім іншим: вікна й шторки лягають поверх

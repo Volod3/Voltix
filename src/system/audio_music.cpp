@@ -3,6 +3,8 @@
 // на приставці або емулятор на ПК).
 #include "audio.h"
 #include "settings.h"
+#include "lights.h"
+bool modeIsGame();
 #include <LittleFS.h>
 
 // ── RTTTL ────────────────────────────────────────────────────────────────────
@@ -125,7 +127,16 @@ void audioOther() { if (!musOn) return; if (!other) { audioStop(); other = true;
 bool audioMusicOn() { return musOn && !other; }
 bool audioForeign() { if (!other) return false; if (audioBusy()) otherT = millis(); if (millis() - otherT < 700) return true; other = false; return false; }
 #endif
+// Кожна подія ще й блимає світлодіодом — і з вимкненим звуком теж
+static void eventLight(SoundEvent ev) {
+  switch (ev) {
+    case SND_NAV: case SND_KEY: light(0x506070, LF_PULSE, 130); break; case SND_SELECT: light(0xB0E0FF, LF_PULSE, 340); break; case SND_BACK: light(0, LF_DIP, 260); break;
+    case SND_TOGGLE_ON: light(0x20FF40, LF_PULSE, 420); break; case SND_TOGGLE_OFF: light(0xFF5000, LF_PULSE, 380); break; case SND_SHUTTER: light(0xFFFFFF, LF_PULSE, 480); break;
+    case SND_SUCCESS: light(0x10FF30, LF_BEAT, 1000); break; case SND_ERROR: light(0xFF0000, LF_TWICE, 560); break; case SND_NOTIFY: light(0xA020FF, LF_BEAT, 1500); break; default: break;
+  }
+}
 void audioEvent(SoundEvent ev) {
+  if (!modeIsGame() || vs.gameLed) eventLight(ev);
   if (ev >= SND_EVENT_COUNT || audioVolume() == 0) return;
 #if HAS_PSRAM
   if (musOn && !other && ev != SND_ERROR && ev != SND_NOTIFY && ev != SND_ALARM) return;      // клацання не рвуть пісню

@@ -13,7 +13,7 @@
 #endif
 
 extern uint8_t extraPin, servoGpio, builtinPin, irPin;
-extern bool irD2Locked, userLedLocked;
+extern bool irD2Locked;
 extern uint8_t d2EffectGlobal;
 extern int ledColorIndex; extern const char* ledColorNames[]; extern const int ledColorCount;
 uint32_t ledFx(int idx, uint32_t now);
@@ -168,7 +168,7 @@ static float nameX = 0;                           // назва ефекту «�
 static bool ledRun() {
   uint32_t now = millis();
   int d = keyRepeat(BTN_RIGHT) - keyRepeat(BTN_LEFT), v = keyRepeat(BTN_UP) - keyRepeat(BTN_DOWN);
-  if (d) { ledColorIndex = (ledColorIndex + d + ledColorCount) % ledColorCount; userLedLocked = true; ledEnabled = true; nameX = d * 60; saveSettings(); audioEvent(SND_NAV); }
+  if (d) { ledColorIndex = (ledColorIndex + d + ledColorCount) % ledColorCount; vs.ledFixed = 1; settingsSave(); ledEnabled = true; nameX = d * 60; saveSettings(); audioEvent(SND_NAV); }
   if (v) { ledBrightness = constrain((int)ledBrightness + v * 13, 5, 255); saveSettings(); }
   static bool held = false;
   if (builtinPin < 40 && keyDown(BTN_A) && keyHeldMs(BTN_A) > 600 && !held) {      // лише перша плата: окремий світлодіод D2

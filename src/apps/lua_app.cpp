@@ -224,7 +224,8 @@ static void pinsFree() { for (unsigned i = 0; i < sizeof EXPP; i++) if (pinUsed 
 FN(l_pwrite) { int p = expPin(L); if (testing) return 0; bool v = lua_isboolean(L, 2) ? lua_toboolean(L, 2) : I(2) != 0; pinMode(p, OUTPUT); digitalWrite(p, v); return 0; }
 FN(l_pread) { int p = expPin(L); if (testing) { lua_pushinteger(L, 0); return 1; } pinMode(p, lua_toboolean(L, 2) ? INPUT_PULLUP : INPUT); lua_pushinteger(L, digitalRead(p)); return 1; }
 FN(l_analog) { int p = expPin(L); if (p != EXPP[0]) return luaL_error(L, "analog works only on EXP1"); lua_pushinteger(L, analogRead(p)); return 1; }
-FN(l_led) { need(L, P_PINS); if (testing) { luaL_checknumber(L, 3); return 0; } if (ledEnabled) setLed(constrain(I(1), 0, 255), constrain(I(2), 0, 255), constrain(I(3), 0, 255)); return 0; }
+static bool luaLed = false;                        // програма взяла світлодіод собі: колір тримається, доки вона відкрита
+FN(l_led) { need(L, P_PINS); if (testing) { luaL_checknumber(L, 3); return 0; } if (ledEnabled) { setLed(constrain(I(1), 0, 255), constrain(I(2), 0, 255), constrain(I(3), 0, 255)); luaLed = true; } return 0; }
 // Датчики
 FN(l_battery) { need(L, P_SENSORS); const PowerInfo& p = powerInfo(); lua_pushinteger(L, p.percent); lua_pushnumber(L, p.volts); lua_pushnumber(L, p.mA); return 3; }
 FN(l_temp) { need(L, P_SENSORS); lua_pushnumber(L, chipTemp()); return 1; }
@@ -449,7 +450,8 @@ void appLuaRun() {
   if (navJustEntered()) { if (!front) { scanApps(); scr = S_LIST; uiMenuClose(); } }
   if (getting) { if (!getGamesRun()) { getting = false; scanApps(); u8g2.startTransition(-1); keyConsumeAll(); } return; }
   if (pendingFile[0]) { char p[FS_NAME]; strlcpy(p, pendingFile, sizeof p); pendingFile[0] = 0; if (Run* r = findRun(p)) appStop(r); else if (front) appStop(front); uiMenuCancel(); scanApps(); for (int i = 0; i < nApps; i++) if (!strcmp(app[i].file, p)) { l.idx = i; l.cur = i; launch(i); break; } return; }
-  if (front) { runFront(); return; }
+  if (front) { extern uint32_t ledOwnT; if (luaLed) ledOwnT = uiStamp(); runFront(); return; }
+  if (luaLed) { luaLed = false; setLed(0, 0, 0); }
   switch (scr) {
     case S_ASK: case S_PERMS: permScreen(); return;
     case S_EDIT: if (!editorRun()) { scr = S_LIST; scanApps(); u8g2.startTransition(-1); } return;

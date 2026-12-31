@@ -279,7 +279,6 @@ int settingsPage = 0; // 0=сторінка1, 1=сторінка2(LED COLOR)
 int webLedMode = -1;
 uint32_t webLedColor = 0x000000;
 String webEffectStr = "";
-bool userLedLocked = false; // true = користувач вибрав ефект в TOOL_LED → тримати скрізь
 uint8_t d2EffectGlobal = 0;  // ефект D2 що продовжується після виходу з TOOL_LED
 // 0=OFF 1=ON 2=BREATHE 3=BLINK 4=PULSE 5=SOS 6=HEART 7=FADE
 
@@ -356,7 +355,9 @@ bool btn(uint8_t pin) {
  return true;
 }
 
+uint32_t ledOwnT = 0;                    // додаток сам керує світлодіодом: настрій екрана поки не втручається
 void setLed(uint8_t r, uint8_t g, uint8_t b) {
+ ledOwnT = r | g | b ? uiStamp() : 0;
 #if CFG_USE_NEOPIXEL
  if (!ledEnabled) {
   static bool _ledWasOff = false;
@@ -977,16 +978,11 @@ static void ssResetActivity() {
   ssLastActivity = millis();
 }
 
+static void ssWake();
 // Примусово будить скрінсейвер — відновлює яскравість і скидає стан
 static void ssForceWake() {
   ssLastActivity = millis();
-  if (ssActive) {
-    ssActive = false; saverEnd();
-    u8g2.setContrast(displayBrightness);
-#if CFG_USE_NEOPIXEL
-    strip.setBrightness(ledBrightness);
-#endif
-  }
+  if (ssActive) ssWake();
 }
 void sysWake() { ssForceWake(); }   // веб-пульт і повідомлення будять екран
 
@@ -1015,14 +1011,8 @@ static unsigned long ssGetTimeout() {
   return (unsigned long)sec * 1000UL;
 }
 
-// Один кадр заставки: логотип відбивається від країв, крізь екран летять зорі. Рух — за часом, 60 кадрів/с
-static void ssDraw() {
-  uint32_t now = millis();
-  if (now - ssLastFrame < 16) return;
-  float dt = min(0.1f, (now - ssLastFrame) / 1000.0f);
-  ssLastFrame = now;
-  u8g2.clearBuffer();
-  if (saverDraw(vs.ssStyle, dt)) { u8g2.sendBuffer(); return; }
+// Проста заставка: логотип відбивається від країв, крізь екран летять зорі
+static void ssLogo(float dt) {
   struct Star { float x, y, z; };
   static Star st[26]; static bool made = false;
   for (Star& p : st) {
@@ -1039,11 +1029,10 @@ static void ssDraw() {
   if (ssBallX < 0)        { ssBallX = 0;        ssBallDX =  fabsf(ssBallDX); }
   if (ssBallX > 128 - TW) { ssBallX = 128 - TW; ssBallDX = -fabsf(ssBallDX); }
   if (ssBallY < 2)        { ssBallY = 2;        ssBallDY =  fabsf(ssBallDY); }
-  if (ssBallY > 62 - TH)  { ssBallY = 62 - TH;  ssBallDY = -fabsf(ssBallDY); }
+  const float low = 62 - TH - saverLow; if (ssBallY > low) { ssBallY = low; ssBallDY = -fabsf(ssBallDY); }
   int x = (int)ssBallX, y = (int)ssBallY;
   u8g2.setDrawColor(0); u8g2.drawBox(x - 2, y - 1, TW + 4, TH + 3); u8g2.setDrawColor(1);
   u8g2.drawStr(x, y + TH, "GameOS");
-  u8g2.sendBuffer();
 }
 
 // Анімація входу в заставку: поточний кадр стискається по вертикалі в лінію, лінія — в точку
@@ -1083,15 +1072,26 @@ void sysScreenOffAnim() { u8g2.setContrast(displayBrightness); ssTvOff(); u8g2.c
 
 // Головна функція скрінсейвера — викликається на початку loop()
 // Повертає true якщо скрінсейвер активний (треба пропустити решту loop)
-static bool ssSwallow = false;
+static bool ssSwallow = false, ssAsked = false; static uint32_t ssSince = 0; static float ssLum = SS_MIN_BRIGHT;
+bool ssOn() { return ssActive; }
+void ssShow() { ssAsked = true; }
+// Погасити зовсім: від акумулятора, коли заставку вже давно ніхто не бачить
+static bool ssDark(uint32_t now) { static const uint8_t MIN[4] = {5, 1, 15, 0}; const uint8_t m = MIN[vs.ssDark & 3]; return m && powerInfo().state == PWR_BATTERY && now - ssSince > m * 60000UL; }
+static void ssWake() {
+  ssActive = false; saverEnd(); u8g2.setContrast(displayBrightness); u8g2.setInvert(invertColors);
+#if CFG_USE_NEOPIXEL
+  strip.setBrightness(ledBrightness);
+#endif
+}
 static bool ssHandle() {
   unsigned long now = millis();
   if (ssSwallow) { if (ssAnyButton()) keyConsumeAll(); else ssSwallow = false; }
   unsigned long timeout = ssGetTimeout();
+  if (ssAsked) { if (ssAnyButton()) return false; ssAsked = false; timeout = 1; ssLastActivity = now - 10; }      // «показати зараз»: щойно відпустять кнопку
 
   // timeout = 0xFFFFFFFF → заблоковано (гра активна, не пауза) → скидаємо і виходимо
-  if (timeout == 0xFFFFFFFFUL) {
-    if (ssActive) { ssActive = false; saverEnd(); u8g2.setContrast(displayBrightness); }
+  if (timeout == 0xFFFFFFFFUL && !(ssActive && ssSince && !modeIsGame() && ssLastActivity < ssSince)) {
+    if (ssActive) ssWake();
     ssLastActivity = now;
     return false;
   }
@@ -1100,9 +1100,9 @@ static bool ssHandle() {
 
   // Активуємо скрінсейвер
   if (!ssActive && idle >= timeout) {
-    buzOff(); // глушимо буззер при вході в режим очікування
+    if (!audioWavPlaying()) buzOff(); // глушимо буззер при вході в режим очікування
     if (!ssTvOff()) { ssResetActivity(); u8g2.setContrast(displayBrightness); return false; }
-    ssActive = true;
+    ssActive = true; ssSince = now ? now : 1; ssLum = SS_MIN_BRIGHT; ssLastFrame = millis();
     ssWakeDebounce = false;
     u8g2.setInvert(false); // вимикаємо інверсію на час сну
 #if CFG_USE_NEOPIXEL
@@ -1123,18 +1123,11 @@ static bool ssHandle() {
   }
 
   // === Скрінсейвер активний ===
-  // Нормальна яскравість в режимі сну (інверсія вже вимкнена при активації)
-  u8g2.setContrast(SS_MIN_BRIGHT);
-
-  // Пробудження будь-якою кнопкою
+  // Пробудження будь-якою кнопкою; A, поки видно сповіщення, ще й відкриває його
   if (ssAnyButton()) {
     if (!ssWakeDebounce) {
-      ssWakeDebounce = true;
-      ssActive = false; saverEnd();
-      ssLastActivity = now;
-      u8g2.setContrast(displayBrightness);
-      u8g2.setInvert(invertColors); // відновлюємо інверсію
-      uiRevealStart();  // екран «вмикається» з лінії посередині
+      ssWakeDebounce = true; const bool a = keyRawDown(BTN_A); ssWake(); ssLastActivity = now;
+      if (!(a && uiNotifyOpen())) uiRevealStart();  // екран «вмикається» з лінії посередині
       ssSwallow = true;   // кнопка, що розбудила екран, більше нічого не робить, але й нікого не чекає
       keyConsumeAll();
       return false;
@@ -1143,22 +1136,23 @@ static bool ssHandle() {
     ssWakeDebounce = false;
   }
 
-  ssDraw();
+  // Кадр: зазвичай тьмяний і нечастий; сповіщення повертає яскравість і плавність, доки його видно
+  const bool lit = uiLit(), dark = ssDark(now) || vs.ssStyle == SV_BLACK;
+  animTo(ssLum, lit ? displayBrightness : SS_MIN_BRIGHT, lit ? 0.5f : 0.2f); u8g2.setContrast((uint8_t)max((float)SS_MIN_BRIGHT, ssLum));
+  const float dt = min(0.12f, (now - ssLastFrame) / 1000.0f); ssLastFrame = now;
+  u8g2.clearBuffer(); u8g2.setDrawColor(1);
+  if (dark) saverEnd(); else if (!saverDraw(vs.ssStyle, dt)) ssLogo(dt);
+  saverInfo(now); u8g2.setDrawColor(1); u8g2.sendBuffer();
   esp_task_wdt_reset();
-  { uint32_t el = millis() - ssLastFrame; delay(el < 16 ? 16 - el : 1); }
+  // Чекаємо на наступний кадр, але кнопку чуємо одразу
+  const uint32_t step = lit || ssLum > SS_MIN_BRIGHT + 1 ? 16 : 1000 / (dark ? 4 : saverFps(vs.ssStyle));
+  extern uint32_t displayWaitUs; const uint32_t us = micros(); jankMark("screen saver"); uiUnlock();
+  for (uint32_t e; (e = millis() - now) < step && !ssAnyButton() && ssActive;) { lightsLoop(); delay(min<uint32_t>(10, step - e)); }
+  uiLock(); jankMark(nullptr); displayWaitUs += micros() - us;      // це сон, а не робота
 
   // Перевіряємо чи активність була скинута ззовні (напр. веб-запитом)
-  if (millis() - ssLastActivity < 500) {
-    ssActive = false; saverEnd();
-    u8g2.setContrast(displayBrightness);
-    u8g2.setInvert(invertColors); // відновлюємо інверсію
-#if CFG_USE_NEOPIXEL
-    strip.setBrightness(ledBrightness);
-#endif
-    return false;
-  }
-
-  return true;
+  if (ssActive && millis() - ssLastActivity < 500) { ssWake(); return false; }
+  return ssActive;
 }
 
 // ╔══════════════════════════════════════════════════════════════════════════════╗
@@ -1623,6 +1617,7 @@ void setup() {
  crashGuardBegin();
  { static const GameMode SS[3] = {MODE_MENU, MODE_GAMES, MODE_OTHER}; if (!bootSafeMode) currentMode = SS[vs.startScreen % 3]; }   // екран після запуску (Settings → System)
  ssLastActivity = millis(); // починаємо відлік після інтро
+ { extern void timerBoot(); timerBoot(); }      // вимкнули з таймером: продовжити відлік
 }
 
 // Зовнішній чип читається, але там не наша файлова система: чужих даних мовчки не стираємо
@@ -1711,8 +1706,9 @@ void applyMenuLed() {
  // Веб-команда — має пріоритет
  if(webLedMode > 0) {
   uint8_t r=(webLedColor>>16)&0xFF, g=(webLedColor>>8)&0xFF, b=webLedColor&0xFF;
-  setLed(r,g,b); return;
+  strip.setPixelColor(0, strip.Color(r, g, b)); strip.show(); return;
  }
+ if (ledOwned()) return;
  if(webLedMode == 0 && webLedColor == 0) { strip.setPixelColor(0,0); strip.show(); return; }
 
  unsigned long now = millis();
@@ -1721,9 +1717,10 @@ void applyMenuLed() {
  _lt = now;
  float s, t; uint8_t r,g,b; uint32_t c=0; uint16_t h;
 
- // userLedLocked: ефект з TOOL_LED — тільки в меню/apps, не в іграх
+ // вибраний ефект — тільки в меню й додатках, не в іграх
  bool _inGame3 = modeIsGame();
- bool _forceColor = userLedLocked && !_inGame3;
+ bool _forceColor = vs.ledFixed && !_inGame3;
+ if (_inGame3 && !vs.gameLed) { strip.setPixelColor(0, 0); strip.show(); return; }
 
  if (!_forceColor) switch(currentMode) {
   // ── Головне меню: м'який золотисто-білий дихаючий пульс ─────────────────
@@ -1842,10 +1839,13 @@ void applyMenuLed() {
    t=0.55f+0.45f*sinf(now/400.0f);
    c=strip.Color(0,(uint8_t)(20+t*60),(uint8_t)(60+t*170)); break; }
 
-  // ── Default: режим з ledColorIndex ──────────────────────────────────────
-  default: c = ledFx(ledColorIndex, now); break;
+  // ── Гра Arduboy: у справжньої приставки є кольоровий світлодіод, і чимало ігор ним грають ──
+  case MODE_ARDUBOY: { extern bool arduboyLed(uint8_t*); uint8_t g[3]; c = arduboyLed(g) ? strip.Color(g[0], g[1], g[2]) : moodColor(now); break; }
+
+  // ── Решта екранів: у кожного свій настрій (system/lights.cpp) ───────────
+  default: c = moodColor(now); break;
  }
- // userLedLocked: якщо switch по режиму не виставив колір — рендеримо ledColorIndex
+ // «Menu effect» вибрано: він світить у всіх меню, хоч би який був екран
  if (_forceColor && c == 0) c = ledFx(ledColorIndex, now);
  strip.setPixelColor(0,c); strip.show();
 }
@@ -1964,6 +1964,8 @@ void systemLoop() {
  powerLoop(); { extern void railLoop(); railLoop(); } jankMark("power");
  settingsLoop(); jankMark("saving settings");
  usbConsoleLoop();   // керування з ПК по USB
+ timerService();     // таймер іде у фоні; сигнал лягає поверх будь-чого, навіть вікна, що чекає на відповідь
+ lightsLoop();
  jankMark(nullptr);
  esp_task_wdt_reset();
 }
@@ -1978,9 +1980,8 @@ void loop() {
  systemLoop();
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
-{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); { extern void friendsService(); friendsService(); } }
+{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); { extern void friendsService(), aiNotice(); friendsService(); aiNotice(); } }
  jankMark("background apps");
- timerService();     // таймер іде у фоні і сам відкриває сигнал
  batteryService();   // історія напруги для екрана батареї
  updateChipTemp(); // оновлює кеш температури раз на 10с, без delay()
 
@@ -2000,97 +2001,81 @@ void loop() {
  if (launcherScreenOff()) { frameLimiter(); return; }   // «Screen off» зі шторки
  if (!_ssActive) {
 
+ applyMenuLed();
  switch(currentMode) {
  case MODE_MENU:
- applyMenuLed();
  launcherMainRun();
  break;
  
  case MODE_GAMES:
- applyMenuLed();
  launcherGamesRun();
  break;
  
  case MODE_SETTINGS:
- applyMenuLed();
  appSettingsRun();
  break;
  
  case MODE_OTHER:
- applyMenuLed();
  launcherAppsRun();
  break;
  
  case MODE_SNAKE:
  if (gNeedReset) { gameSnakeReset(); gNeedReset = false; }
- applyMenuLed();
  gameSnakeRun();
  break;
  
  case MODE_PONG:
  if (gNeedReset) { gamePongReset(); gNeedReset = false; }
- applyMenuLed();
  gamePongRun();
  break;
  
  case MODE_SPACE:
  if (gNeedReset) { gameSpaceReset(); gNeedReset = false; }
- applyMenuLed();
  gameSpaceRun();
  break;
  
  case MODE_ARKANOID:
  if (gNeedReset) { gameArkanoidReset(); gNeedReset = false; }
- applyMenuLed();
  gameArkanoidRun();
  break;
  
  case MODE_HOPPER:
  if (gNeedReset) { gameHopperReset(); gNeedReset = false; }
- applyMenuLed();
  gameHopperRun();
  break;
 
  case MODE_FLAPPY:
  if (gNeedReset) { gameFlappyReset(); gNeedReset = false; }
- applyMenuLed();
  gameFlappyRun();
  break;
 
- case MODE_TANKS: { extern void gameTanksReset(), gameTanksRun(); if (gNeedReset) { gameTanksReset(); gNeedReset = false; } applyMenuLed(); gameTanksRun(); break; }
+ case MODE_TANKS: { extern void gameTanksReset(), gameTanksRun(); if (gNeedReset) { gameTanksReset(); gNeedReset = false; } gameTanksRun(); break; }
  
  case MODE_CALCULATOR:
- applyMenuLed();
  appCalculatorRun();
  break;
  
  case MODE_TIMER:
- applyMenuLed();
  appTimerRun();
  break;
  
  case MODE_STOPWATCH:
- applyMenuLed();
  appStopwatchRun();
  break;
  
  case MODE_BATTERY_INFO:
- applyMenuLed();
  appBatteryRun();
  break;
  
  case MODE_FLASHLIGHT:
- applyMenuLed();
  appFlashlightRun();
  break;
  
  case MODE_INFORMATION:
- applyMenuLed();
  appAboutRun();
  break;
  
  case MODE_FILES:
- applyMenuLed();
  appFilesRun();
  break;
  
@@ -2103,40 +2088,36 @@ void loop() {
  break;
 
  case MODE_BLUETOOTH:
- applyMenuLed();
  appBluetoothRun();
  break;
 
  case MODE_ARDUBOY: { extern void appArduboyRun(); appArduboyRun(); break; }
- case MODE_AI: { extern void appAiRun(); applyMenuLed(); appAiRun(); break; }
+ case MODE_AI: { extern void appAiRun(); appAiRun(); break; }
  case MODE_RECORDER: { extern void appRecorderRun(); appRecorderRun(); break; }
- case MODE_NOTES: { extern void appNotesRun(); applyMenuLed(); appNotesRun(); break; }
- case MODE_QR: { extern void appQrRun(); applyMenuLed(); appQrRun(); break; }
+ case MODE_NOTES: { extern void appNotesRun(); appNotesRun(); break; }
+ case MODE_QR: { extern void appQrRun(); appQrRun(); break; }
 #if HAS_PSRAM
- case MODE_BLOCKS: { extern void gameBlocksReset(), gameBlocksRun(); if (gNeedReset) { gameBlocksReset(); gNeedReset = false; } applyMenuLed(); gameBlocksRun(); break; }
- case MODE_2048: { extern void game2048Reset(), game2048Run(); if (gNeedReset) { game2048Reset(); gNeedReset = false; } applyMenuLed(); game2048Run(); break; }
+ case MODE_BLOCKS: { extern void gameBlocksReset(), gameBlocksRun(); if (gNeedReset) { gameBlocksReset(); gNeedReset = false; } gameBlocksRun(); break; }
+ case MODE_2048: { extern void game2048Reset(), game2048Run(); if (gNeedReset) { game2048Reset(); gNeedReset = false; } game2048Run(); break; }
  case MODE_TOYS: { extern void appToysRun(); appToysRun(); break; }
 #endif
  case MODE_DICE: { extern void appDiceRun(); appDiceRun(); break; }
- case MODE_USBPC: { extern void appUsbPcRun(); applyMenuLed(); appUsbPcRun(); break; }
- case MODE_MUSIC: { extern void appMusicRun(); applyMenuLed(); appMusicRun(); break; }
- case MODE_TERMINAL: { extern void appTerminalRun(); applyMenuLed(); appTerminalRun(); break; }
+ case MODE_USBPC: { extern void appUsbPcRun(); appUsbPcRun(); break; }
+ case MODE_MUSIC: { extern void appMusicRun(); appMusicRun(); break; }
+ case MODE_TERMINAL: { extern void appTerminalRun(); appTerminalRun(); break; }
  case MODE_APPS: case MODE_MYGAMES: { extern void appLuaRun(); appLuaRun(); break; }
  case MODE_FRIENDS: { extern void appFriendsRun(); appFriendsRun(); break; }
  case MODE_MORSE: { extern void appMorseRun(); appMorseRun(); break; }
 
  case MODE_INTERNET:
- applyMenuLed();
  appInternetRun();
  break;
 
  case MODE_WIFI:
- applyMenuLed();
  appWifiRun();
  break;
 #if CFG_USE_TOOLS
  case MODE_TOOLS:
- applyMenuLed();
  appToolsRun();
  break;
 #endif

@@ -584,6 +584,7 @@ void usbPcService() {
 void appBluetoothRun() {
   if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }
   static BtScreen inited = BS_MENU;                       // що запустити, коли радіо буде готове
+  { const BhState s = bhState(); if (s == BH_SCANNING || s == BH_CONNECTING) mood(150, 186, 6); else if (s == BH_CONNECTED) mood(140, 170, 30); }
   if (scr != BS_MENU && !started) {
     if (!wantOn) hidStart();
     if (!wantOn) { scr = BS_MENU; return; }        // не запустилось (мало пам'яті) — назад у меню

@@ -155,7 +155,7 @@ static void selfHttp(char* arg) {
     head[hn] = 0; c.stop();
   } else strcpy(head, "connect failed");
   uiLock();
-  char* b = strstr(head, "\r\n\r\n"); *strpbrk(head, "\r\n\0") = 0; Serial.printf("%s | %u bytes, %u ms\n%s\n", head, (unsigned)n, (unsigned)(millis() - t), b ? b + 4 : "");
+  char* b = strstr(head, "\r\n\r\n"); head[strcspn(head, "\r\n")] = 0; Serial.printf("%s | %u bytes, %u ms\n%s\n", head, (unsigned)n, (unsigned)(millis() - t), b ? b + 4 : "");
 }
 #endif
 
@@ -230,7 +230,7 @@ static void run(char* s) {
   else if (!strcmp(s, "put")) { char* z = strrchr(arg, ' '); if (z) { *z++ = 0; putFile(arg, strtoul(z, nullptr, 10)); uiPauseSkip(); } }
   else if (!strcmp(s, "wifi") && !*arg) { char b[220]; netInfo(b, sizeof b); Serial.printf("%s\n%s\n", netState() == NET_CONNECTED ? netIp().c_str() : "not connected", b); }      // без назви мережі — лише стан: раніше скидало з'єднання
   else if (!strcmp(s, "wifi")) { char* p = strchr(arg, '|'); if (p) *p++ = 0; netConnect(arg, p ? p : nullptr); }
-  else if (!strcmp(s, "crash")) crashInfo();
+  else if (!strcmp(s, "crash")) { if (!strcmp(arg, "now")) abort(); if (!strcmp(arg, "hang")) { portDISABLE_INTERRUPTS(); for (;;) {} } crashInfo(); }      // crash now | hang — навмисна аварія: чи запишеться в журнал, де вона сталась
   else if (!strcmp(s, "bench")) bench();
   else if (!strcmp(s, "xfscan")) {
     uint32_t tot, first; uint32_t u = boardXfUsedSectors(&tot, &first);

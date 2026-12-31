@@ -765,6 +765,19 @@ void arduboyService() {
 #endif
 }
 
+// Поверх гри лягає будильник: вона завмирає, а потім зустрічає меню паузи
+void arduboyHold() {
+  if (running && !paused) { emuStop(); audioHold(0); saveEep(); memcpy(u8g2.getBufferPtr(), front, 1024); paused = true; }
+#if HAS_PROMICRO
+  if (chip && pmState() == PM_RUNNING) pmPause();           // де ядро паузи не вмістилось, гра йде далі
+#endif
+}
+// Кольоровий світлодіод Arduboy: гра керує ним через ШІМ (setRGBled) або просто контактами (digitalWriteRGB); світить, коли на контакті нуль
+static uint8_t ledPart(uint8_t bit, uint8_t com, uint8_t ocr) { if (!(ram[0x24] & 1 << bit)) return 0; com &= 3; return com == 2 ? 255 - ocr : com == 3 ? ocr : ram[0x25] & 1 << bit ? 0 : 255; }
+bool arduboyLed(uint8_t* c) {
+  if (!running || paused || !ram) return false;
+  c[0] = ledPart(6, ram[0x80] >> 4, ram[0x8A]); c[1] = ledPart(7, ram[0x44] >> 6, ram[0x47]); c[2] = ledPart(5, ram[0x80] >> 6, ram[0x88]); return c[0] | c[1] | c[2];
+}
 static char emuInfo[8];
 void appArduboyRun() {
   libOut = 0; if (navJustEntered()) libOpen();
@@ -809,6 +822,8 @@ bool arduboyRunning() {
 #else
 void arduboyOpen(const char*) { uiMessage("Arduboy game", "Needs GameOS Ultra", "with a Pro Micro chip", 1800); }
 void arduboyService() {}
+void arduboyHold() {}
+bool arduboyLed(uint8_t*) { return false; }
 void appArduboyRun() { navBack(); }
 bool arduboyRunning() { return false; }
 #endif

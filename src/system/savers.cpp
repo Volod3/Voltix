@@ -3,6 +3,7 @@
 #include "../voltix.h"
 #include "net.h"
 #include "savers.h"
+#include "link.h"
 #include <time.h>
 
 const char* const SAVER_NAME[SV_COUNT] = {"Logo", "Black", "Aquarium", "Rainy city", "Campfire", "Life", "Tunnel", "Clock", "All in turn"};
@@ -118,7 +119,7 @@ static void bigClock() {
     if (eve && tm.tm_hour == 23) snprintf(date, sizeof date, "New Year in %d:%02d", 59 - tm.tm_min, 59 - tm.tm_sec);
     if (first) { snprintf(date, sizeof date, "Happy New Year %d!", tm.tm_year + 1900); for (int k = 0; k < 4; k++) { const float b = T * 0.8f + k * 0.25f; const int n = (int)b * 4 + k; const float r = b - (int)b; for (int j = 0; j < 18; j++) if (r < 0.6f || (j & 1)) px((int)(10 + rnd(n) * 108 + cosf(j * 0.349f) * r * 24), (int)(6 + rnd(n + 77) * 34 + sinf(j * 0.349f) * r * 20 + r * r * 8)); } }
   } else { const uint32_t u = millis() / 1000; h = u / 3600 % 100; m = u / 60 % 60; s = u % 60; }
-  const int x = 23 + (int)roundf(sinf(T * 0.11f) * 7), y = 13 + (int)roundf(cosf(T * 0.083f) * 5); const int D[4] = {h / 10, h % 10, m / 10, m % 10};
+  const int x = 23 + (int)roundf(sinf(T * 0.11f) * 7), y = 13 + (int)roundf(cosf(T * 0.083f) * 5 - saverLow * .5f); const int D[4] = {h / 10, h % 10, m / 10, m % 10};
   for (int i = 0; i < 4; i++) digit(x + i * 19 + (i > 1 ? 8 : 0), y, D[i], 16, 28);
   if (s & 1) for (int k = 0; k < 2; k++) for (int j = 0; j < 3; j++) hline(x + 38, x + 40, y + 8 + k * 10 + j);
   u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(x + 41 - u8g2.getStrWidth(date) / 2, y + 38, date);
@@ -127,6 +128,19 @@ static void bigClock() {
 }
 
 void saverEnd() { free(mem); mem = nullptr; memFor = -1; }
+uint8_t saverFps(int style) {
+  const int st = style == SV_ALL && memFor >= 0 ? memFor : style;
+  switch (st) { case SV_BLACK: return 4; case SV_LIFE: return 10; case SV_CLOCK: return 16; case SV_CITY: case SV_AQUA: return 24; default: return 30; }
+}
+float saverLow = 0;
+void saverInfo(uint32_t now) {
+  extern bool timerText(char*, size_t); char t[14] = "", m[8] = ""; if (!timerText(t, sizeof t)) t[0] = 0; const int n = linkUnread(); if (n) snprintf(m, sizeof m, "%d", min(n, 99)); const bool any = t[0] || n; animTo(saverLow, any ? 12 : 0, 0.12f); if (!any) return;
+  u8g2.setFont(u8g2_font_5x7_tf); u8g2.setFontMode(1); const int tw = t[0] ? u8g2.getStrWidth(t) + 10 : 0, mw = n ? u8g2.getStrWidth(m) + 13 : 0, w = tw + mw + (tw && mw ? 6 : 0) + 8;
+  const float k = now / 60000.0f; int x = (int)((128 - w) * (.5f + .5f * sinf(k * 1.7f))); const int y = 65 - (int)roundf(saverLow);      // повільно пливе: пікселі не вигоряють
+  if (y > 60) return; u8g2.setDrawColor(0); u8g2.drawRBox(x, y - 1, w, 12, 3); u8g2.setDrawColor(1); u8g2.drawRFrame(x + 1, y, w - 2, 11, 3); x += 5;
+  if (t[0]) { const int f = now / 500 % 4; u8g2.drawHLine(x, y + 2, 5); u8g2.drawHLine(x, y + 8, 5); u8g2.drawPixel(x + (f & 1), y + 3); u8g2.drawLine(x, y + 3, x + 4, y + 7); u8g2.drawLine(x + 4, y + 3, x, y + 7); u8g2.drawHLine(x + 1, y + (f < 2 ? 3 : 7), 3); u8g2.drawStr(x + 8, y + 9, t); x += tw + 6; }
+  if (n) { u8g2.drawFrame(x, y + 2, 9, 7); u8g2.drawLine(x, y + 2, x + 4, y + 6); u8g2.drawLine(x + 4, y + 6, x + 8, y + 2); if (now / 600 & 1) u8g2.drawBox(x + 7, y + 1, 3, 3); u8g2.drawStr(x + 12, y + 9, m); }
+}
 
 bool saverDraw(int style, float dt) {
   static int scene = -1; static float left = 0; int st = style; float edge = 1;

@@ -69,9 +69,19 @@ static const char* lCur(int v) { static const char* n[] = {"Filled", "Outline"};
 static int gTrans() { return vs.transStyle; }
 static void sTrans(int v) { vs.transStyle = v; saveAll(); }
 static const char* lTrans(int v) { static const char* n[] = {"Slide", "Dissolve", "Off"}; return n[v]; }
-static int gSsSt() { return vs.ssStyle; }
-static void sSsSt(int v) { vs.ssStyle = v; saveAll(); }
-static const char* lSsSt(int v) { return SAVER_NAME[v]; }
+// Заставка: спершу вид — проста (логотип і зорі), сценки, годинник чи чорний екран, — потім, якщо сценки, то які саме
+static int gSvK() { return vs.ssStyle == SV_LOGO ? 0 : vs.ssStyle == SV_CLOCK ? 2 : vs.ssStyle == SV_BLACK ? 3 : 1; }
+static void sSvK(int v) { static const uint8_t S[4] = {SV_LOGO, SV_ALL, SV_CLOCK, SV_BLACK}; vs.ssStyle = S[v & 3]; saveAll(); }
+static const char* lSvK(int v) { static const char* n[] = {"Simple", "Scenes", "Clock", "Black"}; return n[v]; }
+static const uint8_t SCENE_V[6] = {SV_ALL, SV_AQUA, SV_CITY, SV_FIRE, SV_LIFE, SV_TUNNEL};
+static int gScn() { for (int i = 0; i < 6; i++) if (SCENE_V[i] == vs.ssStyle) return i; return 0; }
+static void sScn(int v) { vs.ssStyle = SCENE_V[v]; saveAll(); }
+static const char* lScn(int v) { return gSvK() == 1 ? SAVER_NAME[SCENE_V[v]] : "-"; }
+static const uint8_t DARK_V[4] = {1, 0, 2, 3};             // у налаштуваннях 0 — «за замовчуванням»: 5 хвилин
+static int gDark() { for (int i = 0; i < 4; i++) if (DARK_V[i] == vs.ssDark) return i; return 1; }
+static void sDark(int v) { vs.ssDark = DARK_V[v]; saveAll(); }
+static const char* lDark(int v) { static const char* n[] = {"1 min", "5 min", "15 min", "Never"}; return n[v]; }
+static void aSaver() { ssShow(); }
 static int gBatP() { return vs.batPercent; }
 static void sBatP(int v) { vs.batPercent = v; saveAll(); }
 
@@ -85,7 +95,10 @@ static const Item DISPLAY_ITEMS[] = {
   {"Show FPS", T_TOGGLE, gShowFps, sShowFps, 0, 1, 1, nullptr, nullptr},
   {"Animations", T_CHOICE, gAnim, sAnim, 0, 3, 1, lAnim, nullptr},
   {"Screensaver", T_CHOICE, gSleep, sSleep, 0, 5, 1, lSleep, nullptr},
-  {"Saver style", T_CHOICE, gSsSt, sSsSt, 0, SV_ALL, 1, lSsSt, nullptr},
+  {"Saver", T_CHOICE, gSvK, sSvK, 0, 3, 1, lSvK, nullptr},
+  {"Saver scene", T_CHOICE, gScn, sScn, 0, 5, 1, lScn, nullptr},
+  {"Show saver now", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aSaver},
+  {"Dark on battery", T_CHOICE, gDark, sDark, 0, 3, 1, lDark, nullptr},
   {"Transitions", T_CHOICE, gTrans, sTrans, 0, 2, 1, lTrans, nullptr},
   {"List animation", T_TOGGLE, gListA, sListA, 0, 1, 1, nullptr, nullptr},
   {"Cursor style", T_CHOICE, gCur, sCur, 0, 1, 1, lCur, nullptr},
@@ -195,16 +208,19 @@ static int gLed() { return ledEnabled; }
 static void sLed(int v) { ledEnabled = v; if (!v) setLed(0, 0, 0); saveAll(); }
 static int gLedBr() { return lvlOf(ledBrightness, 5, 255); }
 static void sLedBr(int v) { ledBrightness = (uint8_t)valOf(v, 5, 255); saveAll(); }
-static int gLedFx() { return ledColorIndex; }
-static void sLedFx(int v) { ledColorIndex = v; saveAll(); }
-static const char* lLedFx(int v) { return ledColorNames[v]; }
+static int gLedFx() { return vs.ledFixed ? ledColorIndex + 1 : 0; }      // 0 — у кожного екрана свій
+static void sLedFx(int v) { vs.ledFixed = v > 0; if (v) ledColorIndex = v - 1; saveAll(); }
+static const char* lLedFx(int v) { return v ? ledColorNames[v - 1] : "By screen"; }
+static int gCalm() { return !vs.ledCalm; }
+static void sCalm(int v) { vs.ledCalm = !v; saveAll(); if (v) light(0, LF_RAINBOW, 1500); }
 static int gD2() { return builtinLedEnabled; }
 static void sD2(int v) { builtinLedEnabled = v; extern uint8_t d2EffectGlobal; d2EffectGlobal = v ? 1 : 0; saveAll(); }
 
 static const Item LED_ITEMS[] = {
   {"RGB LED", T_TOGGLE, gLed, sLed, 0, 1, 1, nullptr, nullptr},
   {"Brightness", T_SLIDER, gLedBr, sLedBr, 1, 20, 1, lPct20, nullptr},
-  {"Menu effect", T_CHOICE, gLedFx, sLedFx, 0, 21, 1, lLedFx, nullptr},
+  {"Menu effect", T_CHOICE, gLedFx, sLedFx, 0, 22, 1, lLedFx, nullptr},
+  {"React to events", T_TOGGLE, gCalm, sCalm, 0, 1, 1, nullptr, nullptr},
 #if !defined(BOARD_ULTRA)
   {"Board LED", T_TOGGLE, gD2, sD2, 0, 1, 1, nullptr, nullptr},
 #endif

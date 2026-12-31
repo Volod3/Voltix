@@ -415,6 +415,7 @@ void appWifiEnter() {
 
 void appWifiRun() {
   if (navJustEntered()) appWifiEnter();
+  if (st == W_SCAN || netState() == NET_CONNECTING) mood(128, 176, 6); else if (netState() == NET_CONNECTED) mood(100, 140, 28);
   switch (st) {
     case W_MAIN: mainInput(); if (st == W_MAIN) drawMain(); break;
     case W_SCAN:

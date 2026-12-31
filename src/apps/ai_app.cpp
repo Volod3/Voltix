@@ -761,7 +761,13 @@ static void send(const char* t) { shownN = 0; reveal = false; stick = true; roun
   if (!(vs.tips & 1) && aiState() == AI_BUSY && !aiNeedsKey(aiBot(max(0, aiWho())).prov)) { vs.tips |= 1; settingsSave(); uiHogSay("This AI is free, so it may keep what you write. No passwords here, ok?"); }      // чесно і лише раз
 }
 void aiChatSend(const char* t) { if (currentMode != MODE_AI) navGo(MODE_AI); send(t); }                                  // питання з веб-меню
+// Відповідь прийшла, коли на екрані вже щось інше: сповіщення, A відкриває чат
+void aiNotice() {
+  extern bool webBusy(); static AiState was = AI_IDLE; const AiState s = aiState(); if (s == was) return; const bool done = was == AI_BUSY && s != AI_BUSY; was = s;
+  if (done && currentMode != MODE_AI && currentMode != MODE_TERMINAL && !aiTermBusy() && !webBusy()) { audioEvent(SND_NOTIFY); uiNotify(s == AI_ERROR ? "AI could not answer" : "AI has answered", ICON_CHAT, s == AI_ERROR ? 0xFF2000 : 0x8040FF, [] { navGo(MODE_AI); }, 3000); }
+}
 void appAiRun() {
+  if (aiState() == AI_BUSY) { const uint8_t h = millis() >> 4; mood(h, h + 60, 7); }      // думає — кольори біжать по колу
   if (navJustEntered()) { typing = editing = false; actionsDue = fromTerm; fromTerm = false; scr = CHAT; lastCount = -1; stick = true; reveal = false; pickIdx = vs.aiBot; pickPos = pickIdx; ideaL = UiList(); uiMenuClose();
 #if HAS_PSRAM
     viewing = false; if (aiAttCount() && aiState() != AI_BUSY) ask("Ask about it");      // Files → Ask AI

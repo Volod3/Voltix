@@ -195,6 +195,7 @@ static void firmware() {
 void launcherReset(); void toolsReset(); void btReset(); void settingsReset();
 
 extern uint32_t emuSteps; static uint32_t emuSteps_() { return emuSteps; }
+void timerStart(uint32_t ms);
 extern "C" {
 int emu_start(const char* dir, int rt) {
   if (running) return 0;
@@ -257,6 +258,8 @@ void emu_set(const char* what, int v) {
   else if (!strcmp(what, "showfps")) vs.showFps = v;
   else if (!strcmp(what, "oops")) uiHogSay("Ouch! I crashed in Files. I am back, sorry!");
   else if (!strcmp(what, "save")) vs.powerSave = v;
+  else if (!strcmp(what, "timer")) timerStart(v * 1000);
+  else if (!strcmp(what, "notify")) uiNotify("Danylo: where are you?", ICON_CHAT, 0x8040FF, [] { extern void navGo(GameMode); navGo(MODE_CALCULATOR); });
   else if (!strcmp(what, "pad")) vs.padMode = v;
   else if (!strcmp(what, "charge")) charge = v;
   else if (!strcmp(what, "load")) emuLoad = v;              // навантаження батареї, мА (0 — звичайне)
@@ -274,7 +277,7 @@ void emu_set(const char* what, int v) {
 int emu_state(char* out, int n) {
   uint32_t c = 0;
 #if CFG_USE_NEOPIXEL
-  c = strip.getPixelColor(0);
+  c = strip.shown;
 #endif
   return snprintf(out, n,
     "{\"led\":[%u,%u,%u],\"contrast\":%d,\"invert\":%d,\"sleep\":%d,\"tone\":%u,\"d2\":%d,\"mode\":%d,\"name\":\"%s\",\"fps\":%u,\"battery\":%d,\"ble\":%d,\"ir\":%d,\"irLast\":\"%s\",\"t\":%u}",

@@ -75,7 +75,7 @@ static void drop(Conn& c) {
 static const char* reason(int code) { switch (code) { case 101: return "Switching Protocols"; case 200: return "OK"; case 206: return "Partial Content"; case 400: return "Bad Request"; case 403: return "Forbidden"; case 404: return "Not Found"; case 409: return "Conflict"; case 413: return "Too Large"; case 416: return "Bad Range"; case 431: return "Too Large"; case 500: return "Error"; case 503: return "Busy"; case 507: return "No Space"; } return "Status"; }
 static void answer(Conn& c, int code, const char* type, long len) {
   char b[160]; snprintf(b, sizeof b, "HTTP/1.1 %d %s\r\nConnection: %s\r\n", code, reason(code), c.keep ? "keep-alive" : "close"); c.hdr = b;
-  if (type) { c.hdr += "Content-Type: "; c.hdr += type; c.hdr += "\r\n"; } if (len >= 0) { snprintf(b, sizeof b, "Content-Length: %ld\r\n", len); c.hdr += b; } c.hdr += extra; c.hdr += "\r\n"; extra = String(); c.at = 0; c.st = S_SEND; c.t = millis(); server.served++;
+  if (type) { c.hdr += "Content-Type: "; c.hdr += type; c.hdr += "\r\n"; } if (len >= 0) { snprintf(b, sizeof b, "Content-Length: %ld\r\n", len); c.hdr += b; } c.hdr += extra; c.hdr += "\r\n"; extra = String(); c.at = 0; c.st = S_SEND; server.lastMs = c.t = millis(); server.served++;
 }
 static void refuse(Conn& c, int code) { c.keep = false; cur = &c; char b[48]; snprintf(b, sizeof b, "{\"error\":\"%s\"}", reason(code)); server.send(code, "application/json", b); cur = nullptr; }
 

@@ -9,6 +9,9 @@
 #include "promicro.h"
 #include "settings.h"
 #include "net.h"
+#include "link.h"
+#include "ai.h"
+#include "downloads.h"
 #if !defined(GAMEOS_EMU)
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
@@ -81,6 +84,7 @@ void powerOff(uint32_t sec) {
 #endif
   saveSettings(); settingsFlush();
   setLed(0, 0, 0);
+  if (!sec) { extern uint32_t timerSleep(); sec = timerSleep(); }        // таймер іде далі й розбудить приставку сам
   goSleep(sec);
 }
 
@@ -110,14 +114,24 @@ void powerSaveLoop(uint32_t idleMs) {
   if (hog > 200) { if (!hogSince) hogSince = uiStamp(); } else if (hog < 195) hogSince = 0;
   if (hog < 190) { if (!calmSince) calmSince = uiStamp(); if (now - calmSince > 3000) hogArmed = true; } else calmSince = 0;
   if (vs.hogWarn && hogSince && now - hogSince > 1500 && (!hogLast || now - hogLast > (hogArmed ? 20000u : 180000u))) { hogArmed = false; hogLast = uiStamp(); uiHogShow(hog); }
+  // акумулятор сідає: попереджаємо двічі — на 15 і на 5 %
+  { static uint8_t told = 100; if (!bat || pi.percent > 20) told = 100; else if (vs.lowBatWarn && pi.percent >= 0 && now > 8000) { const uint8_t lv = pi.percent <= 5 ? 5 : 15; if (pi.percent <= lv && told > lv) { told = lv; char b[40]; snprintf(b, sizeof b, lv == 5 ? "Battery %d%%: charge me now" : "Battery %d%%", pi.percent); audioEvent(SND_NOTIFY); uiNotify(b, ICON_BATTERY, 0xFF2000); } } }
   // у спокої досить 80 МГц; торкнулись кнопки — на мить повна швидкість, щоб переходи були рівні; повна — іграм, відео, мережі
   bool heavy = modeIsGame() || arduboyRunning() || audioWavPlaying() || netRadioOn();
   static const uint8_t MHZ[3] = {80, 160, 240};
-  cpuSpeed(saving && !heavy && idleMs > 800 ? MHZ[gear] : 240);
+  // заставка малює рідко: їй теж вистачає повільного процесора, доки у фоні нічого не робиться
+  extern bool webBusy(); extern void netNap(bool);
+#if HAS_PSRAM
+  extern bool musicBack(); const bool song = musicBack();
+#else
+  const bool song = false;                                   // музика у фоні є лише на Ultra
+#endif
+  const bool nap = ssOn() && !uiLit() && !webBusy() && !audioWavPlaying() && !song && !dlCount() && aiState() != AI_BUSY && linkX.st != LX_SEND && linkX.st != LX_TAKE;
+  cpuSpeed(nap || (saving && !heavy && idleMs > 800) ? MHZ[gear] : 240); netNap(nap);
 }
 // Скільки тривала робота кадру: не вміщається у 60 к/с — додаємо швидкості, вільно з запасом — скидаємо
 void powerFrame(float ms) {
-  static float avg = 0; static uint32_t t = 0; if (!saving) { gear = 0; return; }
+  static float avg = 0; static uint32_t t = 0; if (!saving && !ssOn()) { gear = 0; return; } if (ssOn()) ms *= 0.45f;      // між кадрами заставки вдвічі-втричі більше часу
   avg += (ms - avg) * 0.15f; if (millis() - t < 400) return;
   if (avg > 12 && gear < 2) { gear++; t = millis(); } else if (gear && avg * (gear == 2 ? 1.5f : 2.0f) < 10) { gear--; t = millis(); }
 }
