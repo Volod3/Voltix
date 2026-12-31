@@ -26,8 +26,8 @@ static void radar() {                                       // нікого: п�
   const uint32_t t = millis(); const int cx = 64, cy = 27;
   for (int k = 0; k < 3; k++) { const float r = fmodf(t / 28.0f + k * 22, 66); if (r > 13) for (int a = 0; a < 40; a++) { const float an = a * .157f; const int x = cx + (int)lroundf(r * cosf(an)), y = cy + (int)lroundf(r * .55f * sinf(an)); if (y > 12 && y < 45 && (r < 45 || a & 1)) u8g2.drawPixel(x, y); } }
   console(cx - 11, cy - 8 + (int)lroundf(sinf(t / 420.0f)), HAS_PSRAM, false); u8g2.setFont(UI_FONT);
-  static const char* const A[] = {"Open Friends on the other", "It is in Apps there too", "Keep them close"}; uiCenterFit(64, 54, A[t / 3000 % 3], 126);
-  u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(63, t - askedT > 9000 && netState() == NET_CONNECTED ? "same Wi-Fi on both, or off on one" : ">: menu   B: back");
+  static const char* const A[] = {"Open Friends on the other", "Other, then Friends", "Keep them close"}; uiCenterFit(64, 54, A[t / 3000 % 3], 126);
+  u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(63, t - askedT > 9000 && netState() == NET_CONNECTED ? "same Wi-Fi, or off on one" : ">: menu   B: back");
 }
 
 // ── Список ───────────────────────────────────────────────────────────────────

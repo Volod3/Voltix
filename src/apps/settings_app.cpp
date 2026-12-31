@@ -316,7 +316,7 @@ static const char* lVer(int) { return "GameOS " VOLTIX_VERSION; }
 static void aAbout() { navGo(MODE_INFORMATION); }
 static int gStart() { return vs.startScreen; }
 static void sStart(int v) { vs.startScreen = v; saveAll(); }
-static const char* lStart(int v) { static const char* n[] = {"Main menu", "Games", "Apps"}; return n[v]; }
+static const char* lStart(int v) { static const char* n[] = {"Main menu", "Games", "Other"}; return n[v]; }
 static int gToast() { return vs.toastTime; }
 static void sToast(int v) { vs.toastTime = v; saveAll(); uiToast("Notification test"); }
 static const char* lToast(int v) { static const char* n[] = {"Short", "Normal", "Long"}; return n[v]; }
