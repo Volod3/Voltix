@@ -57,3 +57,4 @@ bool netWebReady();                 // веб-сервер слухає
 String netWebUrl();                 // найзручніша адреса для показу
 bool netTimeValid();                // NTP вже синхронізував годинник
 const char* netEncName(uint8_t enc);
+void netInfo(char* b, size_t n);    // стан підключення рядком — команда wifi

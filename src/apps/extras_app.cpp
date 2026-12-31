@@ -40,7 +40,7 @@ static int drawWrapped(const char* s, int x, int y0, int w, int lh, int top, int
 }
 
 static void noteItem(int i, int y, bool sel, void*) {
-  u8g2.drawXBM(4, y, 16, 16, ICON_TEXT);
+  uiIconLive(4, y, ICON_TEXT, sel);
   char n[FS_NAME]; strlcpy(n, nNames[i], sizeof n); char* d = strstr(n, ".txt"); if (d) *d = 0;
   u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, n, 94, sel);
 }
@@ -81,7 +81,7 @@ void appNotesRun() {
     u8g2.sendBuffer();
     return;
   }
-  notesL.count = nNotes; notesL.top = 12; notesL.rowH = 17; notesL.visible = 3;
+  notesL.count = nNotes; notesL.top = 13; notesL.rowH = 17; notesL.visible = 3;
   uiListInput(notesL);
   bool fired = false; float h = nNotes ? uiHold(BTN_A, 800, fired) : 0;
   if (h > 0.25f) uiHoldShow(h, "Hold A: Delete");

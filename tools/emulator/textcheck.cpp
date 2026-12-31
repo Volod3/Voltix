@@ -42,6 +42,16 @@ template <class F> static u8g2_uint_t traced(int x, int y, const char* s, F draw
 u8g2_uint_t VoltixDisplay::drawStr(int x, int y, const char* s) { return traced(x, y, s, [&] { return U8G2::drawStr(x, y, s); }); }
 u8g2_uint_t VoltixDisplay::drawUTF8(int x, int y, const char* s) { return traced(x, y, s, [&] { return U8G2::drawUTF8(x, y, s); }); }
 
+// Список стоїть: сусідні рядки не мають торкатися бульбашки, а вміст вибраного — її країв
+void rowCheck(int cy, int h, int right, int top, int bottom) {
+  if (!on() || u8g2.inTransition()) return;
+  const uint8_t* b = u8g2.getBufferPtr(); std::string at = std::string(modeName(currentMode)) + ": ";
+  int px = 0; auto ink = [&](int y, int x1) { int n = 0; if (y >= top && y < bottom && y < 64) for (int x = 1; x < x1; x++) if (b[(y >> 3) * 128 + x] >> (y & 7) & 1) { n++; px = x; } return n; };
+  if (ink(cy - 1, right - 1)) now.insert(at + "рядок згори впритул до бульбашки y=" + std::to_string(cy) + " x=" + std::to_string(px));
+  if (cy > 0 && cy - 1 < top) { int n = 0; for (int x = 1; x < right - 1; x++) n += b[((cy - 1) >> 3) * 128 + x] >> ((cy - 1) & 7) & 1; if (n > 20) now.insert(at + "бульбашка впритул до лінії над нею y=" + std::to_string(cy)); }
+  if (ink(cy + h, right - 1)) now.insert(at + "рядок знизу впритул до бульбашки y=" + std::to_string(cy) + " x=" + std::to_string(px));
+  if (h >= 16 && (ink(cy, right - 1) || ink(cy + h - 1, right - 1))) now.insert(at + "вміст вибраного рядка на краю бульбашки y=" + std::to_string(cy) + " x=" + std::to_string(px));
+}
 void textCheckReset() { inks.clear(); now.clear(); }   // після сповіщень
 void textCheckFrame() {                            // з sendBuffer(): кадр готовий
   if (!on()) return;

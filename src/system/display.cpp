@@ -25,6 +25,7 @@ static bool sendSpan(uint8_t page, uint8_t x0, uint8_t x1, const uint8_t* d) {
 
 uint16_t displayLate[8][2]; uint8_t displayLateN = 0;     // кадри, що дісталися екрана пізніше ніж за 45 мс: коли, скільки (команда jank)
 static volatile uint32_t txAt = 0;
+uint32_t displayShown = 0, displayLost = 0;              // скільки кадрів дійшло до екрана і скільки замінив новіший, не дочекавшись черги (pm stat)
 static void displayTask(void*) {
   uint8_t bad = 0;
   for (;;) {
@@ -46,7 +47,7 @@ static void displayTask(void*) {
         x = last + 1;
       }
     }
-    if (!fail) { bad = 0; const uint32_t late = millis() - at; if (late > 45) { displayLate[displayLateN & 7][0] = (uint16_t)min(65535u, (unsigned)(at / 10)); displayLate[displayLateN & 7][1] = (uint16_t)min(65535u, (unsigned)late); displayLateN = displayLateN == 255 ? 8 : displayLateN + 1; } continue; }
+    if (!fail) { bad = 0; displayShown++; const uint32_t late = millis() - at; if (late > 45) { displayLate[displayLateN & 7][0] = (uint16_t)min(65535u, (unsigned)(at / 10)); displayLate[displayLateN & 7][1] = (uint16_t)min(65535u, (unsigned)late); displayLateN = displayLateN == 255 ? 8 : displayLateN + 1; } continue; }
     // збій шини (поганий контакт, просідання): повторюємо кадр цілком, після кількох поспіль — заново запускаємо екран
     if (txErrs) (*txErrs)++;
     txForce = true;
@@ -64,7 +65,7 @@ void VoltixDisplay::push(const uint8_t* frame, bool force) {
   if (txPending && !arduboyRunning()) { uint32_t t = micros(); while (txPending && micros() - t < 20000) xSemaphoreTake(txFree, pdMS_TO_TICKS(5)); displayWaitUs += micros() - t; }
   xSemaphoreTake(txLock, portMAX_DELAY);
   if (inv) for (int i = 0; i < 1024; i += 4) *(uint32_t*)(txNext + i) = ~*(const uint32_t*)(frame + i); else memcpy(txNext, frame, 1024);
-  if (force) txForce = true; if (!txPending) txAt = millis(); txPending = true;
+  if (force) txForce = true; if (!txPending) txAt = millis(); else displayLost++; txPending = true;
   xSemaphoreGive(txLock);
   xTaskNotifyGive(txTask);
 }

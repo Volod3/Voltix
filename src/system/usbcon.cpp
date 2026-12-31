@@ -16,6 +16,7 @@
 #include "shell.h"
 #include "pcterm.h"
 #include "net.h"
+#include "inet.h"
 #include <WiFi.h>
 #include "blehost.h"
 
@@ -31,9 +32,9 @@ static float frameMaxMs = 0, frameSumMs = 0; static uint32_t frameN = 0, slowN =
 // Викликає loop(): скільки триває корисна робота кадру (без очікування)
 void usbFrameStat(float ms) { frameSumMs += ms; frameN++; if (ms > frameMaxMs) frameMaxMs = ms; if (ms > 25) slowN++; }
 
-// Самописець пригальмовувань: що саме затримало кадр довше ніж на 30 мс (команда jank)
+// Самописець пригальмовувань: що саме затримало кадр довше ніж на 30 мс (команда jank); в іграх Arduboy екран чекає на кадр від чипа, там межа вища
 static struct { uint32_t at; uint16_t ms; uint8_t mode; const char* what; } jk[32]; static uint32_t jkN = 0, jkT = 0;
-void jankMark(const char* what) { uint32_t n = micros(); if (what && jkT && n - jkT > (*what == 'w' ? 50000 : 30000)) jk[jkN++ % 32] = {millis(), (uint16_t)min(65535u, (unsigned)((n - jkT) / 1000)), (uint8_t)currentMode, what}; jkT = n; }
+void jankMark(const char* what) { uint32_t n = micros(); if (what && jkT && n - jkT > (*what == 'w' ? 50000 : currentMode == MODE_ARDUBOY ? 60000 : 30000)) jk[jkN++ % 32] = {millis(), (uint16_t)min(65535u, (unsigned)((n - jkT) / 1000)), (uint8_t)currentMode, what}; jkT = n; }
 void jankIntro(uint32_t ms, uint32_t at) { jk[jkN++ % 32] = {at, (uint16_t)ms, (uint8_t)currentMode, "intro"}; }
 // Чи справді пін буззера пищить: грає тон і рахує фронти на самому піні. buz [вихід 0..2] [номер EXP 1..5]
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
@@ -183,6 +184,9 @@ static void run(char* s) {
     char* ms = strchr(arg, ' '); if (ms) *ms++ = 0;
     int p = keyPin(arg); if (p >= 0) keyRemote(p, true, ms ? atoi(ms) : 60); else Serial.println("key?");
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+  } else if (!strcmp(s, "net")) {                        // net — останні запити по кроках; net <адреса> — завантажити й показати кроки
+    if (*arg) { if (!inetFetch(arg, strstr(arg, ".hex") ? IJ_SHOP : IJ_WEB)) { Serial.println("busy"); return; } const InetJob j = strstr(arg, ".hex") ? IJ_SHOP : IJ_WEB; uiUnlock(); while (inetStatus(j) == IS_BUSY) delay(20); uiLock(); Serial.printf("%s%u bytes\n", inetStatus(j) == IS_OK ? "ok, " : (String(inetError(j)) + ", ").c_str(), (unsigned)inetBodyLen(j)); inetFree(j); }
+    char b[40]; for (int i = 11; i >= 0; i--) if (const NetRec* r = netRec(i)) Serial.printf("%5us ago  %-28s %4d  dns %u, link %u%s, all %u ms, %u B%s%s\n", (unsigned)((millis() - r->at) / 1000), r->host, r->code, r->dns, r->link, r->warm ? " (kept)" : "", r->all, (unsigned)r->bytes, r->code == 200 ? "" : "  ", r->code == 200 ? "" : netWhy(r->code, b, sizeof b));
   } else if (!strcmp(s, "http")) { selfHttp(arg);
 #endif
   } else if (!strcmp(s, "ap")) { if (atoi(arg)) netApStart(); else netApStop();
@@ -194,7 +198,7 @@ static void run(char* s) {
     for (int i = 0; i < (int)r.length(); i += 200) { for (uint32_t t = millis(); Serial.availableForWrite() < 220 && millis() - t < 200;) delay(1); Serial.print(r.substring(i, i + 200)); }
     if (!r.endsWith("\n")) Serial.println();
   }
-  else if (!strcmp(s, "home")) { extern void launcherReset(), toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }
+  else if (!strcmp(s, "home")) { extern void goHome(); goHome(); }
   else if (!strcmp(s, "mem")) mem();
   else if (!strcmp(s, "buz")) buzTest(arg);
   else if (!strcmp(s, "jank")) jankShow();
@@ -207,7 +211,7 @@ static void run(char* s) {
   else if (!strcmp(s, "mkdir")) { Serial.println(LittleFS.mkdir(arg) ? "ok" : "failed"); fsInvalidate(); }
   else if (!strcmp(s, "get")) getFile(arg);
   else if (!strcmp(s, "put")) { char* z = strrchr(arg, ' '); if (z) { *z++ = 0; putFile(arg, strtoul(z, nullptr, 10)); uiPauseSkip(); } }
-  else if (!strcmp(s, "wifi") && !*arg) Serial.printf("%s\n", netState() == NET_CONNECTED ? netIp().c_str() : "not connected");      // без назви мережі — лише стан: раніше скидало з'єднання
+  else if (!strcmp(s, "wifi") && !*arg) { char b[220]; netInfo(b, sizeof b); Serial.printf("%s\n%s\n", netState() == NET_CONNECTED ? netIp().c_str() : "not connected", b); }      // без назви мережі — лише стан: раніше скидало з'єднання
   else if (!strcmp(s, "wifi")) { char* p = strchr(arg, '|'); if (p) *p++ = 0; netConnect(arg, p ? p : nullptr); }
   else if (!strcmp(s, "crash")) crashInfo();
   else if (!strcmp(s, "bench")) bench();

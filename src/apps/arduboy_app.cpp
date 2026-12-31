@@ -12,6 +12,8 @@
 #include "../voltix.h"
 #include "../system/board.h"
 #include "../system/promicro.h"
+#include "../system/pics.h"
+#include "../system/downloads.h"
 #if HAS_ARDUBOY
 #pragma GCC optimize("O2")             // гарячий цикл інтерпретатора — найшвидший код
 // У IRAM лежить лише runCycles (зібраний з -Os, ~7 КБ) — без промахів кешу флешу. Якщо лінкер скаже
@@ -93,40 +95,55 @@ static void timersSync() {
 }
 INL void tick(uint32_t n) { cyc += n; if (cyc >= nextEv) timersSync(); }
 
-// Кнопки опитуються раз на відрізок (~2 мс), а не при кожному читанні PINx
+// Кнопки опитуються раз на відрізок (~2 мс), а не при кожному читанні PINx.
+// Перші 0.4 с гра бачить затиснутий ВПРАВО: бібліотека Arduboy2 тоді пропускає напис ARDUBOY, а гра починається на ~2 с раніше
+static volatile uint32_t cycTot = 0; static uint32_t bootAt = 0;      // усього виконано тактів AVR; коли скинуто процесор
 static bool bB, bA, bU, bR, bL, bD;
-static void readButtons() { bB = keyRawDown(BTN_B); bA = keyRawDown(BTN_A); bU = keyRawDown(BTN_UP); bR = keyRawDown(BTN_RIGHT); bL = keyRawDown(BTN_LEFT); bD = keyRawDown(BTN_DOWN); }
+static void readButtons() { bB = keyRawDown(BTN_B); bA = keyRawDown(BTN_A); bU = keyRawDown(BTN_UP); bR = keyRawDown(BTN_RIGHT) || (!vs.abLogo && cycTot - bootAt < 6400000u); bL = keyRawDown(BTN_LEFT); bD = keyRawDown(BTN_DOWN); }
 
 
-static uint8_t oMode = 0;
+static uint8_t oMode = 0;               // 0 — рядками, 1 — стовпцями (Starduino), 2 — сторінками
+static bool oSeg = false, oCom = false; // віддзеркалення екрана: команди A0 і C0
+static int oDirty = 0;                  // байтів намальовано після останнього готового кадру
+static bool oPaged = false; static uint8_t oPages = 0;      // гра сама вказує сторінки командами B0..B7 (ZooEscape — знизу вгору): кадр готовий, коли намальовано всі вісім
+static void frameDone() {
+  if (oSeg || oCom) for (int i = 0; i < 1024; i++) { uint8_t v = vram[oCom ? (7 - (i >> 7)) * 128 + (i & 127) : i]; if (oCom) v = (v * 0x0202020202ULL & 0x010884422010ULL) % 1023; front[oSeg ? (i & ~127) | (127 - (i & 127)) : i] = v; }
+  else memcpy(front, vram, 1024);
+  frameSeq++; oDirty = 0; oPaged = false; oPages = 0;
+}
 static void oledByte(uint8_t b) {
   bool data = ram[0x2B] & 0x10;          // PD4 = D/C
   if (!data) {
     if (oCmdArgs) {
       oCmdArgs--;
       if (oCmd == 0x21) { if (oCmdArgs == 1) oC0 = b & 127; else { oC1 = b & 127; oCol = oC0; } }
-      else if (oCmd == 0x22) { if (oCmdArgs == 1) oP0 = b & 7; else { oP1 = b & 7; oPage = oP0; } }
+      else if (oCmd == 0x22) { if (oCmdArgs == 1) { if (oDirty && (b & 7) < oP0) frameDone(); oP0 = b & 7; } else { oP1 = b & 7; oPage = oP0; } }      // порти з Gamebuino малюють вікно 84×48 посторінково: знову перша сторінка — кадр готовий
       else if (oCmd == 0x81) pendingContrast = b;
       else if (oCmd == 0x20) { oMode = b & 3; }
       return;
     }
     oCmd = b;
-    if (oMode == 2) {                         // page-режим: B0..B7 — сторінка, 00..0F/10..1F — колонка
-      if ((b & 0xF8) == 0xB0) { oPage = b & 7; return; }
-      if (b < 0x10) { oCol = (oCol & 0x70) | b; return; }
-      if (b < 0x20) { oCol = (oCol & 0x0F) | ((b & 7) << 4); return; }
-    }
+    if ((b & 0xF8) == 0xB0) { oPage = b & 7; oPaged = true; return; }      // B0..B7 — сторінка, 00..0F/10..1F — колонка: за описом це для page-режиму, але справжній екран слухається завжди
+    if (b < 0x10) { oCol = (oCol & 0x70) | b; return; }
+    if (b < 0x20) { oCol = (oCol & 0x0F) | ((b & 7) << 4); return; }
     switch (b) {
       case 0x21: case 0x22: oCmdArgs = 2; break;
       case 0x81: case 0xD5: case 0xA8: case 0xD3: case 0x8D: case 0xD9: case 0xDB: case 0x20: case 0xDA: oCmdArgs = 1; break;
       case 0xA6: case 0xA7: pendingInvert = b; break;
+      case 0xA0: case 0xA1: oSeg = b == 0xA0; break;
+      case 0xC0: case 0xC8: oCom = b == 0xC0; break;
       default: break;
     }
     return;
   }
-  vram[oPage * 128 + oCol] = b;
-  if (oMode == 2) { if (++oCol > 127) oCol = 127; if (oPage == 7 && oCol == 127) { memcpy(front, vram, 1024); frameSeq++; } return; }
-  if (++oCol > oC1) { oCol = oC0; if (++oPage > oP1) { oPage = oP0; memcpy(front, vram, 1024); frameSeq++; } }
+  vram[oPage * 128 + oCol] = b; oDirty++;
+  if (oMode == 2) { if (++oCol > 127) oCol = 127; if (oPage == 7 && oCol == 127) frameDone(); return; }
+  if (oMode == 1) { if (++oPage > oP1) { oPage = oP0; if (++oCol > oC1) { oCol = oC0; frameDone(); } } return; }
+  if (++oCol > oC1) {
+    oCol = oC0; oPages |= 1 << oPage; const bool all = oPages == 0xFF;
+    if (++oPage > oP1) { oPage = oP0; if (!oPaged) { frameDone(); return; } }
+    if (oPaged && all) frameDone();
+  }
 }
 
 static uint8_t ioRead(uint16_t a) {
@@ -212,18 +229,18 @@ static bool loadHex(const char* path) {
   File f = LittleFS.open(path, "r");
   if (!f) return false;
   memset(flash, 0xFF, 32768);
-  bool any = false;
-  char line[80];
-  while (f.available()) {
-    int n = 0;
-    while (f.available()) { int c = f.read(); if (c < 0 || c == '\n') break; if (n < (int)sizeof line - 1 && c != '\r') line[n++] = c; }
-    line[n] = 0;
-    if (line[0] != ':' || n < 11) continue;
+  bool any = false, end = false;
+  static char buf[1024]; char line[80]; int n = 0, have;
+  while (!end && (have = f.read((uint8_t*)buf, sizeof buf)) > 0) for (int k = 0; k < have && !end; k++) {
+    const char c = buf[k];
+    if (c != '\n') { if (n < (int)sizeof line - 1 && c != '\r') line[n++] = c; continue; }
+    line[n] = 0; const int len0 = n; n = 0;
+    if (line[0] != ':' || len0 < 11) continue;
     auto byteAt = [&](int i) { return (uint8_t)(hx(line[1 + i * 2]) * 16 + hx(line[2 + i * 2])); };
-    uint8_t len = byteAt(0), type = byteAt(3);
-    uint16_t addr = (byteAt(1) << 8) | byteAt(2);
+    const uint8_t len = byteAt(0), type = byteAt(3); const uint16_t addr = (byteAt(1) << 8) | byteAt(2);
+    if (len0 < 11 + len * 2) continue;                       // обірваний рядок
     if (type == 0) { for (int i = 0; i < len; i++) if (addr + i < 32768) flash[addr + i] = byteAt(4 + i); any = true; }
-    else if (type == 1) break;
+    else if (type == 1) end = true;
   }
   f.close();
   if (any) predecode();
@@ -231,12 +248,12 @@ static bool loadHex(const char* path) {
 }
 
 static void cpuReset() {
-  oMode = 0;
+  oMode = 0; oSeg = oCom = false; oDirty = 0; oPaged = false; oPages = 0;
   memset(ram, 0, RAMSZ);
   pc = 0; sp = RAMSZ - 1; sreg = 0; cyc = 0; tsync = 0; nextEv = 0xFFFFFFFFu;
   t0acc = t1acc = t3acc = 0; t0per = t1per = t3per = 0;
   oCol = oPage = 0; oC0 = 0; oC1 = 127; oP0 = 0; oP1 = 7; oCmdArgs = 0;
-  toggles = 0; lastPortC = 0; irqPending = false;
+  toggles = 0; lastPortC = 0; irqPending = false; bootAt = cycTot;
 }
 
 // ═══════════════════════════ Застосунок ═════════════════════════════════════
@@ -248,12 +265,12 @@ static void cpuReset() {
 struct GameFile { char name[FS_NAME]; bool save; };           // save — поруч лежить збереження (.eep)
 static GameFile* files = nullptr; static int nFiles = 0;
 static UiList listL;
-static bool running = false, paused = false;
+static bool running = false, paused = false; static volatile bool emuLive = false;      // emuLive — гра вже щось намалювала
 static char gamePath[FS_PATH], eepPath[FS_PATH], pendingPath[FS_PATH] = "";
-static bool chip = false; static uint32_t chipT = 0, chipFrameT = 0; static float chipBar = 0;   // гра на справжньому Pro Micro
+static bool chip = false, chipLive = false; static uint32_t chipT = 0, chipFrameT = 0; static float chipBar = 0;   // гра на справжньому Pro Micro; chipLive — її перший кадр уже на екрані
 static uint32_t lastT = 0, abHold = 0, sndT = 0;
 static bool renaming = false; static char newName[FS_NAME];
-void shopOpen(); void shopClose(); bool shopRun(); const char* shopPlay(); static bool shopping = false;      // shop_app.cpp — ігри з інтернету
+void shopOpen(); void shopClose(); bool shopRun(); bool shopSample(char* out, size_t n); const char* shopPlay(); static bool shopping = false;      // shop_app.cpp — ігри з інтернету
 
 static void scanFiles() {
   nFiles = 0;
@@ -278,6 +295,12 @@ static void freeAll() {
   running = false; audioHold(0);
 }
 
+// Картинка гри (pics.h) — на екрані запуску: проявляється, поки гра пишеться в чип, а потім розчиняється в першому справжньому кадрі
+static uint8_t* cover = nullptr; static bool hasCover = false;
+static void baseName(char* o, size_t n) { const char* b = strrchr(gamePath, '/'); strlcpy(o, b ? b + 1 : gamePath, n); char* d = strrchr(o, '.'); if (d) *d = 0; }
+static void coverLoad() { if (!cover) cover = (uint8_t*)bigAlloc(1024); hasCover = cover && picGet(picFind(gamePath), 0, cover); }
+static bool blankFrame(const uint8_t* f) { const uint32_t* w = (const uint32_t*)f; for (int i = 0; i < 256; i++) if (w[i]) return false; return true; }
+
 static bool startEmu() {
   if (!flash) flash = (uint8_t*)malloc(32768);
   if (!ram) ram = (uint8_t*)malloc(RAMSZ);
@@ -289,8 +312,8 @@ static bool startEmu() {
   File e = LittleFS.open(eepPath, "r"); if (e) { e.read(eep, 1024); e.close(); }
   cpuReset();
   memset(vram, 0, 1024); memset(front, 0, 1024); frameSeq = shownSeq = 0;
-  running = true; paused = false; sndT = millis(); eepDirty = false;
-  u8g2.clearBuffer(); u8g2.sendBuffer();
+  running = true; paused = false; sndT = millis(); eepDirty = false; emuLive = false;
+  coverLoad(); u8g2.clearBuffer(); if (hasCover) memcpy(u8g2.getBufferPtr(), cover, 1024); u8g2.sendBuffer();      // екран не чорніє: картинка чекає на перший кадр гри
   emuStart();
   return true;
 }
@@ -298,7 +321,10 @@ static bool startEmu() {
 static void startPath(const char* p) {
   if (p != gamePath) strlcpy(gamePath, p, sizeof gamePath);
 #if HAS_PROMICRO
-  if (vs.padMode == 0) { chip = true; chipT = millis(); chipFrameT = 0; chipBar = 0; abHold = 0; pmStart(gamePath); u8g2.startTransition(1); return; }
+  if (vs.padMode == 0) {
+    chipLive = pmHolds(gamePath); if (!chipLive) coverLoad();        // гра спала — одразу її останній кадр, без екрана запуску
+    chip = true; chipT = millis(); chipFrameT = 0; chipBar = 0; abHold = 0; pmStart(gamePath); u8g2.startTransition(hasCover && !chipLive ? 0 : 1); return;
+  }
 #endif
   startEmu();
 }
@@ -391,7 +417,7 @@ INL uint8_t subF(uint8_t& s, uint8_t a, uint8_t b, uint8_t c, bool keepZ) {
 }
 INL void logicF(uint8_t& s, uint8_t r) { uint8_t n = r >> 7; s = (s & 0xE1) | ((r == 0) << 1) | (n << 2) | (n << 4); }
 
-static volatile uint32_t cycTot = 0, ioCnt = 0, ioRate = 0; static uint32_t sndC = 0;   // усього виконано тактів AVR; звернень до портів (діагностика)
+static volatile uint32_t ioCnt = 0, ioRate = 0; static uint32_t sndC = 0;   // звернень до портів (діагностика)
 // Повільний шлях портів — поза runCycles (економить IRAM): зберігає стан, викликає ioRead/ioWrite
 static __attribute__((noinline)) uint8_t ioRdS(uint16_t a, uint16_t lpc, uint16_t lsp, uint8_t lsr, uint32_t lc) { ioCnt++; pc = lpc; sp = lsp; sreg = lsr; cyc = lc; return ioRead(a); }
 static __attribute__((noinline)) void ioWrS(uint16_t a, uint8_t v, uint16_t lpc, uint16_t lsp, uint8_t lsr, uint32_t lc) { ioCnt++; pc = lpc; sp = lsp; sreg = lsr; cyc = lc; ioWrite(a, v); }
@@ -580,8 +606,9 @@ static void dispLoop(void*) {
     if (!dispOn) { dispBusy = false; vTaskDelay(5); continue; }
     if (pendingContrast >= 0) { u8g2.setContrast(pendingContrast); pendingContrast = -1; }
     if (pendingInvert >= 0) { u8g2.setInvert((pendingInvert == 0xA7) != invertColors); pendingInvert = -1; }
-    if (frameSeq != shownSeq) {
-      shownSeq = frameSeq; memcpy(snap, front, 1024);
+    if (frameSeq != shownSeq && !emuLive && blankFrame(front) && cycTot - bootAt < 48000000u) { shownSeq = frameSeq; vTaskDelay(2); }
+    else if (frameSeq != shownSeq) {
+      emuLive = true; shownSeq = frameSeq; memcpy(snap, front, 1024);
       uint32_t t0 = micros(); u8g2.sendFrameFast(snap); us += micros() - t0; cnt++;
     } else { dispBusy = false; vTaskDelay(2); }
     if (millis() - t >= 1000) { dispFps = cnt; dispMsX10 = cnt ? us / cnt / 100 : 0; cnt = 0; us = 0; t = millis(); }
@@ -619,7 +646,8 @@ static void runFrame() {
 #if defined(GAMEOS_EMU)
   if (pendingContrast >= 0) { u8g2.setContrast(pendingContrast); pendingContrast = -1; }
   if (pendingInvert >= 0) { u8g2.setInvert((pendingInvert == 0xA7) != invertColors); pendingInvert = -1; }
-  if (frameSeq != shownSeq) { shownSeq = frameSeq; memcpy(u8g2.getBufferPtr(), front, 1024); u8g2.sendBuffer(); }
+  if (frameSeq != shownSeq && !emuLive && blankFrame(front) && cycTot - bootAt < 48000000u) shownSeq = frameSeq;
+  else if (frameSeq != shownSeq) { emuLive = true; shownSeq = frameSeq; memcpy(u8g2.getBufferPtr(), front, 1024); u8g2.sendBuffer(); }
 #endif
   uint32_t now = millis();
   // звук: частота = перемикання піна / 2 за проміжок
@@ -635,12 +663,26 @@ static void runFrame() {
 
 #if HAS_PROMICRO
 uint8_t keyRemoteMask();                                  // ui.cpp: кнопки з веба, Bluetooth і USB
-static void baseName(char* o, size_t n) { const char* b = strrchr(gamePath, '/'); strlcpy(o, b ? b + 1 : gamePath, n); char* d = strrchr(o, '.'); if (d) *d = 0; }
 
-// Гра «перетікає» з картриджа в чип: біти біжать доріжкою, чип заповнюється
-static void drawFlashing() {
-  uint32_t t = millis(); float p = pmProgress(); animTo(chipBar, p, 0.25f);
-  char n[FS_NAME]; baseName(n, sizeof n);
+// Картинка проявляється зліва направо: попереду межі — тьмяна сітка, на межі — розсип точок і промінь
+static void drawCover(float p) {
+  static const uint8_t B[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5}; uint8_t* b = u8g2.getBufferPtr(); const float edge = p * 152 - 12;
+  for (int x = 0; x < 128; x++) {
+    const int lv = 5 + (int)(11 * constrain((edge - x) / 20.0f + 0.5f, 0.0f, 1.0f)); uint8_t m = 0; for (int y = 0; y < 4; y++) if (B[y * 4 + (x & 3)] < lv) m |= 0x11 << y;
+    for (int g = 0; g < 8; g++) b[g * 128 + x] = cover[g * 128 + x] & m;
+  }
+  const int x = (int)edge; if (p < 0.995f && x >= 0 && x < 128) { u8g2.drawVLine(x, 0, 64); for (int k = 0; k < 7; k++) { const uint32_t r = (millis() / 45 + k * 37) * 2654435761u; u8g2.drawPixel(x + 1 + (r >> 8) % 9, (r >> 16) & 63); } }
+}
+// Гра «перетікає» в чип: з картинкою — проявляється вона, без неї біти біжать доріжкою від картриджа до чипа
+static void drawFlashing(bool starting) {
+  uint32_t t = millis(); float p = starting ? 1 : pmProgress(); animTo(chipBar, p, 0.25f); if (p >= 1 && chipBar > 0.985f) chipBar = 1;
+  char n[FS_NAME]; baseName(n, sizeof n); const char* phase = starting ? "Starting" : pmPhase();
+  if (hasCover) {
+    static float strip = 0; if (t - chipT < 60) strip = 0; animTo(strip, starting && chipBar > 0.9f ? 0 : 1, 0.2f); drawCover(chipBar);
+    const int y = 64 - (int)(strip * 12 + 0.5f); if (y > 63) return;                                                                          // смужка знизу ховається, коли гру записано
+    u8g2.setDrawColor(0); u8g2.drawBox(0, y, 128, 64 - y); u8g2.setDrawColor(1); u8g2.drawHLine(0, y, (int)(chipBar * 128)); u8g2.drawHLine(0, y + 1, (int)(chipBar * 128));
+    u8g2.setFont(u8g2_font_4x6_tf); char b[8]; snprintf(b, sizeof b, "%d%%", (int)(chipBar * 100)); u8g2.drawStr(2, y + 9, phase); u8g2.drawStr(126 - u8g2.getStrWidth(b), y + 9, b); return;
+  }
   uiHeader(n);
   u8g2.drawRFrame(12, 18, 24, 22, 3); u8g2.drawBox(16, 21, 16, 9); u8g2.setDrawColor(0); u8g2.drawDisc(24, 25, 2); u8g2.setDrawColor(1);      // картридж
   for (int k = 0; k < 5; k++) u8g2.drawVLine(16 + k * 4, 33, 5);
@@ -648,7 +690,7 @@ static void drawFlashing() {
   int h = (int)(chipBar * 22); if (h > 0) u8g2.drawBox(92, 40 - h, 20, h);
   if (h > 1 && h < 22) for (int x = 0; x < 20; x++) if (sinf(x * 0.7f + t / 90.0f) > 0.2f) u8g2.drawPixel(92 + x, 39 - h);                    // хвиля на поверхні
   for (int k = 0; k < 7; k++) { int x = 40 + ((k * 7 + t / 22) % 46); u8g2.drawBox(x, 24 + ((k * 5) % 11), 2, 2); }
-  u8g2.setFont(UI_FONT); uiCenterStr(54, pmPhase());
+  u8g2.setFont(UI_FONT); uiCenterStr(54, phase);
   uiBar(24, 58, 80, 5, chipBar);
 }
 
@@ -664,13 +706,18 @@ static void runChip() {
   PmState st = pmState();
   if (st == PM_BUSY) {
     if (keyPressed(BTN_B)) { pmStop(); audioEvent(SND_BACK); uiToast("Cancelled"); }
-    u8g2.clearBuffer(); u8g2.setFontMode(1); drawFlashing(); u8g2.sendBuffer();
+    u8g2.clearBuffer(); u8g2.setFontMode(1); drawFlashing(false); u8g2.sendBuffer();
     return;
   }
   if (st == PM_RUNNING) {
-    if (!chipFrameT) { chipFrameT = millis(); abHold = 0; memset(chipFb, 0, sizeof chipFb); uiToast(pmCanPause() ? "Hold A+B: pause" : "Hold A+B: exit", nullptr, 1800); keyConsumeAll(); }
+    static uint8_t told = 0;                              // підказку показуємо лише двічі від увімкнення: далі вона тільки заважає
+    if (!chipFrameT) { chipFrameT = millis(); abHold = 0; keyConsumeAll(); if (!chipLive) memset(chipFb, 0, sizeof chipFb); }
     pmMirrorKeys(keyRemoteMask());
-    if (pmWaitFrame(chipFb, 30)) chipFrameT = millis();
+    if (!chipLive) {                                      // перші кадри гри порожні: чекаємо на справжній і розчиняємось у ньому
+      if ((pmWaitFrame(chipFb, 8) && !blankFrame(chipFb)) || millis() - chipFrameT > 4000) {
+        chipLive = true; chipFrameT = millis(); u8g2.startTransition(0, 300); if (told < 2) { told++; uiToast(pmCanPause() ? "Hold A+B: pause" : "Hold A+B: exit", nullptr, 1500); }
+      } else { u8g2.clearBuffer(); u8g2.setFontMode(1); drawFlashing(true); u8g2.sendBuffer(); return; }
+    } else if (pmWaitFrame(chipFb, 30)) chipFrameT = millis();
     memcpy(u8g2.getBufferPtr(), chipFb, 1024);
     if (millis() - chipFrameT > 3000) {                   // чип мовчить: не гра або щось із шиною
       u8g2.clearBuffer(); uiHeader("Arduboy");
@@ -704,7 +751,7 @@ static void runChip() {
       case 0: case -2: chipWake = true; uiMenuClose(); break;
       case 1: uiMenuClose(); chip = false; keyConsumeAll(); scanFiles(); u8g2.startTransition(-1); uiToast("Asleep: open to go on"); return;
       case 2: { char n[FS_NAME]; baseName(n, sizeof n); uiScreenshot(n, chipFb); break; }
-      case 3: uiMenuClose(); pmRestart(); chipFrameT = 0; keyConsumeAll(); return;
+      case 3: uiMenuClose(); pmRestart(); chipFrameT = 0; chipLive = false; coverLoad(); keyConsumeAll(); return;
       case 4: chipLeave("Saving progress..."); return;
     }
     u8g2.sendBuffer();
@@ -740,7 +787,18 @@ static char emuInfo[8];
 void appArduboyRun() {
   if (navJustEntered()) {
     scanFiles(); listL = UiList(); if (nFiles) listL.idx = 1, listL.cur = 1; renaming = false; if (shopping) { shopping = false; shopClose(); }
-    if (pendingPath[0]) { if (running) freeAll(); char p[FS_PATH]; strcpy(p, pendingPath); pendingPath[0] = 0; startPath(p); }
+  }
+  if (pendingPath[0]) {                                    // гру просять запустити з файлів, веб-меню чи консолі — і тоді, коли цей екран уже відкритий
+    bool busy = false;
+#if HAS_PROMICRO
+    if ((busy = pmState() == PM_BUSY)) pmStop();           // попередня ще пишеться в чип: скасувати й дочекатись
+#endif
+    if (!busy) {
+      char p[FS_PATH]; strcpy(p, pendingPath); pendingPath[0] = 0;
+      if (running) freeAll(); if (shopping) { shopping = false; shopClose(); } renaming = false; if (uiMenuActive()) uiMenuClose();
+      scanFiles(); for (int i = 0; i < nFiles; i++) if (!strncmp(p, "/arduboy/", 9) && !strcasecmp(files[i].name, p + 9)) listL.idx = i + 1, listL.cur = i + 1;
+      startPath(p); return;
+    }
   }
 #if HAS_PROMICRO
   if (chip) { runChip(); return; }
@@ -790,30 +848,32 @@ void appArduboyRun() {
     if (p[0]) { for (int i = 0; i < nFiles; i++) if (!strcasecmp(files[i].name, p + 9)) { listL.idx = i + 1; listL.cur = i + 1; } startPath(p); return; } u8g2.startTransition(-1);
   }
   u8g2.setInvert(invertColors);                            // після гри, що інвертувала екран, — як у налаштуваннях
-  listL.count = nFiles + 1; listL.top = 12; listL.rowH = 17; listL.visible = 3; listL.wrap = true;      // перший рядок — «Get games»
+  { static uint32_t gen = 0; if (gen != dlGen) { gen = dlGen; char was[FS_NAME] = ""; if (listL.idx > 0 && listL.idx <= nFiles) strcpy(was, files[listL.idx - 1].name); scanFiles(); for (int i = 0; i < nFiles; i++) if (!strcmp(files[i].name, was)) listL.idx = i + 1; } }      // доїхала гра з фонового завантаження
+  listL.count = nFiles + 1; listL.top = 13; listL.rowH = 12; listL.visible = 4; listL.wrap = true; listL.w = 62;      // перший рядок — «Get games», праворуч — картинка вибраної гри
   uiListInput(listL);
   const int at = listL.idx - 1; bool fired = false; float h = at >= 0 ? uiHold(BTN_A, 700, fired) : 0;
   if (h > 0.25f) uiHoldShow(h, "Hold A: Rename");
   if (fired) { strlcpy(newName, files[at].name, sizeof newName); if (char* d = strrchr(newName, '.')) *d = 0; kbOpen("Game name", newName, sizeof newName); renaming = true; return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   if ((keyTapped(BTN_A, 650) || keyPressed(BTN_RIGHT))) { audioEvent(SND_SELECT); keyConsumeAll(); if (at < 0) { shopping = true; shopOpen(); u8g2.startTransition(1); return; } { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[at].name); startPath(p); } return; }
-  u8g2.clearBuffer();
-  uiHeader("Arduboy");
-  {
-    uiListDraw(listL, [](int i, int y, bool sel, void*) {
-      if (!i) { uiIconLive(4, y, ICON_GLOBE, sel); u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, "Get games", 92, sel); return; } i--;
-      u8g2.drawXBM(4, y, 16, 16, ICON_ARDUBOY);           // один значок для всіх ігор Arduboy
-      u8g2.setFont(UI_FONT);
-      char n[FS_NAME]; strlcpy(n, files[i].name, sizeof n); n[strlen(n) - 4] = 0;
-      const char* mark = files[i].save ? "save" : nullptr;
+  u8g2.clearBuffer(); char name[FS_NAME] = "Arduboy", line[24]; if (at >= 0) { strcpy(name, files[at].name); name[strlen(name) - 4] = 0; } uiHeader(name);
+  uiListDraw(listL, [](int i, int y, bool sel, void*) {
+    u8g2.setFont(UI_FONT); if (!i) { uiTextRow(3, y + 9, "Get games", 51, sel); return; } i--; char n[FS_NAME], full[FS_PATH]; strcpy(n, files[i].name); n[strlen(n) - 4] = 0; bool zz = false; snprintf(full, sizeof full, "/arduboy/%s", files[i].name);
 #if HAS_PROMICRO
-      char full[FS_PATH]; snprintf(full, sizeof full, "/arduboy/%s", files[i].name);
-      if (pmHolds(full)) mark = "zzz";
+    zz = pmHolds(full);
 #endif
-      uiTextRow(26, y + 11, n, mark ? 76 : 92, sel);
-      if (mark) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(103, y + 11, mark); }
-    });
-    if (!nFiles) { u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(46, "No games yet. Download one"); uiCenterStr(54, "or put .hex files in /arduboy"); }
+    uiTextRow(3, y + 9, n, zz ? 40 : 51, sel); if (zz) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(45, y + 8, "zz"); }
+  });
+  u8g2.setFont(u8g2_font_4x6_tf);
+  if (at >= 0) {                                          // картинка, а під нею — що буде, коли натиснути
+    bool asleep = false; char full[FS_PATH]; snprintf(full, sizeof full, "/arduboy/%s", files[at].name);
+#if HAS_PROMICRO
+    asleep = pmHolds(full);
+#endif
+    picLive(name, 64, 14); u8g2.drawStr(64, 54, asleep ? "asleep on chip" : files[at].save ? "has a save" : "A: play"); snprintf(line, sizeof line, asleep ? "A: go on" : "game %d of %d", at + 1, nFiles); u8g2.drawStr(64, 62, line);
+  } else {                                                // «Get games» — вітрина: випадкові картинки з каталогу
+    static char pick[48] = ""; static uint32_t t = 0; if (!pick[0] || millis() - t > 2500) { t = millis(); shopSample(pick, sizeof pick); }
+    picLive(pick, 64, 14); if (dlCount()) snprintf(line, sizeof line, "loading: %d", dlCount()); else strcpy(line, "300+ free"); u8g2.drawStr(64, 54, line); u8g2.drawStr(64, 62, nFiles ? "from internet" : "try some!");
   }
   u8g2.sendBuffer();
 }

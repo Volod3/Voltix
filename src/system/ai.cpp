@@ -3,6 +3,7 @@
 #include "ai.h"
 #include "board.h"
 #include "net.h"
+#include "inet.h"
 #include "icons.h"
 
 struct Msg { bool me; uint8_t bot; uint32_t t; char* text; bool tool; };      // tool — написала приставка: вивід команди, результат перевірки
@@ -573,7 +574,7 @@ static char why[96] = ""; static int retryS = 0;         // Retry-After: скі�
 static int request(const Job& j) {
   const Prov& p = PROV[j.prov];
   WiFiClientSecure tls; tls.setInsecure(); tls.setTimeout(15); tls.setHandshakeTimeout(15);
-  if (!tls.connect(p.host, 443, 12000)) return -1;
+  { uint32_t dns = 0, link = 0; int te = 0; if (const int e = netLink(&tls, nullptr, p.host, 443, 12000, &dns, &link, &te)) { netNote(p.host, e, dns, link, dns + link, 0, te); return e; } }
   { String h; h.reserve(400);
     h = String("POST ") + p.path + " HTTP/1.1\r\nHost: " + p.host + "\r\nUser-Agent: GameOS\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + String(j.len) + "\r\n";
     if (j.prov == AP_CLAUDE) h += "x-api-key: " + j.key + "\r\nanthropic-version: 2026-10-21\r\nanthropic-beta: server-side-fallback-2026-07-01\r\n";
@@ -648,9 +649,8 @@ static void work(Job* j) {
       case 413: strcpy(e, j->prov == AP_GROQ ? "Too long for free Groq: start a new chat" : "The picture is too big"); break;
       case 404: case 400: strlcpy(e, why[0] ? why : "Model is not available", sizeof e); break;
       case 429: strcpy(e, j->prov == AP_OPENAI && strstr(why, "quota") ? "No money on the OpenAI account" : "Limit of this key reached: wait or change assistant"); break;
-      case -1: strcpy(e, "Can't reach the server"); break;
-      case -3: strcpy(e, "Not enough memory"); break;
-      default: if (code < 0) strcpy(e, "Connection was lost"); else snprintf(e, sizeof e, "Server error %d", code);
+      case -3: code = NE_MEM;
+      default: netWhy(code, e, sizeof e);
     }
     failMsg(e);
   }
@@ -669,7 +669,7 @@ struct Hear { uint8_t* wav; size_t n; String key; bool ua; };
 static int hearReq(const Hear& h) {
   const Prov& p = PROV[AP_GROQ]; static const char B[] = "----gameosvoice";
   WiFiClientSecure tls; tls.setInsecure(); tls.setTimeout(15); tls.setHandshakeTimeout(15);
-  if (!tls.connect(p.host, 443, 12000)) return -1;
+  if (const int e = netLink(&tls, nullptr, p.host, 443, 12000)) return e;
   auto field = [](const char* n, const char* v) { return String("--") + B + "\r\nContent-Disposition: form-data; name=\"" + n + "\"\r\n\r\n" + v + "\r\n"; };
   String a = field("model", "whisper-large-v3-turbo") + field("response_format", "text") + (h.ua ? field("language", "uk") : String());
   a += String("--") + B + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n";
@@ -690,7 +690,7 @@ static int hearReq(const Hear& h) {
 }
 static void hearTask(void* arg) {
   Hear* h = (Hear*)arg; int code = hearReq(*h); free(h->wav); delete h;
-  if (code != 200) strlcpy(heard, code == 401 || code == 403 ? "Wrong Groq key" : code == 429 ? "Too many requests" : code == -1 ? "Can't reach the server" : code < 0 ? "Connection was lost" : "Server error", sizeof heard);
+  if (code == 401 || code == 403) strcpy(heard, "Wrong Groq key"); else if (code != 200) netWhy(code == -3 ? NE_MEM : code, heard, sizeof heard);
   hearSt = hearStop ? AI_IDLE : code == 200 ? AI_DONE : AI_ERROR; vTaskDelete(nullptr);
 }
 bool aiHear(uint8_t* wav, size_t n, bool ukrainian) {

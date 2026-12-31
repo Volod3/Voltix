@@ -42,9 +42,24 @@ const char* inetError(InetJob j);
 // Довільний запит: IJ_APP — власні програми, IJ_WEB — вбудовані екрани (web_tools.cpp); відповідь до 48 КБ. IJ_SHOP — ігри Arduboy, до 128 КБ
 bool inetFetch(const char* url, InetJob ch = IJ_APP, const char* post = nullptr, size_t n = 0, const char* type = nullptr);   // false — попередній ще йде
 const char* inetBody(InetJob ch = IJ_APP); size_t inetBodyLen(InetJob ch = IJ_APP);
-extern volatile uint32_t inetGot;      // скільки байтів уже прийшло каналом IJ_SHOP
+void inetFree(InetJob ch);             // відповідь прочитано — звільнити пам'ять
+extern volatile uint32_t inetGot, inetSize;      // скільки байтів уже прийшло каналом IJ_SHOP і скільки їх усього (0 — сервер не сказав)
 extern volatile bool inetAbort;        // кинути поточне завантаження цим каналом
+// Наступний запит каналом IJ_SHOP — одразу у файл: на диск пише та сама фонова задача, екран не чекає. good — чи файл цілий
+void inetSaveTo(const char* path, bool (*good)(const char*, size_t));      // пише в тимчасовий файл поруч і лише цілий ставить на місце
+extern volatile uint32_t inetSaved;    // скільки байтів уже на диску
 String urlEncode(const char* s);
+
+// ── Що саме пішло не так ─────────────────────────────────────────────────────
+// Запит має кроки: знайти адресу сервера (DNS) → з'єднатись → домовитись про шифрування → отримати відповідь.
+// Код каже, на якому зірвалось: < 0 — свої та HTTPClient (−1…−11), решта — відповідь сервера (404, 503…).
+enum : int { NE_DNS = -20, NE_TCP = -21, NE_TLS = -22, NE_MEM = -23, NE_NONET = -24, NE_LOGIN = -25, NE_CUT = -26, NE_FILE = -27, NE_DISK = -28, NE_BIG = -100, NE_URL = -101 };
+const char* netWhy(int code, char* b, size_t n);        // те саме словами, до 39 літер
+struct NetRec { uint32_t at; char host[30]; int16_t code; uint16_t dns, link, all; uint32_t bytes; int16_t tls; bool warm; };      // один запит: коли, куди, чим скінчився, мс на кожен крок
+const NetRec* netRec(int i);                            // i-й з кінця (0 — останній); nullptr — більше немає
+void netNote(const char* host, int code, uint32_t dns, uint32_t link, uint32_t all, uint32_t bytes, int tls = 0, bool warm = false);
+class WiFiClient; class WiFiClientSecure;
+int netLink(WiFiClientSecure* tls, WiFiClient* plain, const char* host, uint16_t port, uint32_t ms, uint32_t* dnsMs = nullptr, uint32_t* linkMs = nullptr, int* tlsErr = nullptr);      // 0 — з'єднано, інакше NE_…
 
 // Опис погоди і значок 16×16 за кодом WMO
 const char* weatherText(int code);

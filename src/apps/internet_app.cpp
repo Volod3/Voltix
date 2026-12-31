@@ -179,7 +179,7 @@ static void runRates() {
   if (!inetRates.valid) {
     if (inetStatus(IJ_RATES) == IS_ERROR) drawError(IJ_RATES); else drawWait(IJ_RATES, "Loading rates");
   } else {
-    ratesL.count = inetRates.n; ratesL.top = 12; ratesL.rowH = 11; ratesL.visible = 4; ratesL.wrap = false;
+    ratesL.count = inetRates.n; ratesL.top = 13; ratesL.rowH = 11; ratesL.visible = 4; ratesL.wrap = false;
     uiListInput(ratesL);
     uiListDraw(ratesL, rateItem);
     u8g2.setFont(u8g2_font_4x6_tf);
@@ -279,14 +279,14 @@ static void runClock() {
 
 // ═══════════════════════════ Головна ═════════════════════════════════════════
 static void homeItem(int i, int y, bool sel, void*) {
-  uiIconLive(3, y + 1, HOME_ICONS[i], sel);
+  uiIconLive(4, y, HOME_ICONS[i], sel);
   u8g2.setFont(UI_FONT);
-  uiDrawUTF8(24, y + 12, HOME_NAMES[i]);
+  uiDrawUTF8(26, y + 11, HOME_NAMES[i]);
   u8g2.setFont(u8g2_font_4x6_tf);
   char b[16] = "";
   if (i == 0 && inetWeather.valid) snprintf(b, sizeof b, "%d C", (int)lroundf(inetWeather.temp));
   if (i == 1 && inetRates.valid) snprintf(b, sizeof b, "$ %.2f", inetRates.r[0].rate);
-  if (b[0]) u8g2.drawStr(120 - u8g2.getStrWidth(b), y + 11, b);
+  if (b[0]) u8g2.drawStr(119 - u8g2.getStrWidth(b), y + 10, b);
 }
 
 static void drawOffline() {
@@ -320,7 +320,7 @@ void appInternetRun() {
     case I_WEB: if (!webToolRun()) { st = I_HOME; keyConsumeAll(); u8g2.startTransition(-1); } return;
     default: break;
   }
-  home.count = sizeof HOME_ICONS / sizeof HOME_ICONS[0]; home.top = 12; home.rowH = 17; home.visible = 3;
+  home.count = sizeof HOME_ICONS / sizeof HOME_ICONS[0]; home.top = 13; home.rowH = 17; home.visible = 3;
   uiListInput(home);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
     audioEvent(SND_SELECT);

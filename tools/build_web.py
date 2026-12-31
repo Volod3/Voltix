@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Збирає веб-меню: web/index.html + web/converter_ui.html + web/converter.js
    → src/system/web_page.h (gzip у PROGMEM) і tools/converter.html (окремий конвертер, працює офлайн).
-Запускається PlatformIO автоматично перед збіркою (extra_scripts) або вручну: python3 tools/build_web.py"""
+Запускається PlatformIO автоматично перед збіркою (extra_scripts) або вручну: python3 tools/build_web.py
+Рядки між «//#ultra» і «//#end» потрапляють лише у версію для Ultra: у старої плати мало місця.
+Пробіли й коментарі зі скриптів і стилів викидаються тут же, без сторонніх програм."""
 import gzip, os, re
 
 try:
@@ -15,23 +17,90 @@ def rd(p):
     return open(os.path.join(ROOT, p), encoding="utf-8").read()
 
 
+WORD = re.compile(r"[\w$\u0080-\uffff]+")
+REGEX = re.compile(r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[a-z]*")
+BEFORE_REGEX = {"return", "typeof", "case", "in", "of", "void", "delete", "do", "else", "await"}
+
+
+def js_tokens(s, i=0, inside=False):
+    """Лексеми скрипта: (вид, текст). Рядки, шаблони й регулярні вирази лишаються цілими; у шаблонах стискається лише ${…}."""
+    out, depth, nl = [], 0, False
+    def put(kind, text):
+        nonlocal nl
+        out.append((kind, text, nl)); nl = False
+    while i < len(s):
+        c = s[i]
+        if c == "\n": nl = True; i += 1; continue
+        if c.isspace(): i += 1; continue
+        if s.startswith("//", i): j = s.find("\n", i); i = len(s) if j < 0 else j; continue
+        if s.startswith("/*", i): i = s.index("*/", i) + 2; continue
+        if c in "'\"":
+            j = i + 1
+            while s[j] != c: j += 2 if s[j] == "\\" else 1
+            put("s", s[i:j + 1]); i = j + 1; continue
+        if c == "`":
+            t, i = "`", i + 1
+            while s[i] != "`":
+                if s[i] == "\\": t += s[i:i + 2]; i += 2
+                elif s.startswith("${", i): inner, i = js_tokens(s, i + 2, True); t += "${" + js_join(inner) + "}"
+                else: t += s[i]; i += 1
+            put("s", t + "`"); i += 1; continue
+        m = WORD.match(s, i)
+        if m: put("w", m.group()); i = m.end(); continue
+        if c == "/":
+            p = out[-1] if out else ("p", "(", False)
+            if (p[0] == "p" and p[1] not in ")]") or (p[0] == "w" and p[1] in BEFORE_REGEX):
+                m = REGEX.match(s, i); put("w", m.group()); i = m.end(); continue
+        if inside:
+            if c == "{": depth += 1
+            if c == "}":
+                if not depth: return out, i + 1
+                depth -= 1
+        n = 2 if s[i:i + 2] in ("++", "--") else 1
+        put("p", s[i:i + n]); i += n
+    return out
+
+
+def js_join(toks):
+    r, prev = "", None
+    for t in toks:
+        kind, text, nl = t
+        if prev:
+            a, b = prev[1][-1], text[0]
+            if kind == prev[0] == "w": r += "\n" if nl else " "
+            elif a in "+-" and b == a: r += " "
+            # новий рядок може замінювати «;»: лишаємо його там, де вираз міг закінчитись і новий — початись
+            elif nl and (prev[0] in "ws" or a in ")]}+-") and (kind in "ws" or b in "([{+-!~"): r += "\n"
+        if text == "}" and prev and prev[1] == ";": r = r[:-1]
+        r += text; prev = t
+    return r
+
+
 def minify(html):
-    # обережно: лише зайві пробіли на початку рядків і порожні рядки
+    html = re.sub(r"<script>(.*?)</script>", lambda m: "<script>" + js_join(js_tokens(m.group(1))) + "</script>", html, flags=re.S)
+    def css(m):
+        t = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S); t = re.sub(r"\s+", " ", t)
+        return "<style>" + re.sub(r"\s*([{};,>])\s*", r"\1", t).replace(";}", "}").strip() + "</style>"
+    html = re.sub(r"<style>(.*?)</style>", css, html, flags=re.S)
     return "\n".join(l.strip() for l in html.splitlines() if l.strip())
 
 
-page = rd("web/index.html")
+source = rd("web/index.html")
 ui = rd("web/converter_ui.html")
 js = rd("web/converter.js")
-page = page.replace("<!--CONVERTER-->", ui.replace("<!--SEND-->", '<button class="btn pri" id="cvSend" disabled>Надіслати на Voltix</button>'))
+page = source.replace("<!--CONVERTER-->", ui.replace("<!--SEND-->", '<button class="btn pri" id="cvSend" disabled>Надіслати на Voltix</button>'))
 page = page.replace("/*CONVERTER_JS*/", js)
-data = gzip.compress(minify(page).encode("utf-8"), 9)
 
-out = ["// Згенеровано tools/build_web.py з web/*.html|js — не редагуйте вручну", "#pragma once", "#include <Arduino.h>",
-       f"static const size_t WEB_PAGE_GZ_LEN = {len(data)};", "static const uint8_t WEB_PAGE_GZ[] PROGMEM = {"]
-for i in range(0, len(data), 24):
-    out.append("  " + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + ",")
-out.append("};")
+out = ["// Згенеровано tools/build_web.py з web/*.html|js — не редагуйте вручну", "#pragma once", "#include <Arduino.h>"]
+info = []
+for name, cond, text in (("Ultra", "#if defined(BOARD_ULTRA)", page), ("WROOM", "#else", re.sub(r"[ \t]*//#ultra.*?//#end[^\n]*\n", "", page, flags=re.S))):
+    small = minify(text).encode("utf-8")
+    data = gzip.compress(small, 9, mtime=0)
+    out += [cond, f"static const size_t WEB_PAGE_GZ_LEN = {len(data)};", "static const uint8_t WEB_PAGE_GZ[] PROGMEM = {"]
+    out += ["  " + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + "," for i in range(0, len(data), 24)]
+    out.append("};")
+    info.append(f"{name}: {len(text)} → {len(small)} → {len(data)}")
+out.append("#endif")
 hp = os.path.join(ROOT, "src/system/web_page.h")
 new = "\n".join(out) + "\n"
 if not os.path.exists(hp) or open(hp, encoding="utf-8").read() != new:
@@ -40,11 +109,11 @@ if not os.path.exists(hp) or open(hp, encoding="utf-8").read() != new:
 # окремий конвертер: стилі з index.html + інтерфейс + скрипт, без звернень до приставки
 style = re.search(r"<style>.*?</style>", page, re.S).group(0)
 alone = f"""<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Voltix — конвертер</title>{style}</head><body><main style="margin:auto">
-<h1>⚡ Voltix — конвертер файлів</h1><p class="sub">Працює без інтернету. Готові файли закинь на приставку через веб-меню → «Файли»
+<title>Voltix — конвертер</title>{style}</head><body style="display:block"><main>
+<h1>Voltix — конвертер файлів</h1><p class="sub">Працює без інтернету. Готові файли закинь на приставку через веб-меню → «Файли»
 (картинки в /images, відео в /video, музику в /music).</p>
 {ui.replace("<!--SEND-->", "")}
 </main><script>{js}
 initConverter(document, null);</script></body></html>"""
 open(os.path.join(ROOT, "tools/converter.html"), "w", encoding="utf-8").write(alone)
-print(f"web: {len(page)} → {len(data)} байт gzip")
+print("web:", "; ".join(info), "байт gzip")

@@ -76,6 +76,7 @@ struct VoltixSettings {
   uint8_t stripPin   = HAS_PSRAM ? 3 : 1;     // LED-стрічка / зовнішній світлодіод: номер у списку пінів інструмента
   bool    expDisk    = false; // минулого разу на EXP була карта пам'яті — шукати її вже при старті
   uint8_t stripOrder = 0;     // порядок кольорів: 0 GRB, 1 RGB, 2 BRG
+  bool    abLogo     = false; // ігри Arduboy на чипі: показувати напис ARDUBOY при старті гри (без нього гра починається на ~2 с раніше)
 };
 
 extern VoltixSettings vs;

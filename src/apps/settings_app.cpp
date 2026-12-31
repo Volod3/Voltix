@@ -167,6 +167,8 @@ static void aResetScores() {
 static int gPad() { return vs.padMode; }
 static void sPad(int v) { vs.padMode = v; saveAll(); }
 static const char* lPad(int v) { return v ? "emulator" : "real chip"; }
+static int gAbLogo() { return vs.abLogo; }
+static void sAbLogo(int v) { vs.abLogo = v; saveAll(); }
 #endif
 static const Item GAME_ITEMS[] = {
   {"Game speed", T_CHOICE, gGSpeed, sGSpeed, 0, 2, 1, lGSpeed, nullptr},
@@ -174,6 +176,7 @@ static const Item GAME_ITEMS[] = {
   {"LED effects", T_TOGGLE, gGLed, sGLed, 0, 1, 1, nullptr, nullptr},
 #if HAS_PROMICRO
   {"Arduboy games", T_CHOICE, gPad, sPad, 0, 1, 1, lPad, nullptr},
+  {"Arduboy logo", T_TOGGLE, gAbLogo, sAbLogo, 0, 1, 1, nullptr, nullptr},
 #endif
   {"Reset records", T_ACTION, nullptr, nullptr, 0, 0, 0, nullptr, aResetScores},
 };
@@ -379,9 +382,9 @@ static void editText(const char* title, char* target, size_t cap, bool pass) {
 static void catItem(int i, int y, bool sel, void*) {
   uiIconLive(4, y, CATS[i].icon, sel);
   u8g2.setFont(UI_FONT);
-  uiDrawUTF8(26, y + 9, CATS[i].name);
+  uiDrawUTF8(26, y + 8, CATS[i].name);
   u8g2.setFont(u8g2_font_4x6_tf);
-  uiTextFit(26, y + 16, CATS[i].hint, 94);
+  uiTextFit(26, y + 15, CATS[i].hint, 94);
 }
 
 static const int ROW_H = 12;
@@ -482,7 +485,7 @@ void appSettingsRun() {
   if (calibOpen) { runCalib(); return; }
   animTo(valPop, 0, 0.3f);
   if (cat < 0) {
-    catL.count = N(CATS); catL.top = 12; catL.rowH = 17; catL.visible = 3;
+    catL.count = N(CATS); catL.top = 13; catL.rowH = 17; catL.visible = 3; catL.two = true;
     uiListInput(catL);
     if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
       cat = catL.idx; itemL = UiList();

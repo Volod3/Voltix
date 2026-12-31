@@ -2,6 +2,7 @@
 #include "../../src/voltix.h"
 #include "../../src/system/net.h"
 #include "../../src/system/inet.h"
+#include "../../src/system/httpd.h"
 #include <deque>
 #include <mutex>
 
@@ -27,12 +28,18 @@ static void push(uint16_t f, uint16_t ms) {
   notes.push_back({s, s + ms, f}); queueEnd = s + ms;
   while (notes.size() > 200) notes.pop_front();
 }
-void audioTone(uint16_t f, uint16_t ms, uint8_t) { if (vol && ms) push(f, ms); }
+#if HAS_PSRAM
+#define OTHER if (!audioMine) audioOther();
+#else
+#define OTHER
+#endif
+void audioTone(uint16_t f, uint16_t ms, uint8_t) { if (vol && ms) { OTHER push(f, ms); } }
 void audioRest(uint16_t ms) { if (ms) push(0, ms); }
-void audioStop() { std::lock_guard<std::mutex> l(nm); notes.clear(); queueEnd = 0; hold = 0; }
+static bool wavOn = false; static uint32_t wavT = 0;
+void audioStop() { std::lock_guard<std::mutex> l(nm); notes.clear(); queueEnd = 0; hold = 0; wavOn = false; }
 int audioQueued() { std::lock_guard<std::mutex> l(nm); uint32_t now = millis(); int n = 0; for (auto& x : notes) if (x.end > now) n++; return n; }
-bool audioBusy() { return audioQueued() > 0; }
-void audioHold(uint16_t f, bool) { hold = vol ? f : 0; }
+bool audioWavPlaying(); bool audioBusy() { return audioQueued() > 0 || audioWavPlaying(); }
+void audioHold(uint16_t f, bool) { if (f && vol) { OTHER } hold = vol ? f : 0; }
 uint16_t audioCurrentFreq() {
   std::lock_guard<std::mutex> l(nm);
   uint32_t now = millis();
@@ -41,9 +48,8 @@ uint16_t audioCurrentFreq() {
   return hold;
 }
 uint8_t audioLevel() { return audioCurrentFreq() ? 150 : 0; }
-static bool wavOn = false; static uint32_t wavT = 0;
-bool audioPlayWav(const char*) { wavOn = true; wavT = millis(); return true; }
-bool audioPlayWavAt(const char*, uint32_t startMs, uint32_t) { wavOn = true; wavT = millis() - startMs; return true; }
+bool audioPlayWav(const char*) { OTHER wavOn = true; wavT = millis(); return true; }
+bool audioPlayWavAt(const char*, uint32_t startMs, uint32_t) { OTHER wavOn = true; wavT = millis() - startMs; return true; }
 bool audioWavPlaying() { if (wavOn && millis() - wavT > 30000) wavOn = false; return wavOn; }
 uint32_t audioWavPosMs() { return wavOn ? millis() - wavT : 0; }
 uint32_t audioWavLenMs() { return 30000; }
@@ -67,6 +73,7 @@ void netBegin() {
   SavedNet n; if (vs.autoConnect && netSavedGet(0, n)) netConnect(n.ssid, n.pass);
 }
 void netLoop() {
+  static const char* port = getenv("EMU_PORT"); if (port) { static bool on = server.begin(atoi(port)); if (on) server.poll(0); }      // справжнє веб-меню: EMU_PORT=8080, далі tools/emulator/webrun.py
   if (scanning && millis() - scanT > 1600) {
     scanning = false; scanCount = 5;
     SavedNet n; for (auto& a : aps) a.saved = netSavedFind(a.ssid, n);
@@ -108,7 +115,6 @@ bool netWebReady() { return st == NET_CONNECTED || ap; }
 String netWebUrl() { return st == NET_CONNECTED ? String("http://192.168.1.37") : String("http://192.168.4.1"); }
 bool netTimeValid() { return st == NET_CONNECTED; }
 const char* netEncName(uint8_t e) { static const char* n[] = {"Open", "WEP", "WPA", "WPA2", "WPA/WPA2", "WPA2-Ent", "WPA3", "WPA2/WPA3"}; return e < 8 ? n[e] : "?"; }
-void webBegin() {}
 
 // ═══════════════ Інтернет: правдоподібні дані із затримкою ═════════════════════
 WeatherData inetWeather; RatesData inetRates; IpData inetIp; PingData inetPing;
@@ -135,16 +141,22 @@ static void fill(InetJob j) {
 }
 void inetBegin() {} uint32_t inetAgeMin(InetJob) { return 0; }
 void inetRequest(InetJob j) { ist[j] = IS_BUSY; reqT[j] = millis(); }
+volatile uint32_t inetGot = 0, inetSize = 0; volatile bool inetAbort = false;
+static int emuNetErr = 0; extern "C" void emuNetError(int code) { emuNetErr = code; }      // перевірка: усі запити зриваються з цим кодом
+volatile uint32_t inetSaved = 0; static std::string saveTo; void inetSaveTo(const char* p, bool (*)(const char*, size_t)) { saveTo = p; inetSaved = 0; }
+void netInfo(char* b, size_t n) { snprintf(b, n, "emulator"); }
 InetStatus inetStatus(InetJob j) {
+  if (j == IJ_SHOP && ist[j] == IS_BUSY) { const uint32_t all = inetSize; inetGot = min<uint32_t>(all, (millis() - reqT[j]) * all / 900); }      // «завантаження» триває 0,9 с і росте
   if (ist[j] == IS_BUSY && millis() - reqT[j] > 900) {
-    if (netState() != NET_CONNECTED) { ist[j] = IS_ERROR; return ist[j]; }
+    if (netState() != NET_CONNECTED || emuNetErr) { ist[j] = IS_ERROR; return ist[j]; }
+    if (j == IJ_SHOP && saveTo.size()) { File f = LittleFS.open(saveTo.c_str(), "w"); const char* b = inetBody(j); if (f) { f.write((const uint8_t*)b, strlen(b)); f.close(); } inetSaved = strlen(b); saveTo.clear(); }
     fill(j); ist[j] = IS_OK;
   }
   return ist[j];
 }
-static std::string webUrl; volatile uint32_t inetGot = 0; volatile bool inetAbort = false;
+static std::string webUrl; void inetFree(InetJob) {}
 String urlEncode(const char* s) { return String(s); }
-bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j != IJ_APP) webUrl = u; if (j == IJ_SHOP) inetGot = 21000; inetRequest(j); return true; }
+bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j != IJ_APP) webUrl = u; if (j == IJ_SHOP) { inetGot = 0; inetSize = 30000; } inetRequest(j); return true; }
 const char* inetBody(InetJob j) {
   if (j == IJ_APP) return "{\"demo\": 1}";
   if (j == IJ_SHOP) {
@@ -157,4 +169,4 @@ const char* inetBody(InetJob j) {
   return "{\"latitude\":3.6,\"longitude\":86.37,\"altitude\":412.55,\"velocity\":27602.7,\"visibility\":\"daylight\"}";
 }
 size_t inetBodyLen(InetJob j) { return strlen(inetBody(j)); }
-const char* inetError(InetJob) { return "Wi-Fi not connected"; }
+const char* inetError(InetJob) { static char b[40]; return netState() != NET_CONNECTED ? "Wi-Fi is not connected" : netWhy(emuNetErr, b, sizeof b); }

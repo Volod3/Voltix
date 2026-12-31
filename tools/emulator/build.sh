@@ -12,8 +12,8 @@ if [ ! -f build/libu8g2.a ]; then
   ar rcs build/libu8g2.a build/u8g2/*.o
 fi
 SRC=../../src
-# модулі, які в емуляторі замінено (залізо): звук, мережа, інтернет, веб-сервер
-EXCL="system/audio.cpp system/net.cpp system/inet.cpp system/web.cpp"
+# модулі, які в емуляторі замінено (залізо): звук, мережа, інтернет
+EXCL="system/audio.cpp system/net.cpp system/inet.cpp"
 FILES=""
 for f in $SRC/*.cpp $SRC/system/*.cpp $SRC/apps/*.cpp $SRC/games/*.cpp; do
   rel=${f#$SRC/}; skip=0

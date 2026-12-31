@@ -243,6 +243,7 @@ int emu_pc(const char* line, char* out, int n) {
   bool ok = pcSt == 2; pcSt = 0; return snprintf(out, n, "%s", ok ? pcOut.c_str() : "(no answer)");
 }
 uint32_t emu_steps() { return emuSteps_(); }
+uint32_t emu_ms() { return (uint32_t)(vus / 1000); }            // віртуальний час: кадр довший за крок, тож кроки самі по собі годинником не є
 uint32_t emu_frame(uint8_t* out) { memcpy(out, u8g2.lastFrame(), 1024); return u8g2.frameSeq(); }
 void emu_type(const char* s) { kbInputText(s); }              // текст у відкриту клавіатуру
 void emu_set(const char* what, int v) {
@@ -259,6 +260,7 @@ void emu_set(const char* what, int v) {
   else if (!strcmp(what, "ble")) emuBleConnected = v;
   else if (!strcmp(what, "ir")) irPending = v;
   else if (!strcmp(what, "bot")) vs.aiBot = v;                                   // номер ШІ
+  else if (!strcmp(what, "neterr")) { extern void emuNetError(int); emuNetError(v); }
   else if (!strcmp(what, "wifi")) { v ? netConnect("Home", "12345678") : netDisconnect(); }
   else if (!strcmp(what, "home")) {
     currentMode = MODE_MENU; keys = 0; homeReq = inLoop;

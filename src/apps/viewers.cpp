@@ -474,17 +474,29 @@ static void runText() {
 
 // ═══════════════════════════ Музика ══════════════════════════════════════════
 // ←/→ — попередній і наступний файл теки, ↑/↓ — гучність, A — пауза (мелодія продовжується з того самого місця).
+// На Ultra музика не прив'язана до екрана: вийшов із програвача — грає далі, поступається іграм, відео й сигналам і сама повертається.
 struct TNote { uint16_t f, ms; };
+static char mPath[FS_PATH] = "", mTitle[FS_NAME] = "";
+#if HAS_PSRAM
+static bool held = false; static uint32_t wavAt = 0;       // held — зараз звучить хтось інший, стоїмо на tnPos
+struct Mine { Mine() { audioMine = true; } ~Mine() { audioMine = false; } };
+#define MINE Mine mine_;
+#else
+static const bool held = false;
+#define MINE
+#endif
 static bool musicWav = false, musicPaused = false; static TNote* tn = nullptr; static int nTn = 0, tnPush = 0, tnCap = 0;
 static float tnLo = 0, tnHi = 0;                          // найнижча і найвища ноти: мелодія займає всю висоту екрана
 static uint32_t tnLen = 0, tnPos = 0, tnT = 0, tnSent = 0, volT = 0; static uint8_t bars[16]; static float nameIn = 0;
 
-static uint32_t tunePos() { return musicPaused ? tnPos : min(tnLen, (uint32_t)(millis() - tnT)); }
+static uint32_t tunePos() { return musicPaused || held ? tnPos : min(tnLen, (uint32_t)(millis() - tnT)); }
 static void tuneFeed() {                                    // тримаємо в черзі ~0.4 с наперед: пам'ять не залежить від довжини мелодії
-  while (!musicPaused && tnPush < nTn && tnSent < tunePos() + 400) { const TNote& n = tn[tnPush++]; if (n.f) audioTone(n.f, n.ms); else audioRest(n.ms); tnSent += n.ms; }
+  MINE while (!musicPaused && tnPush < nTn && tnSent < tunePos() + 400) { const TNote& n = tn[tnPush++]; if (n.f) audioTone(n.f, n.ms); else audioRest(n.ms); tnSent += n.ms; }
 }
 static void tuneResume() { uint32_t t = 0; tnPush = 0; while (tnPush < nTn && t + tn[tnPush].ms <= tnPos) t += tn[tnPush++].ms; tnSent = t; tnPos = t; tnT = millis() - t; musicPaused = false; }
+static void hush() { const bool w = audioWavPlaying(); audioStop(); if (w) delay(30); }      // WAV закриває звукова задача — даємо їй мить
 static bool openMusic(const char* p) {
+  MINE
   musicWav = hasExt(p, ".wav"); musicPaused = false; free(tn); tn = nullptr; nTn = 0;
   if (musicWav) {
     if (audioOutput() == AUDIO_OUT_BUZZER) {
@@ -497,7 +509,7 @@ static bool openMusic(const char* p) {
   if (hasExt(p, ".mid") || hasExt(p, ".midi")) {
     MidiNote* mn; nTn = midiLoad(p, mn); if (!nTn) return false; static_assert(sizeof(MidiNote) == sizeof(TNote), "layout"); tn = (TNote*)mn; tnLen = 0; tnLo = 1e6f; tnHi = 0;
     for (int i = 0; i < nTn; i++) { tnLen += tn[i].ms; if (tn[i].f) { float o = log2f(tn[i].f); tnLo = min(tnLo, o); tnHi = max(tnHi, o); } }
-    audioStop(); delay(25); tnPos = 0; tuneResume(); return true;
+    hush(); tnPos = 0; tuneResume(); return true;
   }
 #endif
   File f = LittleFS.open(p, "r"); if (!f) return false;
@@ -507,7 +519,7 @@ static bool openMusic(const char* p) {
   tn = tnCap ? (TNote*)bigAlloc(tnCap * sizeof(TNote)) : nullptr; tnLen = 0; tnLo = 1e6f; tnHi = 0;
   if (tn) audioParseRtttl(t, [](uint16_t f, uint16_t ms, void*) { if (nTn < tnCap) { tn[nTn++] = {f, ms}; tnLen += ms; if (f) { float o = log2f(f); tnLo = min(tnLo, o); tnHi = max(tnHi, o); } } }, nullptr);
   free(t); if (!nTn) return false;
-  audioStop(); delay(25); tnPos = 0; tuneResume(); return true;
+  hush(); tnPos = 0; tuneResume(); return true;
 }
 static bool isMusic(const char* n) {
 #if HAS_PSRAM
@@ -518,46 +530,84 @@ static bool isMusic(const char* n) {
 bool viewerIsMusic(const char* n) { return isMusic(n); }
 // Наступний за абеткою файл музики в тій самій теці; список у пам'яті не тримаємо
 static bool musicStep(int d) {
-  const char* sl = strrchr(path, '/'); if (!sl) return false; char dir[FS_PATH]; size_t dl = max<size_t>(1, sl - path); memcpy(dir, path, dl); dir[dl] = 0;
+  const char* sl = strrchr(mPath, '/'); if (!sl) return false; char dir[FS_PATH]; size_t dl = max<size_t>(1, sl - mPath); memcpy(dir, mPath, dl); dir[dl] = 0;
   char cur[FS_NAME], best[FS_NAME] = "", edge[FS_NAME] = ""; strlcpy(cur, sl + 1, sizeof cur);
   File h = LittleFS.open(dir); if (!h || !h.isDirectory()) return false;
   for (;;) {
     File f = h.openNextFile(); if (!f) break; const char* b = strrchr(f.name(), '/'); b = b ? b + 1 : f.name();
-    if (f.isDirectory() || *b == '.' || !isMusic(b) || strlen(b) >= FS_NAME) continue; int c = strcmp(b, cur) * d;
+    if (f.isDirectory() || *b == '.' || !isMusic(b) || strlen(b) >= FS_NAME || (audioOutput() == AUDIO_OUT_BUZZER && hasExt(b, ".wav"))) continue; int c = strcmp(b, cur) * d;
     if (c > 0 && (!*best || strcmp(b, best) * d < 0)) strlcpy(best, b, sizeof best);
     if (!*edge || strcmp(b, edge) * d < 0) strlcpy(edge, b, sizeof edge);              // кінець теки — по колу
   }
   h.close(); const char* to = *best ? best : edge; if (!*to || !strcmp(to, cur)) return false;
-  char p[FS_PATH]; snprintf(p, sizeof p, "%s%s%s", dir, dl > 1 ? "/" : "", to); strlcpy(path, p, sizeof path); strlcpy(title, to, sizeof title); if (char* e = strrchr(title, '.')) *e = 0;
-  audioStop(); delay(30); nameIn = d * 60; if (!openMusic(path)) uiToast("Can't play this file", ICON_MUSIC); return true;
+  char p[FS_PATH]; snprintf(p, sizeof p, "%s%s%s", dir, dl > 1 ? "/" : "", to); strlcpy(mPath, p, sizeof mPath); strlcpy(mTitle, to, sizeof mTitle); if (char* e = strrchr(mTitle, '.')) *e = 0;
+  hush(); nameIn = d * 60; if (!openMusic(mPath)) uiToast("Can't play this file", ICON_MUSIC); return true;
 }
 static bool wasEnd = false, musicOn = false;
-static void musicClose() { musicOn = false; audioStop(); free(tn); tn = nullptr; nTn = 0; }
+static void musicClose() {
+  musicOn = false; audioStop(); free(tn); tn = nullptr; nTn = 0;
+#if HAS_PSRAM
+  audioMusic(false); held = false;
+#endif
+}
 
-static bool musicEnded() { return !musicPaused && (musicWav ? !audioWavPlaying() : tunePos() >= tnLen); }
+static bool musicEnded() { return !musicPaused && !held && (musicWav ? !audioWavPlaying() : tunePos() >= tnLen); }
+static void musicPause(bool on) {                          // пауза з місця: і кнопкою, і коли звук потрібен комусь іншому
+  MINE if (on) { tnPos = musicWav ? audioWavPosMs() : tunePos(); musicPaused = true; audioStop(); return; }
+  if (!musicWav) tuneResume(); else if (musicPaused) { musicPaused = false; audioPlayWavAt(mPath, tnPos); } else audioPlayWav(mPath);
+}
+bool musicStart(const char* p) {
+#if HAS_PSRAM
+  if (musicOn && !strcmp(p, mPath) && !musicEnded()) return true;      // ця пісня вже грає: лише показати
+  held = false; audioMusic(true);
+#endif
+  strlcpy(mPath, p, sizeof mPath); strlcpy(mTitle, baseName(p), sizeof mTitle); if (char* e = strrchr(mTitle, '.')) *e = 0; nameIn = 0; wasEnd = false; musicOn = openMusic(p);
+#if HAS_PSRAM
+  if (!musicOn) audioMusic(false);
+#endif
+  return musicOn;
+}
+#if HAS_PSRAM
+bool recorderBusy(), arduboyRunning();
+static bool soundTaken() { return kind == V_VIDEO || recorderBusy() || (vs.gameSound && (currentMode == MODE_ARDUBOY ? arduboyRunning() : isGameMode())); }      // тут музика мовчить увесь час, а не лише між чужими звуками
+const char* musicNow(uint32_t* pos, uint32_t* len, bool* playing) {      // nullptr — нічого не грає
+  if (!musicOn) return nullptr; if (pos) *pos = musicWav && !musicPaused && !held ? audioWavPosMs() : tunePos(); if (len) *len = musicWav ? audioWavLenMs() : tnLen; if (playing) *playing = !musicPaused && !musicEnded(); return mTitle;
+}
+bool musicBack() { return musicOn && kind != V_MUSIC && !musicPaused; }      // грає у фоні
+const char* musicPath() { return mPath; }
+void musicStop() { if (musicOn) musicClose(); if (kind == V_MUSIC) kind = V_NONE; }
+void musicCmd(char c) { if (!musicOn) return; if (c == 'n' || c == 'b') { if (!musicStep(c == 'n' ? 1 : -1)) { hush(); openMusic(mPath); } wasEnd = false; } else if (c == 's') musicStop(); else if (musicEnded()) { tnPos = 0; musicPause(false); } else musicPause(!musicPaused); }
+#endif
 // Щокадру з loop(), і під заставкою теж: музика не зупиняється, коли екран відпочиває
 void musicService() {
   if (!musicOn) return;
+#if HAS_PSRAM
+  if (!musicPaused) {
+    if (musicWav && !held) { if (audioWavPlaying()) wavAt = audioWavPosMs(); else if (wavAt + 500 < audioWavLenMs()) { audioOther(); tnPos = wavAt; held = true; } }      // WAV обірвали посередині — це не кінець пісні
+    const bool h = audioForeign() || soundTaken();
+    if (h && !held) { tnPos = musicWav ? wavAt : min(tnLen, (uint32_t)(millis() - tnT)); held = true; if (!audioForeign()) audioStop(); }
+    else if (!h && held) { MINE held = false; if (musicWav) audioPlayWavAt(mPath, tnPos); else tuneResume(); }
+    if (held) return;
+  }
+#endif
   if (!musicWav) tuneFeed();
   bool e = musicEnded(); if (e && !wasEnd) { wasEnd = true; if (musicStep(1)) wasEnd = false; } else if (!e) wasEnd = false;   // дограло — наступний файл теки
 }
 static void runMusic() {
   bool ended = musicEnded(), playing = !ended && !musicPaused;
   if (keyPressed(BTN_A)) {
-    if (playing) { if (!musicWav) tnPos = tunePos(); else tnPos = audioWavPosMs(); musicPaused = true; audioStop(); }
-    else if (musicWav) { bool from = musicPaused; musicPaused = false; if (from) audioPlayWavAt(path, tnPos); else audioPlayWav(path); }
-    else { if (ended) tnPos = 0; tuneResume(); }
+    if (ended) tnPos = 0; musicPause(playing);
     ended = false;
   }
   int v = keyRepeat(BTN_UP) - keyRepeat(BTN_DOWN);
   if (v) { extern void saveSettings(); bool was = buzVol; buzVol = constrain((int)buzVol + v, 0, 5); audioSetVolume(buzVol); saveSettings(); volT = uiStamp(); if (!was && buzVol && playing && !musicWav) { tnPos = tunePos(); tuneResume(); } }
   int d = keyPressed(BTN_RIGHT) - keyPressed(BTN_LEFT);
-  if (d) { if (!musicStep(d)) { audioStop(); delay(25); openMusic(path); } wasEnd = false; return; }
+  if (d) { if (!musicStep(d)) { hush(); openMusic(mPath); } wasEnd = false; return; }
 
-  uint32_t pos = musicWav ? (musicPaused ? tnPos : audioWavPosMs()) : tunePos(), len = musicWav ? audioWavLenMs() : tnLen; static uint32_t wavLen = 0; if (musicWav) { if (len) wavLen = len; len = wavLen; }
+  uint32_t pos = musicWav ? (musicPaused || held ? tnPos : audioWavPosMs()) : tunePos(), len = musicWav ? audioWavLenMs() : tnLen; static uint32_t wavLen = 0; if (musicWav) { if (len) wavLen = len; len = wavLen; }
   animTo(nameIn, 0, 0.25f);
   u8g2.clearBuffer(); uiHeader("Player", ICON_MUSIC);
-  u8g2.setFont(UI_FONT); int tw = min(124, uiUTF8Width(title)); uiTextFit((int)(64 - tw / 2 + nameIn), 23, title, 124);
+  u8g2.setFont(UI_FONT); int tw = min(124, uiUTF8Width(mTitle)); uiTextFit((int)(64 - tw / 2 + nameIn), 23, mTitle, 124);
   if (musicWav) {                                                                                       // стовпчики від рівня сигналу
     uint8_t lv = audioLevel();
     for (int i = 0; i < 16; i++) { int t = playing ? (int)(lv * (0.35f + 0.65f * fabsf(sinf(millis() / (90.0f + i * 23) + i)))) : 0; bars[i] = t > bars[i] ? t : max(0, bars[i] - 12); int h = bars[i] * 19 / 255; u8g2.drawBox(4 + i * 7 + 4, 47 - h, 5, h + 1); }
@@ -630,7 +680,7 @@ bool viewerOpen(const char* p) {
   bool ok = false;
   if (isImage(p)) { kind = V_IMAGE; ok = openImage(p) || true; }        // помилку покажемо на екрані
   else if (hasExt(p, ".vxv")) { kind = V_VIDEO; ok = openVideo(p); }
-  else if (isMusic(p)) { kind = V_MUSIC; if (char* e = strrchr(title, '.')) *e = 0; nameIn = 0; wasEnd = false; musicOn = ok = openMusic(p); }
+  else if (isMusic(p)) { kind = V_MUSIC; ok = musicStart(p); }
 #if HAS_PSRAM
   else if (!looksText(p)) { kind = V_HEX; imgT = uiStamp(); ok = openHex(p); }
   else { kind = V_TEXT; ok = openText(p); if (ok && (hasExt(p, ".html") || hasExt(p, ".htm"))) { htmlToText(txt, txtLen); wrapText(); } }
@@ -645,7 +695,11 @@ bool viewerOpen(const char* p) {
 // Закрити все відкрите: файл не має лишатись зайнятим, а пам'ять — виділеною, хоч би як з екрана вийшли
 void viewerStop() {
   if (kind == V_VIDEO) closeVideo();
+#if HAS_PSRAM
+  if (kind == V_MUSIC && (musicPaused || musicEnded())) musicClose();      // інакше грає далі у фоні
+#else
   if (kind == V_MUSIC) musicClose();
+#endif
   if (kind == V_IMAGE) freeImg();
 #if HAS_PSRAM
   if (kind == V_HEX) hx.close();

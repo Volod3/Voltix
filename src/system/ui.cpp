@@ -6,6 +6,7 @@
 #include "icon_anims.h"
 #include "settings.h"
 #include "net.h"
+#include "downloads.h"
 #include "blehost.h"
 #include "board.h"
 #include <dirent.h>
@@ -324,9 +325,9 @@ void uiXorBox(int x, int y, int w, int h, int r) {
 void uiIcon(int x, int y, const uint8_t* ic) { if (ic) u8g2.drawXBM(x, y, 16, 16, ic); }
 
 // Маленькі значки стану (рядок статусу)
-static const uint8_t ST_WIFI[] PROGMEM = {0x3e, 0x41, 0x1c, 0x22, 0x08, 0x08};   // 7×6
+static const uint8_t ST_WIFI[] PROGMEM = {0x7c,0x00,0x82,0x00,0x39,0x01,0x44,0x00,0x10,0x00,0x38,0x00,0x10,0x00};   // 9×7
 static const uint8_t ST_BT[] PROGMEM   = {0x06, 0x0a, 0x13, 0x0e, 0x06, 0x0e, 0x13, 0x0a, 0x06}; // 5×9
-static const uint8_t ST_AP[] PROGMEM   = {0x22, 0x49, 0x55, 0x49, 0x22, 0x08};   // 7×6
+static const uint8_t ST_AP[] PROGMEM   = {0x82,0x00,0x29,0x01,0x55,0x01,0x29,0x01,0x92,0x00,0x10,0x00,0x38,0x00};   // 9×7: щогла, що роздає
 
 // Батарейка: заокруглений корпус, усередині рідина з хвилькою. Заряджається — рівень переливається і видно блискавку;
 // майже порожня — блимає. Сама батарейка завжди стоїть на місці.
@@ -367,7 +368,7 @@ void uiIconLive(int x, int y, const uint8_t* ic, bool sel) {
 #endif
   if (cur != ic) { cur = ic; t0 = millis(); }
   uint32_t e = millis() - t0;
-  int dy = e < 260 ? (int)roundf(sinf(e / 260.0f * 3.14159f) * 2) : 0;                 // стрибок у мить вибору
+  int dy = e < 300 ? (int)roundf(sinf(e / 300.0f * 6.28318f) * 1.3f) : 0;              // підскок у мить вибору: піксель угору, піксель униз — бульбашки не торкається
 #if HAS_PSRAM
   if (an) { const uint32_t c = e % 2300; u8g2.drawXBM(x, y - dy, 16, 16, e > 120 && c < 1440 ? an->f[c / 180 % 4] : ic); return; }      // два цикли по чотири кадри, потім пауза
 #endif
@@ -392,9 +393,15 @@ int uiStatus(int right) {
   x -= 3;
 #ifndef UI_NO_NET_STATUS
   extern bool btEnabled();
-  if (netState() == NET_CONNECTED) { x -= 7; u8g2.drawXBM(x, 2, 7, 6, ST_WIFI); x -= 2; }
-  else if (netApOn()) { x -= 7; u8g2.drawXBM(x, 2, 7, 6, ST_AP); x -= 2; }
+  if (netState() == NET_CONNECTED) { x -= 9; u8g2.drawXBM(x, 2, 9, 7, ST_WIFI); x -= 2; }
+  else if (netApOn()) { x -= 9; u8g2.drawXBM(x, 2, 9, 7, ST_AP); x -= 2; }
   if (btEnabled()) { x -= 5; u8g2.drawXBM(x, 1, 5, 9, ST_BT); x -= 2; }
+#endif
+#if HAS_PSRAM                                                       // справи у фоні: завантаження й таймер видно з будь-якого екрана
+  extern bool timerRunning(); const uint32_t t = millis();
+  if (dlCount()) { x -= 7; const int k = t / 110 % 4; u8g2.drawVLine(x + 3, 1 + max(0, k - 1), 4); u8g2.drawHLine(x + 1, 3 + k - max(0, k - 2), 5); u8g2.drawHLine(x + 2, 4 + k - max(0, k - 2), 3); u8g2.drawHLine(x, 9, 7); x -= 2; }
+  { extern bool musicBack(); if (musicBack()) { x -= 6; const int k = t / 260 & 1; u8g2.drawVLine(x + 3, 1 + k, 7); u8g2.drawPixel(x + 4, 2 + k); u8g2.drawPixel(x + 5, 3 + k); u8g2.drawBox(x, 7 + k, 3, 2); u8g2.drawPixel(x + 1, 6 + k); x -= 2; } }
+  if (timerRunning()) { x -= 7; u8g2.drawHLine(x + 2, 1, 3); u8g2.drawHLine(x + 2, 8, 3); u8g2.drawVLine(x, 3, 4); u8g2.drawVLine(x + 6, 3, 4); u8g2.drawPixel(x + 1, 2); u8g2.drawPixel(x + 5, 2); u8g2.drawPixel(x + 1, 7); u8g2.drawPixel(x + 5, 7); const float a = t / 1000.0f * 1.5708f; u8g2.drawLine(x + 3, 5, x + 3 + (int)roundf(cosf(a) * 2), 5 + (int)roundf(sinf(a) * 2)); x -= 2; }
 #endif
   return x;
 }
@@ -546,7 +553,7 @@ int uiPageX(int page, float pos) {
 }
 // Вибраний рядок із довгою назвою: пауза → плавно до кінця → пауза → плавно назад
 static bool menuDraw = false;                      // список у бічній панелі: до кутка не дістає
-static int clipT = 0, clipB = 64;                  // межі списку, що малюється зараз
+static int clipT = 0, clipB = 64, clipR = 128;     // межі списку, що малюється зараз
 void uiTextRow(int x, int y, const char* s, int maxW, bool sel) {
   static uint32_t t0 = 0; static uint32_t key = 0;
   int w = uiUTF8Width(s);
@@ -555,9 +562,9 @@ void uiTextRow(int x, int y, const char* s, int maxW, bool sel) {
   if (h != key) { key = h; t0 = millis(); }
   int extra = w - maxW; uint32_t go = extra * 28, pause = 900, e = (millis() - t0) % (2 * (go + pause));
   float k = e < pause ? 0 : e < pause + go ? (float)(e - pause) / go : e < 2 * pause + go ? 1 : 1 - (float)(e - 2 * pause - go) / go;
-  u8g2.setClipWindow(x, clipT, x + maxW, clipB);
+  u8g2.setClipWindow(x, clipT, min(clipR, x + maxW), clipB);
   uiDrawUTF8(x - (int)roundf(extra * easeInOutQuad(k)), y, s);
-  u8g2.setClipWindow(0, clipT, 128, clipB);
+  u8g2.setClipWindow(0, clipT, clipR, clipB);
 }
 
 // ══ Список ════════════════════════════════════════════════════════════════════
@@ -587,10 +594,10 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   springTo(l.cur, l.vel, (float)l.idx, 360, 36);   // майже критичне згасання: без відскоку за край
 
   bool bar = l.count > vis;
-  int right = bar ? 122 : 127;          // ширина рядка (місце під смугу прокрутки)
+  int right = l.w - (bar ? 6 : 1);      // ширина рядка (місце під смугу прокрутки)
   int areaH = vis * l.rowH;
   clipT = l.top; clipB = min(64, l.top + areaH);
-  u8g2.setClipWindow(0, clipT, 128, clipB);
+  u8g2.setClipWindow(0, clipT, clipR = l.w, clipB);
   u8g2.setFontMode(1);
   int cy = l.top + (int)roundf((l.cur - l.scroll) * l.rowH);
   u8g2.setDrawColor(1);
@@ -607,9 +614,14 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
   }
   // 2) курсор — XOR поверх рядків: інвертує рівно те, що під ним (значок, текст, перемикач),
   //    тому між рядками, під час руху і біля значків нічого не «з'їжджає» і не зникає
+  // рядок зі значком (17 px): бульбашка на піксель нижча за крок, а значки мають по пікселю відступу — сусіди її не торкаються
+  const int bh = l.rowH >= 17 && !l.two ? l.rowH - 1 : l.rowH;
+#if defined(GAMEOS_EMU)
+  if (l.t0 && millis() - l.t0 > 700 && l.scroll == want && fabsf(l.cur - l.idx) < 0.01f) { extern void rowCheck(int, int, int, int, int); rowCheck(cy, bh, right, clipT, clipB); }
+#endif
   u8g2.setDrawColor(2);
-  if (outline) u8g2.drawRFrame(0, cy, right, l.rowH, 3);
-  else uiXorBox(0, cy, right, l.rowH, 2);
+  if (outline) u8g2.drawRFrame(0, cy, right, bh, 3);
+  else uiXorBox(0, cy, right, bh, 2);
   u8g2.setDrawColor(1);
   // поява: рядки «відкриваються» зліва направо один за одним
   if (!l.t0 || navJustEntered()) l.t0 = millis();
@@ -620,15 +632,15 @@ void uiListDraw(UiList& l, void (*drawItem)(int, int, bool, void*), void* ctx) {
       for (int k = 0; k <= vis; k++) {
         float p = constrain(((int)e - k * 45) / 220.0f, 0.0f, 1.0f);
         if (p >= 1) continue;
-        int edge = (int)(easeOutCubic(p) * 128);
+        int edge = (int)(easeOutCubic(p) * l.w);
         int y = l.top + k * l.rowH;
-        u8g2.drawBox(edge, y, 128 - edge, l.rowH);
+        u8g2.drawBox(edge, y, l.w - edge, l.rowH);
       }
       u8g2.setDrawColor(1);
     }
   }
-  u8g2.setMaxClipWindow(); clipT = 0; clipB = 64;
-  if (bar) uiScrollbar(125, l.top + 1, areaH - 2, (int)roundf(l.scroll), vis, l.count);
+  u8g2.setMaxClipWindow(); clipT = 0; clipB = 64; clipR = 128;
+  if (bar) uiScrollbar(l.w - 3, l.top + 1, areaH - 2, (int)roundf(l.scroll), vis, l.count);
   // утримання A на пункті — та сама нижня панель, що й для виходу
   if (l.hold > 0.01f) uiHoldShow(l.hold, "Hold");
 }

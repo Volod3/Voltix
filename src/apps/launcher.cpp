@@ -139,47 +139,70 @@ static int labelPrev = 0, labelDir = 1; static uint32_t labelT = 0, selT = 0;
 // Великі значки — не картинки, а формули: за будь-якого розміру й кута краї рівні, тому центральний значок плавно росте,
 // шестерня крутиться без «сходинок», а геймпад погойдується. Координати — в одиницях 24×16 для геймпада.
 static bool inCapsule(float x, float y, float ax, float ay, float bx, float by, float r) { float dx = bx - ax, dy = by - ay, k = constrain(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f); x -= ax + dx * k; y -= ay + dy * k; return x * x + y * y < r * r; }
-// Корпус геймпада рахується один раз у вчетверо більшій точності, далі лише читається під потрібним кутом; кнопки — формулою
-static const int PAD_W = 100, PAD_H = 90; static uint8_t padBody[PAD_W * PAD_H / 8 + 1]; static bool padReady = false;
+// Корпус геймпада рахується один раз у вчетверо більшій точності, кнопки — формулою. Кнопки й хрестовина стоять рівно на пікселях.
+static const int PAD_W = 100, PAD_H = 80; static uint8_t padBody[PAD_W * PAD_H / 8 + 1]; static bool padReady = false;
 static void padMake() {
   padReady = true; for (int y = 0; y < PAD_H; y++) for (int x = 0; x < PAD_W; x++) {
     const float g = fabsf((x + 0.5f - PAD_W / 2) / 4), v = (y + 0.5f - PAD_H / 2) / 4;
-    // бампери — два невеликі виступи на плечах корпусу
-    const bool bumper = inCapsule(g, v, 5.1f, -7.7f, 7.0f, -7.2f, 1.25f);
-    if (!bumper && !inCapsule(g, v, 0, -2.0f, 5.9f, -2.0f, 5.7f) && !inCapsule(g, v, 7.4f, -1, 9.2f, 5.0f, 2.75f)) continue;
-    if (fabsf(g - 1.3f) < 0.75f && fabsf(v + 3.6f) < 0.4f) continue; const int i = y * PAD_W + x; padBody[i >> 3] |= 1 << (i & 7);
+    if (g > 0.5f && g < 2.0f && v > -4.2f && v < -3.3f) continue;                    // Select і Start
+    const bool bumper = inCapsule(g, v, 5.0f, -7.2f, 7.6f, -6.4f, 1.05f);             // бампери — два невеликі виступи на плечах
+    if (!bumper) {
+      const float ax = g / 7.4f, ay = (v - 7.8f) / 5.4f; if (ax * ax + ay * ay < 1) continue;     // арка знизу між ручками
+      const float k = constrain(((g - 7.8f) * 2.3f + (v + 1.0f) * 6.6f) / 48.85f, 0.0f, 1.0f), dx = g - 7.8f - 2.3f * k, dy = v + 1.0f - 6.6f * k, r = 3.9f - 2.2f * k;       // ручка звужується донизу
+      if (dx * dx + dy * dy >= r * r && !inCapsule(g, v, 0, -1.9f, 6.4f, -1.9f, 5.1f) && !(g < 8 && v > -1 && v < 3.6f)) continue;
+    }
+    const int i = y * PAD_W + x; padBody[i >> 3] |= 1 << (i & 7);
   }
 }
 static inline bool padAt(float x, float y, int press, int arm) {      // press — яка з чотирьох кнопок натиснута, arm — який бік хрестовини
-  const int bx = (int)(x * 4 + PAD_W / 2), by = (int)(y * 4 + PAD_H / 2); if ((unsigned)bx >= (unsigned)PAD_W || (unsigned)by >= (unsigned)PAD_H) return false; const int i = by * PAD_W + bx; if (!(padBody[i >> 3] >> (i & 7) & 1)) return false;
-  const float dy = y + 2.0f; if (dy < -3.7f || dy > 3.7f) return true;
-  if (x < 0) { const float dx = x + 6.1f, w = 0.95f, l = 2.75f; if (dx < -3.7f || dx > 3.7f) return true; if (dx > -w && dx < w && dy > (arm == 0 ? -l - 0.6f : -l) && dy < (arm == 2 ? l + 0.6f : l)) return false; return !(dy > -w && dy < w && dx > (arm == 3 ? -l - 0.6f : -l) && dx < (arm == 1 ? l + 0.6f : l)); }
-  const float dx = x - 6.1f; if (dx < -3.7f || dx > 3.7f) return true; const float ax = fabsf(dx), ay = fabsf(dy); const bool side = ax > ay; const int k = side ? (dx > 0 ? 1 : 3) : (dy < 0 ? 0 : 2); const float ex = side ? ax - 2.15f : ax, ey = side ? ay : ay - 2.15f, r = k == press ? 1.45f : 1.0f; return ex * ex + ey * ey >= r * r;
+  const int bx = (int)floorf(x * 4) + PAD_W / 2, by = (int)floorf(y * 4) + PAD_H / 2; if ((unsigned)bx >= (unsigned)PAD_W || (unsigned)by >= (unsigned)PAD_H) return false; const int i = by * PAD_W + bx; if (!(padBody[i >> 3] >> (i & 7) & 1)) return false;
+  const float dy = y + 2.1f; if (dy < -4.2f || dy > 4.2f) return true;
+  if (x < 0) {
+    const float dx = x + 6.3f, w = 0.9f, l = 2.7f; if (dx < -3.7f || dx > 3.7f) return true;
+    if (dx > -w && dx < w && dy > (arm == 0 ? -l - 0.6f : -l) && dy < (arm == 2 ? l + 0.6f : l)) return false;
+    return !(dy > -w && dy < w && dx > (arm == 3 ? -l - 0.6f : -l) && dx < (arm == 1 ? l + 0.6f : l));
+  }
+  const float dx = x - 6.3f; if (dx < -4.2f || dx > 4.2f) return true;
+  const float ax = fabsf(dx), ay = fabsf(dy); const bool side = ax > ay; const int k = side ? (dx > 0 ? 1 : 3) : (dy < 0 ? 0 : 2);
+  const float ex = side ? ax - 2.4f : ax, ey = side ? ay : ay - 2.4f, r = k == press ? 1.6f : 1.15f;
+  return ex * ex + ey * ey > r * r;
 }
+// Здалеку геймпад завбільшки 20×14: на такому розмірі хрестовину й кнопки чітко передає лише малюнок від руки
+static const uint8_t PAD_FAR[] PROGMEM = {0x70,0xe0,0x00,0xfc,0xff,0x03,0xfe,0xff,0x07,0xdf,0xbf,0x0f,0xdf,0xff,0x0f,0x07,0xef,0x0e,0xdf,0xff,0x0f,0xdf,0xbf,0x0f,0xff,0xff,0x0f,0xff,0xff,0x0f,0x3f,0xc0,0x0f,0x1f,0x80,0x0f,0x0f,0x00,0x0f,0x06,0x00,0x06};
 static void drawItemIcon(int i, int cx, int cy, float scale, float t) {
+  if (!i && scale < 1.04f) { u8g2.drawXBM(cx - 10, cy - 6, 20, 14, PAD_FAR); return; }
   if (!i && !padReady) padMake();
-  const bool still = t <= 0 || vs.animSpeed == 3; const int hw = (int)ceilf((i ? 8.9f : 11.8f) * scale) + 1, hh = (int)ceilf((i ? 8.9f : 9.4f) * scale) + 1; if (!i) cy += (int)roundf(1.15f * scale);
+  const bool still = t <= 0 || vs.animSpeed == 3; const int hw = (int)ceilf((i ? 8.9f : 10.2f) * scale) + 1, hh = (int)ceilf((i ? 8.9f : 8.0f) * scale) + 1; if (!i) cy += (int)roundf(1.15f * scale);
   float a = 0; int press = -1, arm = -1; float hop[4] = {0, 0, 0, 0}, spin = 0.7854f;
   if (!still && i == 0) { a = sinf(t * 2.2f) * 0.08f * min(1.0f, t); int s = (int)(t * 3.2f); press = s % 8 < 4 ? s % 4 : -1; arm = s % 8 >= 4 ? s % 4 : -1; cy -= (int)roundf(fabsf(sinf(t * 2.2f)) * 1.0f); }
   if (!still && i == 1 && t > 0.2f) a = fmodf((t - 0.2f) * 0.55f, 0.7854f);
   if (!still && i == 2) { float c = fmodf(t, 2.6f); for (int k = 0; k < 3; k++) { float h = (c - 0.2f - k * 0.16f) / 0.36f; if (h > 0 && h < 1) hop[k] = sinf(h * 3.14159f) * 1.7f; } float s = constrain((c - 0.9f) / 0.7f, 0.0f, 1.0f); spin += easeInOutQuad(s) * 1.5708f; }
   const float c = cosf(a), s = sinf(a), inv = (i == 0 ? 1.2f : 1.05f) / scale, sc = cosf(spin), ss = sinf(spin); uint8_t* const buf = u8g2.getBufferPtr();
-  for (int y = max(-hh, -cy); y < hh && cy + y < 64; y++) {
-    const float py = (y + 0.5f) * inv; uint8_t* const row = buf + ((cy + y) >> 3) * 128; const uint8_t bit = 1 << ((cy + y) & 7);
-    for (int x = max(-hw, -cx); x < hw && cx + x < 128; x++) {
-      const float px = (x + 0.5f) * inv, u = px * c + py * s, v = py * c - px * s; bool on;
-      if (i == 0) on = padAt(u, v, press, arm);
-      else if (i == 1) { const float r2 = u * u + v * v; on = r2 > 8.6f && r2 < 38; if (r2 >= 38 && r2 < 70) {      // зубці: cos(8a) без тригонометрії — тричі подвоєний кут
-          float C = (u * u - v * v) / r2; C = 2 * C * C - 1; C = 2 * C * C - 1; on = r2 < (C > 0.05f ? 70 : 38 + (C + 0.45f) * 40); } }
-      else {                                                 // чотири плитки; права верхня — ромб, що перевертається
-        const bool r = u > 0, b = v > 0; const int k = b * 2 + r; float ex = u - (r ? 4.15f : -4.15f), ey = v - (b ? 4.15f : -4.15f) + (k == 1 ? 0 : hop[k == 0 ? 1 : k == 2 ? 0 : 2]);
-        if (k == 1) { const float m = ex * sc + ey * ss; ey = ey * sc - ex * ss; ex = m; } ex = fabsf(ex); ey = fabsf(ey); const float h = k == 1 ? 3.0f : 3.45f; on = ex < h && ey < h && ex + ey < 2 * h - 1.0f;
-      }
-      if (on) row[cx + x] |= bit;
+  auto hit = [&](float px, float py) -> bool {
+    if (i == 0) return padAt(px, py, press, arm);
+    const float u = px * c + py * s, v = py * c - px * s;
+    if (i == 1) {
+      const float r2 = u * u + v * v; if (r2 <= 8.6f || r2 >= 70) return false; if (r2 < 38) return true;
+      float C = (u * u - v * v) / r2; C = 2 * C * C - 1; C = 2 * C * C - 1; return r2 < (C > 0.05f ? 70 : 38 + (C + 0.45f) * 40);      // зубці: cos(8a) без тригонометрії — тричі подвоєний кут
     }
+    // чотири плитки; права верхня — ромб, що перевертається
+    const bool r = u > 0, b = v > 0; const int k = b * 2 + r; float ex = u - (r ? 4.15f : -4.15f), ey = v - (b ? 4.15f : -4.15f) + (k == 1 ? 0 : hop[k == 0 ? 1 : k == 2 ? 0 : 2]);
+    if (k == 1) { const float m = ex * sc + ey * ss; ey = ey * sc - ex * ss; ex = m; }
+    ex = fabsf(ex); ey = fabsf(ey); const float h = k == 1 ? 3.0f : 3.45f; return ex < h && ey < h && ex + ey < 2 * h - 1.0f;
+  };
+  // Піксель світиться, якщо фігура накриває більше половини його площі: дрібні деталі не губляться, а краї не смикаються на ходу.
+  // Чотири кути однакові — решту точок не рахуємо.
+  const float d0 = inv / 6, d1 = inv / 2, d2 = inv * 5 / 6;
+  auto area = [&](float x, float y) -> bool {
+    int n = hit(x + d0, y + d0) + hit(x + d2, y + d0) + hit(x + d0, y + d2) + hit(x + d2, y + d2); if (n == 0 || n == 4) return n;
+    n += hit(x + d1, y + d1) + hit(x + d1, y + d0) + hit(x + d1, y + d2) + hit(x + d0, y + d1) + hit(x + d2, y + d1); return n > 4;
+  };
+  for (int x = max(-hw, -cx); x < hw && cx + x < 128; x++) {
+    const int lean = i ? 0 : (int)roundf((x + 0.5f) * a);     // геймпад нахиляється зсувом цілих стовпчиків: кнопки лишаються рівними
+    for (int y = max(-hh, -cy); y < hh && cy + y < 64; y++) if (area(x * inv, (y - lean) * inv)) buf[((cy + y) >> 3) * 128 + cx + x] |= 1 << ((cy + y) & 7);
   }
 }
-static float iconW(int i, float scale) { return (i == 0 ? 24 : 17) * scale; }
+static float iconW(int i, float scale) { return (i == 0 ? 21 : 17) * scale; }
 
 static float frameW = 58, frameWV = 0, frameH = 38, frameHV = 0;
 static void drawMainBody(int oy) {
@@ -259,11 +282,11 @@ static const char* const A_MUTE[]    = {"......#.......", ".....##.......", "...
 static const char* const A_TORCH[]   = {".1....1....1.", "..1...1...1..", ".............", "..#########..", "..#########..", "...#######...", "....#####....", "....##.##....", "....##.##....", "....#####....", "....#####....", "....#####....", ".....###....."};
 static const char* const A_BULB[]    = {"....#####....", "..##.....##..", ".##.......##.", ".#...1.1...#.", ".#..1.1.1..#.", ".#..1.1.1..#.", ".##..1.1..##.", "..##.1.1.##..", "...#.1.1.#...", "...#######...", ".............", "...#######...", "....#####...."};
 static const char* const A_BT[]      = {"....##...", "....###..", "#...#.##.", "##..#..##", ".##.#.##.", "..#####..", "...###...", "..#####..", ".##.#.##.", "##..#..##", "#...#.##.", "....###..", "....##..."};
-static const char* const A_WIFI[]    = {"....3333333....", "..33333333333..", ".333.......333.", "33...........33", ".....22222.....", "...222222222...", "...22.....22...", "...............", "......###......", "......###......", "......###......"};
+static const char* const A_WIFI[]    = {"....3333333....", "..33333333333..", ".3333.....3333.", "333.........333", ".3...22222...3.", "...222222222...", "...222...222...", "....2.....2....", "......###......", ".....#####.....", "......###......", ".......#......."};
 struct TileArt { const char* const* rows; uint8_t n; };
 static float glow[5];                                        // 0 — вимкнено, 1 — увімкнено, плавно
 static void drawTileIcon(int i, int oy, bool sel) {
-  const int x = TILE_X[i], hop = sel && vs.animSpeed != 3 && millis() - tLabelT < 240 ? (int)roundf(sinf((millis() - tLabelT) / 240.0f * 3.14159f) * 2) : 0, y = TILE_Y + oy - hop;
+  const int x = TILE_X[i], hop = sel && vs.animSpeed != 3 && millis() - tLabelT < 240 ? (int)roundf(sinf((millis() - tLabelT) / 240.0f * 3.14159f) * 2) : 0, y = TILE_Y + oy;     // підскакує значок у плитці, сама плитка стоїть: кільце її не перекриває
   animTo(glow[i], tileOn(i) ? 1.0f : 0.0f, 0.22f); const float g = glow[i];
   const bool live = sel && vs.animSpeed != 3; const uint32_t now = millis();
   if (y + TILE_W <= 0) return;
@@ -272,9 +295,9 @@ static void drawTileIcon(int i, int oy, bool sel) {
   if (fill) uiXorFill(x, y, TILE_W, fill, now);
   u8g2.setDrawColor(2);                                      // значок інвертує те, що під ним
   if (i == 0 && vs.panelTile) { if (y >= 0) uiIconLive(x + 3, y + 3, FIRST[vs.panelTile].icon, sel); u8g2.setDrawColor(1); return; }
-  static const TileArt ART[5] = {{A_SPEAKER, 13}, {A_TORCH, 13}, {A_BULB, 13}, {A_BT, 13}, {A_WIFI, 11}};
+  static const TileArt ART[5] = {{A_SPEAKER, 13}, {A_TORCH, 13}, {A_BULB, 13}, {A_BT, 13}, {A_WIFI, 12}};
   TileArt a = i == 0 && !tileOn(0) ? TileArt{A_MUTE, 13} : ART[i];
-  const int w = strlen(a.rows[0]), x0 = x + (TILE_W - w + 1) / 2, y0 = y + (TILE_W - a.n + 1) / 2;
+  const int w = strlen(a.rows[0]), x0 = x + (TILE_W - w + 1) / 2, y0 = y + (TILE_W - a.n + 1) / 2 - hop;
   int layers = 3;
   if (live) layers = i == 4 || i == 0 ? (now / 260) % (i ? 4 : 3) + (i ? 1 : 0) : i == 1 ? (now / 300) % 3 > 0 : (now / 90) % 13 != 3;       // хвилі розходяться, промені блимають, нитка лампи мерехтить
   if (i == 2 && g < 0.5f) layers = 0;                        // вимкнена лампочка — без нитки
@@ -442,6 +465,12 @@ static const ListItem APPS[] = {
   {"About", ICON_INFO, MODE_INFORMATION, ""},
 };
 
+// Для веб-меню: усе, що можна запустити, зі своїми іконками
+bool launcherItem(int i, const char*& name, const uint8_t*& icon, const char*& hint, int& mode, bool& game) {
+  const int g = sizeof(GAMES) / sizeof(GAMES[0]), a = sizeof(APPS) / sizeof(APPS[0]); if (i < 0 || i >= g + a) return false;
+  const ListItem& it = i < g ? GAMES[i] : APPS[i - g]; name = it.name; icon = it.icon; hint = it.hint; mode = it.mode; game = i < g; return true;
+}
+
 struct ListCtx { const ListItem* items; };
 static void drawListItem(int i, int y, bool sel, void* ctx) {
   const ListItem& it = ((ListCtx*)ctx)->items[i];
@@ -455,7 +484,7 @@ static void drawListItem(int i, int y, bool sel, void* ctx) {
 }
 
 static void runList(UiList& l, const ListItem* items, int n, const char* title, const uint8_t* icon) {
-  l.count = n; l.rowH = 17; l.top = 12; l.visible = 3; l.wrap = true;   // 3 × 17 = до самого низу
+  l.count = n; l.rowH = 17; l.top = 13; l.visible = 3; l.wrap = true;   // 3 × 17 = до самого низу
   if (navJustEntered()) { l.cur = l.idx; l.vel = 0; }
   uiListInput(l);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { audioEvent(SND_SELECT); navGo(items[l.idx].mode); return; }
@@ -479,3 +508,4 @@ void launcherAppsRun() { runList(appsL, APPS, sizeof(APPS) / sizeof(APPS[0]), "O
 
 // Скинути позиції курсорів (емулятор перед кожним сценарієм)
 void launcherReset() { extern void luaAppsReset(); luaAppsReset(); mIdx = 0; mPos = 0; topOpen = false; topY = 0; launchT = 0; enterT = 0; tIdx = 4; tPos = 4; tBat = false; gamesL = UiList(); appsL = UiList(); }
+void goHome() { extern void toolsReset(), settingsReset(), btReset(); currentMode = MODE_MENU; keyConsumeAll(); launcherReset(); toolsReset(); settingsReset(); btReset(); }   // одразу в головне меню, звідки завгодно

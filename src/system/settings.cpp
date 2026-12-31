@@ -1,5 +1,6 @@
 // Voltix — розширені налаштування (див. settings.h)
 #include "settings.h"
+#include "ai.h"
 #include <Preferences.h>
 #include <EEPROM.h>
 
@@ -29,13 +30,13 @@ void settingsLoad() {
   if (!vs.apSsid[0]) strcpy(vs.apSsid, "GameOS");
   if (strlen(vs.apPass) && strlen(vs.apPass) < 8) strcpy(vs.apPass, "12345678");
   if (vs.gameSpeed > 2) vs.gameSpeed = 1;
-  if (vs.aiBot > 7) vs.aiBot = 0;
+  if (vs.aiBot >= aiBotCount()) vs.aiBot = 0;
   if (vs.cursorStyle > 1) vs.cursorStyle = 0;
   if (vs.transStyle > 2) vs.transStyle = 0;
   if (vs.toastTime > 2) vs.toastTime = 1;
   if (vs.startScreen > 2) vs.startScreen = 0;
   if (vs.ssStyle > 1) vs.ssStyle = 0;
-  if (vs.aiProvider > 5) vs.aiProvider = 0;
+  if (vs.aiProvider >= AP_COUNT) vs.aiProvider = 0;
   vs.aiModel[sizeof(vs.aiModel) - 1] = 0; vs.aiKey[sizeof(vs.aiKey) - 1] = 0;
   if (vs.batCap < 100 || vs.batCap > 10000) vs.batCap = 360;
   if (vs.batCap == 1000 && !vs.batCapKnown) vs.batCap = 360;      // старе «типове» число; справжній акумулятор — 360 мА·год

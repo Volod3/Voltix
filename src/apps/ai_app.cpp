@@ -527,16 +527,16 @@ static void runKeys() {
 static bool firstFree(int i) { for (int k = 0; k < i; k++) if (!aiChatMsgCount(k)) return false; return true; }
 static void chatItem(int i, int y, bool, void*) {
   bool any = aiChatMsgCount(i);
-  if (any) u8g2.drawXBM(2, y, 16, 16, aiBot(aiChatBot(i)).logo); else { u8g2.drawRFrame(3, y + 1, 14, 14, 4); u8g2.drawHLine(7, y + 8, 6); u8g2.drawVLine(10, y + 5, 6); u8g2.drawPixel(9, y + 8); }
+  if (any) u8g2.drawXBM(4, y, 16, 16, aiBot(aiChatBot(i)).logo); else { u8g2.drawRFrame(5, y + 1, 14, 14, 4); u8g2.drawBox(9, y + 7, 6, 2); u8g2.drawBox(11, y + 5, 2, 6); }
   u8g2.setFont(UI_FONT);
-  uiTextFit(23, y + (any ? 9 : 12), any ? aiChatPreview(i) : firstFree(i) ? "New chat" : "Empty", 88);
-  if (any) { u8g2.setFont(u8g2_font_4x6_tf); char b[36]; int n = aiChatMsgCount(i); snprintf(b, sizeof b, "%s, %d message%s", aiBot(aiChatBot(i)).name, n, n == 1 ? "" : "s"); u8g2.drawStr(23, y + 16, b); }
+  uiTextFit(26, y + (any ? 8 : 11), any ? aiChatPreview(i) : firstFree(i) ? "New chat" : "Empty", 85);
+  if (any) { u8g2.setFont(u8g2_font_4x6_tf); char b[36]; int n = aiChatMsgCount(i); snprintf(b, sizeof b, "%s, %d message%s", aiBot(aiChatBot(i)).name, n, n == 1 ? "" : "s"); u8g2.drawStr(26, y + 15, b); }
   if (i == aiChatCurrent()) u8g2.drawDisc(116, y + 8, 2);
 }
 static void openChat(int i, int dir) { if (aiChatSwitch(i)) { lastCount = -1; stick = true; ideaL = UiList(); shownN = 0; reveal = false; go(CHAT, dir); } else { uiToast("Wait for the answer"); audioEvent(SND_ERROR); } }
 
 static void runChats() {
-  chatsL.count = AI_CHATS; chatsL.top = 12; chatsL.rowH = 17; chatsL.visible = 3; chatsL.wrap = true;
+  chatsL.count = AI_CHATS; chatsL.top = 13; chatsL.rowH = 17; chatsL.visible = 3; chatsL.two = true; chatsL.wrap = true;
   uiListInput(chatsL);
   bool fired = false; float h = uiHold(BTN_A, 800, fired); if (h > 0.25f) uiHoldShow(h, "Hold A: Clear");
   if (fired) {
@@ -569,7 +569,7 @@ static void picsScan() {
 }
 static void picItem(int i, int y, bool, void*) { char b[FS_NAME + 10]; strlcpy(b, strrchr(pics[i].path, '/') + 1, sizeof b); if (char* e = strrchr(b, '.')) *e = 0; u8g2.setFont(UI_FONT); uiTextFit(4, y + UI_BASE(13), b, 62); }
 static void runPics() {
-  picsL.count = nPics; picsL.top = 12; picsL.rowH = 13; picsL.visible = 4;
+  picsL.count = nPics; picsL.top = 13; picsL.rowH = 12; picsL.visible = 4;
   if (nPics) uiListInput(picsL);
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { go(CHAT, -1); return; }
   if (nPics && keyPressed(BTN_A)) {

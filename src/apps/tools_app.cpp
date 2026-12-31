@@ -44,9 +44,9 @@ static void item(int i, int y, bool sel, void*) {
   // як у «Налаштуваннях»: значок, назва і дрібна підказка під нею
   uiIconLive(4, y, TOOLS[i].icon, sel);
   u8g2.setFont(UI_FONT);
-  uiDrawUTF8(26, y + 9, TOOLS[i].name);
+  uiDrawUTF8(26, y + 8, TOOLS[i].name);
   u8g2.setFont(u8g2_font_4x6_tf);
-  uiTextFit(26, y + 16, TOOLS[i].hint, 92);
+  uiTextFit(26, y + 15, TOOLS[i].hint, 92);
 }
 
 void appToolsRun() {
@@ -57,7 +57,7 @@ void appToolsRun() {
     if (!alive) { running = -1; keyConsumeAll(); u8g2.startTransition(-1); }
     return;
   }
-  tl.count = N; tl.top = 12; tl.rowH = 17; tl.visible = 3;
+  tl.count = N; tl.top = 13; tl.rowH = 17; tl.visible = 3; tl.two = true;
   uiListInput(tl);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
     const Tool& t = TOOLS[tl.idx];

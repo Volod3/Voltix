@@ -502,7 +502,7 @@ static void runHost() {
     return;
   }
   if (keyPressed(BTN_B)) { bhScanStop(); scr = BS_MENU; audioEvent(SND_BACK); keyConsumeAll(); return; }
-  hostL.count = bhCount(); hostL.top = 12; hostL.rowH = 17; hostL.visible = 3; hostL.wrap = false;
+  hostL.count = bhCount(); hostL.top = 13; hostL.rowH = 17; hostL.visible = 3; hostL.wrap = false;
   uiListInput(hostL);
   if (keyPressed(BTN_A)) {
     audioEvent(SND_SELECT);
@@ -551,7 +551,7 @@ void appUsbPcRun() {
     if (!usbPcStart()) { uiMessage("USB to PC", "Port is busy: turn off", "Controls > USB keyboard", 1800); navBack(); return; }
   }
   switch (scr) { case BS_MOUSE: runMouse(); return; case BS_MEDIA: runMedia(); return; case BS_KEYS: runKeys(); return; case BS_TYPE: runType(); return; case BS_PHRASES: runPhrases(); return; default: break; }
-  ul.count = 4; ul.top = 12; ul.rowH = 17; ul.visible = 3; uiListInput(ul);
+  ul.count = 4; ul.top = 13; ul.rowH = 17; ul.visible = 3; uiListInput(ul);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { static const BtScreen S[4] = {BS_MOUSE, BS_MEDIA, BS_KEYS, BS_PHRASES}; scr = S[ul.idx]; audioEvent(SND_SELECT); keyConsumeAll(); return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   u8g2.clearBuffer(); uiHeader("USB to PC"); uiListDraw(ul, usbItem); u8g2.sendBuffer();
@@ -593,7 +593,7 @@ void appBluetoothRun() {
     case BS_HOST: runHost(); return;
     default: break;
   }
-  menuL.count = 7; menuL.top = 12; menuL.rowH = 17; menuL.visible = 3;
+  menuL.count = 7; menuL.top = 13; menuL.rowH = 17; menuL.visible = 3;
   uiListInput(menuL);
   bool a = keyPressed(BTN_A);
   if (menuL.idx == 0 && (a || keyPressed(BTN_RIGHT) || (keyPressed(BTN_LEFT) && btEnabled()))) {

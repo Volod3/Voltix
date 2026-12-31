@@ -3,6 +3,7 @@
 #include "inet.h"
 #include "net.h"
 #include "board.h"
+#include "disks.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
@@ -22,15 +23,38 @@ static uint32_t startT[IJ_COUNT];            // коли запит почавс
 
 static void setErr(InetJob j, const char* e) { strlcpy(errText[j], e, sizeof errText[j]); status[j] = IS_ERROR; }
 
-// GET з таймаутом і однією повторною спробою; для https сертифікат не перевіряється
-// (на мікроконтролері нема сховища CA)
+static int splitUrl(const char* url, char* host, size_t n) {   // → порт; 0 — адреса зіпсована
+  const char* p = strstr(url, "://"); if (!p) return 0; p += 3; const size_t k = strcspn(p, "/?#"), h = min(k, strcspn(p, ":")); if (!h || h >= n) return 0;
+  memcpy(host, p, h); host[h] = 0; return h < k ? atoi(p + h + 1) : !strncmp(url, "https", 5) ? 443 : 80;
+}
+int netLink(WiFiClientSecure* tls, WiFiClient* plain, const char* host, uint16_t port, uint32_t ms, uint32_t* dnsMs, uint32_t* linkMs, int* tlsErr) {
+  uint32_t t = millis(); IPAddress ip; const bool found = WiFi.hostByName(host, ip); if (dnsMs) *dnsMs = millis() - t; if (!found) return NE_DNS;
+  t = millis(); const bool ok = tls ? tls->connect(ip, port, host, nullptr, nullptr, nullptr) : plain->connect(ip, port, ms); if (linkMs) *linkMs = millis() - t; if (ok) return 0;
+  char b[12]; const int e = tls ? tls->lastError(b, sizeof b) : 0; if (tlsErr) *tlsErr = e;
+  return e == -0x7F00 || e == -0x0010 || e == -0x2880 ? NE_MEM : e < -1 ? NE_TLS : NE_TCP;                 // −1 — до шифрування не дійшло
+}
+// Сервер мовчить — він сам чи весь інтернет? Крихітна сторінка Google відповідає 204; інша відповідь — це Wi-Fi показує свою сторінку входу
+static int blame(int code) {
+  if (code >= 0 || code == NE_MEM || code <= NE_FILE || netState() != NET_CONNECTED) return code;
+  static uint32_t t = 0; static int last = 0; if (t && millis() - t < 15000) return last ? last : code;
+  WiFiClient c; int r = NE_NONET; if (!netLink(nullptr, &c, "clients3.google.com", 80, 4000)) {
+    c.print("GET /generate_204 HTTP/1.1\r\nHost: clients3.google.com\r\nConnection: close\r\n\r\n"); char b[16]; int n = 0; for (uint32_t t0 = millis(); n < 13 && millis() - t0 < 4000;) { const int v = c.read(); if (v >= 0) b[n++] = v; else if (!c.connected()) break; else delay(5); }
+    b[n] = 0; if (n > 11) r = atoi(b + 9) == 204 ? 0 : NE_LOGIN;
+  }
+  c.stop(); last = r; t = millis() | 1; return r ? r : code;
+}
+
+// ── Один запит ───────────────────────────────────────────────────────────────
+// Сертифікат сервера не перевіряється: на мікроконтролері нема сховища CA
+struct Conn { WiFiClient plain; WiFiClientSecure tls; HTTPClient http; String key; uint32_t used = 0; bool busy = false; };      // http останнім: його деструктор звертається до клієнта
+static void connClose(Conn& c) { c.http.end(); c.plain.stop(); c.tls.stop(); c.key = ""; }
+volatile uint32_t inetGot = 0, inetSize = 0, inetGotT = 0; volatile bool inetAbort = false;      // скільки приїхало, скільки має бути, коли приїхало востаннє, «кинь завантаження гри»
+static const size_t SHOP_MAX = 128 * 1024;
 #if HAS_PSRAM
 // З'єднання, що не закриваються одразу: рукостискання TLS триває близько секунди, а наступний запит до того самого сервера обходиться без нього.
-struct Conn { WiFiClient plain; WiFiClientSecure tls; HTTPClient http; String key; uint32_t used = 0; bool busy = false; };      // http останнім: його деструктор звертається до клієнта
 static const int CONNS = 3; static const uint32_t CONN_IDLE = 25000;
 static Conn* conns[CONNS]; static SemaphoreHandle_t connMx = nullptr;
 static String hostKey(const char* url) { const char* p = strstr(url, "://"); if (!p) return ""; const char* e = p + 3; e += strcspn(e, "/?#"); String k; k.concat(url, e - url); return k; }
-static void connClose(Conn& c) { c.http.end(); c.plain.stop(); c.tls.stop(); c.key = ""; }
 static Conn* connGet(const char* url, bool& warm) {
   String k = hostKey(url); Conn* best = nullptr; warm = false; if (!connMx || !k.length()) return nullptr; xSemaphoreTake(connMx, portMAX_DELAY);
   for (Conn* c : conns) if (c && !c->busy && c->key == k) { best = c; warm = true; break; }
@@ -38,20 +62,31 @@ static Conn* connGet(const char* url, bool& warm) {
   if (!best) for (Conn* c : conns) if (c && !c->busy && (!best || c->used < best->used)) best = c;
   if (best) best->busy = true; xSemaphoreGive(connMx); if (best && !warm) { connClose(*best); best->key = k; } return best;
 }
-static void connPut(Conn* c) { c->used = millis(); c->busy = false; }
+static void connPut(Conn* c, bool keep) { if (!keep) connClose(*c); c->used = millis(); c->busy = false; }
 static bool connSweep() {                                    // закрити ті, що давно мовчать; true — ще є відкриті
   bool open = false; if (!connMx) return false; xSemaphoreTake(connMx, portMAX_DELAY);
   for (Conn* c : conns) if (c && !c->busy && c->key.length()) { if (netState() != NET_CONNECTED || millis() - c->used > CONN_IDLE) connClose(*c); else open = true; }
   xSemaphoreGive(connMx); return open;
 }
-volatile uint32_t inetGot = 0, inetGotT = 0; volatile bool inetAbort = false;      // скільки приїхало, коли приїхало востаннє, «кинь завантаження гри»
-#if HAS_PSRAM
 #include <StreamString.h>
 struct CountStr : StreamString { size_t write(const uint8_t* b, size_t n) override { inetGot = inetGot + n; return StreamString::write(b, n); } size_t write(uint8_t c) override { return write(&c, 1); } };      // рахує, скільки вже приїхало
+// Ігри й список приїжджають стиснутими (gzip): 30 КБ замість 78, а розпаковує їх готова функція з пам'яті самого чипа.
+#include "esp32s3/rom/miniz.h"
+static bool gunzip(String& s, size_t limit) {               // true — розпаковано (або й не було стиснуто)
+  const uint8_t* p = (const uint8_t*)s.c_str(); const size_t n = s.length(); if (n < 18 || p[0] != 0x1F || p[1] != 0x8B || p[2] != 8) return true;
+  size_t a = 10; const uint8_t f = p[3]; if (f & 4) a += 2 + (p[a] | p[a + 1] << 8); for (uint8_t bit : {8, 16}) if (f & bit) { while (a < n && p[a]) a++; a++; } if (f & 2) a += 2;
+  const uint32_t size = p[n - 4] | p[n - 3] << 8 | p[n - 2] << 16 | (uint32_t)p[n - 1] << 24; if (a + 8 >= n || !size || size > limit) return false;
+  tinfl_decompressor* d = (tinfl_decompressor*)malloc(sizeof(tinfl_decompressor)); uint8_t* o = (uint8_t*)bigAlloc(size); bool ok = false;      // 11 КБ стану — у купі, а не на стеку задачі
+  if (d && o) { tinfl_init(d); size_t in = n - 8 - a, out = size; ok = tinfl_decompress(d, p + a, &in, o, o, &out, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) == TINFL_STATUS_DONE && out == size; }
+  free(d); if (ok) { s = String(); ok = s.concat((const char*)o, size); } free(o); return ok;
+}
+#else
+static Conn* connGet(const char*, bool& warm) { warm = false; return new (std::nothrow) Conn(); }      // WROOM: пам'яті на відкриті з'єднання немає — після відповіді все звільняємо
+static void connPut(Conn* c, bool) { delete c; }
 #endif
 // HTTPClient бере захищену відповідь по одному байту (Stream::readBytes) — виходило 4 КБ/с. Коли довжина відома, читаємо цілими блоками
 static bool readAll(HTTPClient& h, String& out, bool count, uint32_t timeoutMs) {
-  const size_t n = h.getSize(), B = 2048; WiFiClient* s = h.getStreamPtr(); uint8_t* b = s && out.reserve(n) ? (uint8_t*)malloc(B) : nullptr; if (!b) return false;
+  const size_t n = h.getSize(), B = HAS_PSRAM ? 2048 : 1024; WiFiClient* s = h.getStreamPtr(); uint8_t* b = s && out.reserve(n) ? (uint8_t*)malloc(B) : nullptr; if (!b) return false;
   if (count) inetGot = 0; uint32_t t = millis();
   while (out.length() < n && millis() - t < timeoutMs && !(count && inetAbort)) {
     const int k = s->available() > 0 ? s->read(b, min(B, n - out.length())) : 0;
@@ -59,48 +94,43 @@ static bool readAll(HTTPClient& h, String& out, bool count, uint32_t timeoutMs) 
   }
   free(b); return out.length() == n;
 }
-// Один запит. limit — найбільша відповідь у байтах; -100 — відповідь завелика, -101 — погана адреса
+// limit — найбільша відповідь у байтах
 static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String* post, const char* type, size_t limit, const char* agent) {
-  const bool https = !strncmp(url, "https", 5); int code = -1;
-  for (int go = 0; go < 2; go++) {
-    bool warm; Conn* c = connGet(url, warm); if (!c) { vTaskDelay(pdMS_TO_TICKS(100)); continue; } out = String();
-    if (https) { c->tls.setInsecure(); c->tls.setHandshakeTimeout(timeoutMs / 1000 + 2); }
-    HTTPClient& h = c->http; h.setReuse(true); if (!(https ? h.begin(c->tls, url) : h.begin(c->plain, url))) { connClose(*c); connPut(c); return -101; }
-    h.setTimeout(timeoutMs); h.setConnectTimeout(timeoutMs); h.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); h.setUserAgent(agent); if (post && post->length()) h.addHeader("Content-Type", type);
-    uint32_t t0 = millis(); code = post && post->length() ? h.POST((uint8_t*)post->c_str(), post->length()) : h.GET(); const bool got = code > 0; if (got && h.getSize() > (int)limit) { code = -100; }
-    else if (code == 200 || (post && post->length() && code > 200 && code < 300)) { if (h.getSize() > 0) { if (!readAll(h, out, limit == 128 * 1024, timeoutMs)) { out = String(); code = -11; } } else if (limit == 128 * 1024) { CountStr s; inetGot = 0; h.writeToStream(&s); out = std::move(static_cast<String&>(s)); } else out = h.getString(); if (out.length() > limit) { out = String(); code = -100; } }
-    log_i("[inet] %s %d, %u B, %u ms%s", c->key.c_str(), code, out.length(), (unsigned)(millis() - t0), warm ? ", same connection" : "");
-    if (code == 200) h.end(); else connClose(*c); connPut(c); if (got || netState() != NET_CONNECTED) return code;
-    if (post && post->length() && !(warm && millis() - t0 < 1500)) return code;      // надсилання повторюємо лише тоді, коли сервер сам закрив старе з'єднання
+  const bool https = !strncmp(url, "https", 5), shop = limit == SHOP_MAX, sends = post && post->length(); int code = -1; char host[64]; const int port = splitUrl(url, host, sizeof host); if (!port) return NE_URL;
+  for (int go = 0; go < 2 && !(shop && inetAbort); go++) {
+    bool warm; Conn* c = connGet(url, warm); if (!c) { code = NE_MEM; vTaskDelay(pdMS_TO_TICKS(100)); continue; } out = String();
+    uint32_t t0 = millis(), dns = 0, link = 0; int tls = 0; warm = warm && (https ? c->tls.connected() : c->plain.connected()); code = 0;
+    if (!warm) { if (https) { c->tls.setInsecure(); c->tls.setHandshakeTimeout(timeoutMs / 1000 + 2); c->tls.setTimeout((timeoutMs + 500) / 1000); } code = netLink(https ? &c->tls : nullptr, &c->plain, host, port, timeoutMs, &dns, &link, &tls); }
+    bool got = false;
+    if (!code) {
+      HTTPClient& h = c->http; h.setReuse(HAS_PSRAM); if (!(https ? h.begin(c->tls, url) : h.begin(c->plain, url))) { connPut(c, false); return NE_URL; }
+      h.setTimeout(timeoutMs); h.setConnectTimeout(timeoutMs); h.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); h.setUserAgent(agent); if (sends) h.addHeader("Content-Type", type);
+#if HAS_PSRAM
+      if (shop) h.addHeader("Accept-Encoding", "gzip");
+#endif
+      code = sends ? h.POST((uint8_t*)post->c_str(), post->length()) : h.GET(); got = code > 0;
+      if (got && h.getSize() > (int)limit) code = NE_BIG;
+      else if (code == 200 || (sends && code > 200 && code < 300)) {
+        if (shop) inetSize = max(0, h.getSize());
+        if (h.getSize() > 0) { if (!readAll(h, out, shop, timeoutMs)) { out = String(); code = NE_CUT; got = shop && inetAbort; } }
+#if HAS_PSRAM
+        else if (shop) { CountStr s; inetGot = 0; h.writeToStream(&s); out = std::move(static_cast<String&>(s)); }
+        if (shop && code > 0 && !gunzip(out, limit)) { out = String(); code = NE_CUT; }
+#endif
+        if (code > 0 && h.getSize() <= 0 && !shop) out = h.getString();
+        if (out.length() > limit) { out = String(); code = NE_BIG; }
+      }
+      if (code == 200) h.end();
+    }
+    const uint32_t all = millis() - t0; netNote(host, code, dns, link, all, out.length(), tls, warm); connPut(c, code == 200); if (got || netState() != NET_CONNECTED) return code;
+    if (sends && !(warm && all < 1500)) return code;         // надсилання повторюємо лише тоді, коли сервер сам закрив старе з'єднання
     if (!warm) vTaskDelay(pdMS_TO_TICKS(300));               // DNS/TLS іноді з другої спроби
   }
   return code;
 }
-static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) { return httpDo(url, out, timeoutMs, nullptr, nullptr, 300000, "Voltix/" VOLTIX_VERSION); }
-#else
-static int httpGetOnce(const char* url, String& out, uint32_t timeoutMs) {
-  HTTPClient http;
-  WiFiClient plain;
-  WiFiClientSecure tls;
-  bool https = !strncmp(url, "https", 5);
-  if (https) { tls.setInsecure(); tls.setTimeout(timeoutMs / 1000 + 1); if (!http.begin(tls, url)) return -1; }
-  else if (!http.begin(plain, url)) return -1;
-  http.setTimeout(timeoutMs);
-  http.setConnectTimeout(timeoutMs);
-  http.setReuse(false);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);   // раніше 301/302 давали «Server error»
-  http.setUserAgent("Voltix/" VOLTIX_VERSION);
-  int code = http.GET();
-  if (code == 200) out = http.getString();
-  http.end();
-  return code;
-}
-static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) {
-  int code = httpGetOnce(url, out, timeoutMs);
-  if (code < 0 && netState() == NET_CONNECTED) { vTaskDelay(pdMS_TO_TICKS(300)); code = httpGetOnce(url, out, timeoutMs); }   // DNS/TLS іноді з другої спроби
-  return code;
-}
-#endif
+static int httpGet(const char* url, String& out, uint32_t timeoutMs = 8000) { return httpDo(url, out, timeoutMs, nullptr, nullptr, HAS_PSRAM ? 300000 : 60000, "Voltix/" VOLTIX_VERSION); }
+// Причина словами — одразу в рядок помилки екрана
+static void setWhy(InetJob j, int code) { char b[40]; setErr(j, netWhy(blame(code), b, sizeof b)); }
 
 // ── Останні дані на диску ────────────────────────────────────────────────────
 // Погода й курс з'являються одразу, навіть після вимкнення, а свіжі підтягуються слідом. Координати міста теж не питаємо щоразу.
@@ -133,7 +163,7 @@ String urlEncode(const char* s) {
 static bool fetchIp() {
   String body;
   int code = httpGet("http://ip-api.com/json/?fields=status,message,country,city,lat,lon,timezone,isp,query", body);
-  if (code != 200) { setErr(IJ_IPINFO, code < 0 ? "No connection" : "Server error"); return false; }
+  if (code != 200) { setWhy(IJ_IPINFO, code); return false; }
   JsonDocument d;
   if (deserializeJson(d, body) || strcmp(d["status"] | "", "success")) { setErr(IJ_IPINFO, "Bad answer"); return false; }
   strlcpy(inetIp.ip, d["query"] | "", sizeof inetIp.ip);
@@ -154,13 +184,13 @@ static void jobWeather() {
   if (vs.city[0]) {
     String body;
     String url = String("https://geocoding-api.open-meteo.com/v1/search?count=1&language=uk&format=json&name=") + urlEncode(vs.city);
-    if (httpGet(url.c_str(), body) != 200) { setErr(IJ_WEATHER, "City lookup failed"); return; }
+    const int code = httpGet(url.c_str(), body); if (code != 200) { setWhy(IJ_WEATHER, code); return; }
     JsonDocument d;
     if (deserializeJson(d, body) || !d["results"][0]) { setErr(IJ_WEATHER, "City not found"); return; }
     lat = d["results"][0]["latitude"]; lon = d["results"][0]["longitude"];
     strlcpy(city, d["results"][0]["name"] | vs.city, sizeof city);
   } else {
-    if (!inetIp.valid && !fetchIp()) { setErr(IJ_WEATHER, "Location unknown"); return; }
+    if (!inetIp.valid && !fetchIp()) { setErr(IJ_WEATHER, errText[IJ_IPINFO]); return; }
     lat = inetIp.lat; lon = inetIp.lon; strlcpy(city, inetIp.city, sizeof city);
   }
   char url[420];
@@ -172,7 +202,7 @@ static void jobWeather() {
     "&timezone=auto&forecast_days=7&wind_speed_unit=ms", lat, lon);
   String body;
   int code = httpGet(url, body);
-  if (code != 200) { setErr(IJ_WEATHER, code < 0 ? "No connection" : "Weather server error"); return; }
+  if (code != 200) { setWhy(IJ_WEATHER, code); return; }
   JsonDocument d;
   if (deserializeJson(d, body)) { setErr(IJ_WEATHER, "Bad answer"); return; }
   WeatherData w;
@@ -210,7 +240,7 @@ static void jobWeather() {
 static void jobRates() {
   String body;
   int code = httpGet("https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json", body, 12000);
-  if (code != 200) { setErr(IJ_RATES, code < 0 ? "No connection" : "NBU server error"); return; }
+  if (code != 200) { setWhy(IJ_RATES, code); return; }
   JsonDocument filter;
   filter[0]["cc"] = true; filter[0]["rate"] = true; filter[0]["exchangedate"] = true;
   JsonDocument d;
@@ -261,34 +291,35 @@ static void jobPing() {
 
 // Довільний запит: адресу дає програма, відповідь забирає inetBody(). Канали незалежні: програма у фоні не чекає екрана
 static String fUrl[3], fBody[3], fPost[3], fType[3];
-static void jobFetch(InetJob j) {
-  String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP];
+volatile uint32_t inetSaved = 0; static char savePath[FS_PATH] = ""; static bool (*saveGood)(const char*, size_t) = nullptr;
+void inetSaveTo(const char* path, bool (*good)(const char*, size_t)) { strlcpy(savePath, path, sizeof savePath); saveGood = good; inetSaved = 0; }
 #if HAS_PSRAM
-  String& post = fPost[j - IJ_APP]; const bool sends = post.length(); int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), (j == IJ_SHOP ? 128 : 48) * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String(); char e[24];
-  if (j == IJ_SHOP && !inetAbort && (code < 0 || code >= 403) && code != 404 && code != -100 && !strncmp(url.c_str(), "https://raw.githubusercontent.com/", 34)) {      // GitHub мовчить — той самий файл є в jsDelivr: /хто/що/гілка/шлях → gh/хто/що@гілка/шлях
-    const char* p = url.c_str() + 34; const char* a = strchr(p, '/'); const char* b = a ? strchr(a + 1, '/') : nullptr;
-    if (b) { String m = "https://cdn.jsdelivr.net/gh/"; m.concat(p, b - p); m += '@'; m += b + 1; code = httpDo(m.c_str(), body, 10000, nullptr, "", 128 * 1024, "GameOS/" VOLTIX_VERSION); }
-  }
-       // Вікіпедія відмовляє безіменним клієнтам
-  if (code == 200 || (sends && code > 200 && code < 300)) { status[j] = IS_OK; return; }
-  snprintf(e, sizeof e, code == -100 ? "Answer is too big" : code == -101 ? "Bad address" : code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e);
-#else
-  HTTPClient http; WiFiClient plain; WiFiClientSecure tls; bool https = url.startsWith("https"); body = String();
-  if (https) { tls.setInsecure(); tls.setTimeout(9); }
-  if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { setErr(j, "Bad address"); return; }
-  http.setTimeout(8000); http.setConnectTimeout(8000); http.setReuse(false); http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setUserAgent("GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)");      // Вікіпедія відмовляє безіменним клієнтам
-  String& post = fPost[j - IJ_APP]; if (post.length()) http.addHeader("Content-Type", fType[j - IJ_APP]);
-  int code = post.length() ? http.POST(post) : http.GET(); char e[24]; const bool good = code == 200 || (post.length() && code > 200 && code < 300); post = String();
-  if (!good) { snprintf(e, sizeof e, code < 0 ? "No connection" : code == 429 ? "Too many requests" : "HTTP error %d", code); setErr(j, e); }
-  else if (http.getSize() > 48 * 1024) setErr(j, "Answer is too big");
-  else { body = http.getString(); if (body.length() > 48 * 1024) { body = String(); setErr(j, "Answer is too big"); } else status[j] = IS_OK; }
-  http.end();
+bool arduboyRunning();
+static int saveBody(const String& b) {                      // 200 або NE_…; під час гри чекаємо: запис у внутрішню пам'ять на мить спиняє обидва ядра
+  char path[FS_PATH], tmp[FS_PATH]; strcpy(path, savePath); savePath[0] = 0; const char* sl = strrchr(path, '/'); snprintf(tmp, sizeof tmp, "%.*s/.part", (int)(sl ? sl - path : 0), path); if (saveGood && !saveGood(b.c_str(), b.length())) return NE_FILE; while (arduboyRunning() && !inetAbort) vTaskDelay(pdMS_TO_TICKS(150)); if (inetAbort) return NE_CUT;
+  if (sl && sl != path) { char d[FS_PATH]; snprintf(d, sizeof d, "%.*s", (int)(sl - path), path); LittleFS.mkdir(d); } if (diskFreeFor(path) < b.length() + 16384) return NE_DISK;
+  File f = LittleFS.open(tmp, "w"); size_t at = 0; while (f && at < b.length() && !inetAbort) { const size_t k = min<size_t>(4096, b.length() - at); if (f.write((const uint8_t*)b.c_str() + at, k) != k) break; at += k; inetSaved = at; vTaskDelay(1); }
+  if (f) f.close(); bool ok = at == b.length() && !inetAbort; if (ok) { LittleFS.remove(path); ok = LittleFS.rename(tmp, path); } if (!ok) LittleFS.remove(tmp); fsInvalidate(); return ok ? 200 : inetAbort ? NE_CUT : NE_DISK;
+}
 #endif
+static void jobFetch(InetJob j) {
+  String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP]; String& post = fPost[j - IJ_APP]; const bool sends = post.length(), shop = j == IJ_SHOP;
+  int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), shop ? SHOP_MAX : 48 * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String();      // Вікіпедія відмовляє безіменним клієнтам
+#if HAS_PSRAM
+  if (shop && !inetAbort && (code < 0 || code >= 403) && code != 404 && code != NE_BIG && !strncmp(url.c_str(), "https://raw.githubusercontent.com/", 34)) {      // GitHub мовчить — той самий файл є в jsDelivr: /хто/що/гілка/шлях → gh/хто/що@гілка/шлях
+    const char* p = url.c_str() + 34; const char* a = strchr(p, '/'); const char* b = a ? strchr(a + 1, '/') : nullptr;
+    if (b) { String m = "https://cdn.jsdelivr.net/gh/"; m.concat(p, b - p); m += '@'; m += b + 1; code = httpDo(m.c_str(), body, 10000, nullptr, "", SHOP_MAX, "GameOS/" VOLTIX_VERSION); }
+  }
+#endif
+#if HAS_PSRAM
+  if (shop && savePath[0]) { if (code == 200) { code = saveBody(body); body = String(); } savePath[0] = 0; }
+#endif
+  if (code == 200 || (sends && code > 200 && code < 300)) status[j] = IS_OK; else setWhy(j, code);
 }
 bool inetFetch(const char* url, InetJob j, const char* post, size_t n, const char* type) { if (j < IJ_APP || status[j] == IS_BUSY || strlen(url) > 1000) return false; fUrl[j - IJ_APP] = url; String& p = fPost[j - IJ_APP]; p = String(); if (post) { p.concat(post, n); fType[j - IJ_APP] = type ? type : "text/plain"; } inetRequest(j); return true; }
 const char* inetBody(InetJob j) { return fBody[j - IJ_APP].c_str(); }
 size_t inetBodyLen(InetJob j) { return fBody[j - IJ_APP].length(); }
+void inetFree(InetJob j) { if (status[j] != IS_BUSY) fBody[j - IJ_APP] = String(); }
 
 static void worker(void* q) {
   for (;;) {
@@ -298,7 +329,7 @@ static void worker(void* q) {
 #else
     if (xQueueReceive(jobs, &j, portMAX_DELAY) != pdTRUE) continue;
 #endif
-    if (netState() != NET_CONNECTED) { setErr((InetJob)j, "Wi-Fi not connected"); continue; }
+    if (netState() != NET_CONNECTED) { setErr((InetJob)j, "Wi-Fi is not connected"); continue; }
     switch (j) {
       case IJ_WEATHER: jobWeather(); break;
       case IJ_RATES: jobRates(); break;

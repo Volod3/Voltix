@@ -283,18 +283,29 @@ bool isGameMode();
 static bool gameMuted() { return !vs.gameSound && isGameMode(); }   // «Game sounds» у налаштуваннях
 
 void audioTone(uint16_t f, uint16_t ms, uint8_t loud) {
+#if HAS_PSRAM
+  if (!q || vol == 0 || ms == 0 || (!audioMine && gameMuted())) return; if (!audioMine) audioOther();
+#else
   if (!q || vol == 0 || ms == 0 || gameMuted()) return;
+#endif
   Note n = {f, ms, gen, loud};
   xQueueSend(q, &n, 0);
 }
 void audioRest(uint16_t ms) { if (q && ms) { Note n = {0, ms, gen, 255}; xQueueSend(q, &n, 0); } }
 void audioStop() { gen = gen + 1; holdFreq = 0; if (q) xQueueReset(q); }
 bool audioBusy() { return busyFlag || (q && uxQueueMessagesWaiting(q)); }
-void audioHold(uint16_t f, bool pluck) { holdPluck = pluck; holdFreq = (vol && !gameMuted() ? f : 0); if (pluck) holdSeq = holdSeq + 1; }
+void audioHold(uint16_t f, bool pluck) {
+#if HAS_PSRAM
+  if (f && !audioMine && vol && !gameMuted()) audioOther();
+#endif
+  holdPluck = pluck; holdFreq = (vol && !gameMuted() ? f : 0); if (pluck) holdSeq = holdSeq + 1; }
 
 // ── WAV API ──────────────────────────────────────────────────────────────────
 bool audioPlayWav(const char* path) {
   if (!auxAllowed()) return false;
+#if HAS_PSRAM
+  if (!audioMine) audioOther();
+#endif
   audioStop();
   vTaskDelay(pdMS_TO_TICKS(30));   // дати задачі закрити попередній файл
   if (!wavOpen(path)) return false;
@@ -304,6 +315,9 @@ bool audioPlayWav(const char* path) {
 // Те саме, але з довільного місця (для перемотки відео зі звуком)
 bool audioPlayWavAt(const char* path, uint32_t startMs, uint32_t base) {
   if (!auxAllowed()) return false;
+#if HAS_PSRAM
+  if (!audioMine) audioOther();
+#endif
   audioStop();
   vTaskDelay(pdMS_TO_TICKS(30));
   if (!wavOpen(path, base)) return false;

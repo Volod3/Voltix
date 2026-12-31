@@ -403,7 +403,7 @@ void luaAppOpen(const char* path) { const char* b = strrchr(path, '/'); strlcpy(
 static int permRow[NPERM]; static int nPerm;
 static void permScreen() {
   App& a = app[sel]; nPerm = 0; for (int i = 0; i < NPERM; i++) if (a.want >> i & 1) permRow[nPerm++] = i;
-  pl.count = nPerm + 1; pl.top = 12; pl.rowH = 13; pl.visible = 4; pl.wrap = true; uiListInput(pl);
+  pl.count = nPerm + 1; pl.top = 13; pl.rowH = 12; pl.visible = 4; pl.wrap = true; uiListInput(pl);
   if (keyPressed(BTN_A)) {
     if (pl.idx < nPerm) { a.allow ^= 1 << permRow[pl.idx]; audioEvent(a.allow >> permRow[pl.idx] & 1 ? SND_TOGGLE_ON : SND_TOGGLE_OFF); }
     else { a.asked = true; permsSave(); if (Run* r = findRun(a.file)) r->allow = a.allow & a.want; keyConsumeAll(); scr = S_LIST; if (firstAsk) launch(sel); else { u8g2.startTransition(-1); audioEvent(SND_SUCCESS); } return; }
@@ -451,15 +451,15 @@ void appLuaRun() {
       uiFooter(canAi ? "A: edit  >: AI fix" : "A: edit", "B: back"); u8g2.sendBuffer(); return;
     }
     case S_NEW:
-      nl.count = 3; nl.top = 12; nl.rowH = 17; nl.visible = 3; uiListInput(nl);
+      nl.count = 3; nl.top = 13; nl.rowH = 17; nl.visible = 3; nl.two = true; uiListInput(nl);
       if (keyPressed(BTN_B)) { scr = S_LIST; audioEvent(SND_BACK); u8g2.startTransition(-1); return; }
       if (keyPressed(BTN_A)) { tmpl = nl.idx; strlcpy(newName, T_NAME[tmpl], sizeof newName); keyConsumeAll(); kbOpen("App name", newName, sizeof newName); scr = S_NAME; return; }
-      u8g2.clearBuffer(); uiHeader("New app"); uiListDraw(nl, [](int i, int y, bool, void*) { static const char* const H[3] = {"counter, saves data", "a game in 30 lines", "pins, background"}; u8g2.setFont(UI_FONT); uiTextFit(6, y + 9, T_NAME[i], 112); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(6, y + 15, H[i]); }); u8g2.sendBuffer(); return;
+      u8g2.clearBuffer(); uiHeader("New app"); uiListDraw(nl, [](int i, int y, bool, void*) { static const char* const H[3] = {"counter, saves data", "a game in 30 lines", "pins, background"}; u8g2.setFont(UI_FONT); uiTextFit(6, y + 8, T_NAME[i], 112); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(6, y + 15, H[i]); }); u8g2.sendBuffer(); return;
     case S_NAME: { KbResult k = kbRun(); if (k == KB_RUNNING) return; scr = S_LIST; if (k == KB_DONE && newName[0]) { char f[FS_NAME]; if (makeApp(newName, tmpl, f, sizeof f)) { scanApps(); for (int i = 0; i < nApps; i++) if (!strcmp(app[i].file, f)) { l.idx = i; l.cur = i; } uiToast("Created"); audioEvent(SND_SUCCESS); } } return; }
     default: break;
   }
   // список: програми, останній рядок — «New app»
-  headersStep(); l.count = nApps + 1; l.top = 12; l.rowH = 17; l.visible = 3; l.wrap = true; bool onApp = l.idx < nApps; static UiMenuItem mi[7]; static uint8_t act[7]; static int nm = 0;
+  headersStep(); l.count = nApps + 1; l.top = 13; l.rowH = 17; l.visible = 3; l.wrap = true; bool onApp = l.idx < nApps; static UiMenuItem mi[7]; static uint8_t act[7]; static int nm = 0;
   if (!uiMenuActive()) {
     uiListInput(l); onApp = l.idx < nApps; bool fired = false; if (onApp) uiHold(BTN_A, 500, fired);
     if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
@@ -470,7 +470,7 @@ void appLuaRun() {
   }
   u8g2.clearBuffer(); uiHeader("My apps");
   uiListDraw(l, [](int i, int y, bool s, void*) {
-    if (i == nApps) { u8g2.drawRFrame(5, y + 1, 14, 14, 3); u8g2.drawHLine(9, y + 8, 6); u8g2.drawVLine(12, y + 5, 7); u8g2.setFont(UI_FONT); u8g2.drawStr(26, y + 11, "New app"); return; }
+    if (i == nApps) { u8g2.drawRFrame(5, y + 1, 14, 14, 3); u8g2.drawBox(9, y + 7, 6, 2); u8g2.drawBox(11, y + 5, 2, 6); u8g2.setFont(UI_FONT); u8g2.drawStr(26, y + 11, "New app"); return; }
     u8g2.drawXBM(4, y, 16, 16, app[i].icon); bool on = findRun(app[i].file); u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, app[i].name, on ? 74 : 92, s);
     if (on) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(103, y + 10, "runs"); }
   });

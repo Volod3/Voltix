@@ -2,7 +2,6 @@
 #include <U8g2lib.h>
 #include <EEPROM.h>
 #include <LittleFS.h>
-#include <WebServer.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_task_wdt.h>
@@ -30,6 +29,7 @@ float chipTemp() { return _chipTempCached; }
 #include "system/blehost.h"
 #include "system/net.h"
 #include "system/board.h"
+#include "system/downloads.h"
 
 
 #if CFG_USE_NEOPIXEL
@@ -38,7 +38,6 @@ float chipTemp() { return _chipTempCached; }
 
 const char* ssid = "GameOS";
 const char* password = "12345678";
-WebServer server(80);
 
 VoltixDisplay u8g2(U8G2_R0, U8X8_PIN_NONE, PIN_I2C_SCL, PIN_I2C_SDA);   // піни I2C — з профілю плати
 
@@ -994,6 +993,9 @@ static bool ssAnyButton() {   // фізичні кнопки, веб-пульт,
 // Повертає таймаут: в іграх ЗАВЖДИ вимкнено, в меню/apps — SS_TIMEOUT_MENU_CFG
 static unsigned long ssGetTimeout() {
 #if HAS_PSRAM
+#if HAS_ARDUBOY
+  extern bool shopShowing(); if (shopShowing()) return 0xFFFFFFFFUL;      // показ картинок ігор іде сам
+#endif
   extern bool toysPlaying(); if (toysPlaying()) return 0xFFFFFFFFUL;
 #endif
   if (modeIsGame()) return 0xFFFFFFFFUL; // в іграх скрінсейвер ніколи не активується
@@ -1967,7 +1969,7 @@ void loop() {
  systemLoop();
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
-{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); }
+{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); }
  jankMark("background apps");
  timerService();     // таймер іде у фоні і сам відкриває сигнал
  batteryService();   // історія напруги для екрана батареї

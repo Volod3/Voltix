@@ -1,6 +1,7 @@
 // GameOS Ultra — справжній Arduboy на Pro Micro (див. promicro.h)
 #include "../voltix.h"
 #include "promicro.h"
+#include "oledtap.h"
 #include "avrkernel.h"
 #include "board.h"
 
@@ -12,6 +13,7 @@
 #include <esp_heap_caps.h>
 #include <soc/gpio_sig_map.h>
 #include <soc/gpio_struct.h>
+#include <soc/pcnt_struct.h>
 #include <esp_rom_gpio.h>
 
 static const uint32_t AVR_FLASH = 32768, AVR_PAGE = 128, AVR_EEP = 1024;
@@ -21,54 +23,72 @@ static const char* volatile phase = "";
 static char errText[40] = "";
 static char gamePath[FS_PATH] = "";
 static uint8_t* img = nullptr;            // образ програми (PSRAM)
+static volatile bool cancel = false;
 
 // ═══════════ ISP: програмування ATmega32U4 ═══════════════════════════════════
-// Такт ~1 МГц через регістри GPIO: межа для 16 МГц чипа — 2.6 МГц, запас потрібен для дротів.
-static uint32_t halfCyc = 110;
-static inline void IRAM_ATTR waitCyc(uint32_t n) { uint32_t t = ESP.getCycleCount(); while (ESP.getCycleCount() - t < n) {} }
-static uint8_t IRAM_ATTR xfer(uint8_t v) {
-  uint8_t r = 0;
-  for (int i = 7; i >= 0; i--) {
-    if (v >> i & 1) GPIO.out_w1ts = 1u << PIN_PM_MOSI; else GPIO.out_w1tc = 1u << PIN_PM_MOSI;
-    waitCyc(halfCyc);
-    GPIO.out_w1ts = 1u << PIN_PM_SCK;
-    waitCyc(halfCyc);
-    r = (r << 1) | (GPIO.in >> PIN_PM_MISO & 1);
-    GPIO.out_w1tc = 1u << PIN_PM_SCK;
+// Такт до 2.3 МГц через регістри GPIO: межа для 16 МГц чипа — 2.67 МГц, кожен півперіод має бути довший за 3 його такти (187 нс).
+// Півперіод відлічується від справжнього фронту, тож переривання може його лише подовжити, але не вкоротити.
+static const uint16_t SPD[] = {52, 64, 110, 260, 1500}; static uint8_t spdFrom = 0;      // тактів ESP32 на півперіод; spdFrom — з якої швидкості починати (сповільнюємось, коли перевірка не зійшлась)
+static uint32_t halfCyc = 110, edge = 0;
+static uint32_t IRAM_ATTR cmd32(uint32_t v) {               // 4 байти команди → 4 байти відповіді
+  uint32_t r = 0, t = edge; const uint32_t h = halfCyc, mosi = 1u << PIN_PM_MOSI, sck = 1u << PIN_PM_SCK;
+  for (int i = 0; i < 32; i++, v <<= 1) {
+    if (v & 0x80000000u) GPIO.out_w1ts = mosi; else GPIO.out_w1tc = mosi;
+    while (ESP.getCycleCount() - t < h) {}
+    GPIO.out_w1ts = sck; t = ESP.getCycleCount();
+    while (ESP.getCycleCount() - t < h) {}
+    r = r << 1 | (GPIO.in >> PIN_PM_MISO & 1);
+    GPIO.out_w1tc = sck; t = ESP.getCycleCount();
   }
-  return r;
+  edge = t; return r;
 }
-static uint8_t cmd(uint8_t a, uint8_t b, uint8_t c, uint8_t d) { xfer(a); xfer(b); xfer(c); return xfer(d); }
-static bool ready(uint32_t ms) { for (uint32_t t = millis(); millis() - t <= ms;) { if (!(cmd(0xF0, 0, 0, 0) & 1)) return true; delayMicroseconds(200); } return false; }
+static inline uint8_t cmd(uint8_t a, uint8_t b, uint8_t c, uint8_t d) { return cmd32((uint32_t)a << 24 | b << 16 | c << 8 | d); }
+static bool ready(uint32_t ms) { for (uint32_t t = millis(); millis() - t <= ms;) { if (!(cmd(0xF0, 0, 0, 0) & 1)) return true; delayMicroseconds(30); } return false; }
 
 static void resetLine(bool release) {
   if (release) pinMode(PIN_PM_RST, INPUT);
   else { digitalWrite(PIN_PM_RST, LOW); pinMode(PIN_PM_RST, OUTPUT); digitalWrite(PIN_PM_RST, LOW); }
 }
+static uint32_t signature() { uint32_t s = 0; for (uint8_t i = 0; i < 3; i++) s = s << 8 | cmd(0x30, 0, i, 0); return s; }
 static bool ispBegin() {
   digitalWrite(PIN_PM_SCK, LOW); pinMode(PIN_PM_SCK, OUTPUT); digitalWrite(PIN_PM_MOSI, LOW); pinMode(PIN_PM_MOSI, OUTPUT); pinMode(PIN_PM_MISO, INPUT);
-  static const uint16_t SPD[] = {110, 110, 260, 1500};      // не відповідає — повільніше
-  for (uint16_t h : SPD) {
-    halfCyc = h;
+  for (uint8_t i = spdFrom, again = 1; i < sizeof SPD / sizeof *SPD; again ? again-- : i++) {      // не відповідає — ще раз, потім повільніше
+    halfCyc = SPD[i];
     resetLine(true); delay(2); resetLine(false); delay(22);
-    xfer(0xAC); xfer(0x53); uint8_t echo = xfer(0); xfer(0);
-    if (echo == 0x53) return true;
+    if ((cmd32(0xAC530000) >> 8 & 0xFF) != 0x53) continue;
+    const uint32_t s = signature(); bool same = s && s != 0xFFFFFF; for (int k = 0; k < 6 && same; k++) same = signature() == s;      // підпис читається однаково щоразу — швидкість підходить
+    if (same) return true;
   }
   return false;
 }
 static void ispEnd() { pinMode(PIN_PM_SCK, INPUT); pinMode(PIN_PM_MOSI, INPUT); pinMode(PIN_PM_MISO, INPUT); }   // RESET лишається притиснутим
-static uint32_t signature() { uint32_t s = 0; for (uint8_t i = 0; i < 3; i++) s = s << 8 | cmd(0x30, 0, i, 0); return s; }
 
-static bool flashErase() { cmd(0xAC, 0x80, 0, 0); delay(12); return ready(200); }
-static bool flashPage(uint32_t p, const uint8_t* d) {
-  for (uint32_t w = 0; w < AVR_PAGE / 2; w++) { cmd(0x40, 0, w, d[w * 2]); cmd(0x48, 0, w, d[w * 2 + 1]); }
-  uint32_t wa = p * (AVR_PAGE / 2);
-  cmd(0x4C, wa >> 8, wa, 0);
-  delay(4);
+static bool flashErase() { cmd(0xAC, 0x80, 0, 0); delay(9); return ready(200); }
+// Чип повертає кожен отриманий байт (із запізненням на один), тож усе завантажене в його буфер звіряємо одразу, під час передачі.
+// echoBad — щось дійшло не так: тоді сторінка не пишеться
+static bool echoBad = false; static int echoLast = -1;
+static void sendCheck(uint32_t c) {
+  const uint32_t r = cmd32(c); if (((r ^ c >> 8) & 0xFFFFFF) || (echoLast >= 0 && (int)(r >> 24) != echoLast)) echoBad = true;
+  echoLast = c & 0xFF;
+}
+static bool flashPage(uint32_t p, const uint8_t* d, bool echo) {
+  echoBad = false; echoLast = -1;
+  for (uint32_t w = 0; w < AVR_PAGE / 2; w++) if (d[w * 2] != 0xFF || d[w * 2 + 1] != 0xFF) { sendCheck(0x40000000u | w << 8 | d[w * 2]); sendCheck(0x48000000u | w << 8 | d[w * 2 + 1]); }      // порожні слова в буфері чипа і так 0xFFFF
+  const uint32_t wa = p * (AVR_PAGE / 2), r = cmd32(0x30000000);      // читання підпису: перший байт відповіді — відлуння останнього завантаженого, четвертий — 0x1E
+  if ((echoLast >= 0 && (int)(r >> 24) != echoLast) || (r & 0xFF) != 0x1E) echoBad = true;
+  if (echo && echoBad) return true;
+  echoLast = 0; sendCheck(0x4C000000u | (wa & 0xFFFF) << 8);
+  delay(3);                                                  // сторінка пишеться 3.5–4.5 мс: далі питаємо, чи готово
   return ready(50);
 }
 static void flashRead(uint32_t p, uint8_t* d) {
   for (uint32_t w = 0; w < AVR_PAGE / 2; w++) { uint32_t wa = p * (AVR_PAGE / 2) + w; d[w * 2] = cmd(0x20, wa >> 8, wa, 0); d[w * 2 + 1] = cmd(0x28, wa >> 8, wa, 0); }
+}
+// Сторінка справді записалась і саме туди: її перше і останнє непорожні слова (решту вже звірено під час передачі)
+static bool pageEnds(uint32_t p) {
+  const uint8_t* d = img + p * AVR_PAGE; int a = 0, z = AVR_PAGE - 1; while (a < z && d[a] == 0xFF) a++; while (z > a && d[z] == 0xFF) z--;
+  for (int i : {a, z}) { const uint32_t wa = p * (AVR_PAGE / 2) + i / 2; for (int h = 0; h < 2; h++) if (cmd(h ? 0x28 : 0x20, wa >> 8, wa, 0) != d[(i & ~1) + h]) return false; }
+  return true;
 }
 static bool pageSame(uint32_t p) { uint8_t b[AVR_PAGE]; flashRead(p, b); return !memcmp(b, img + p * AVR_PAGE, AVR_PAGE); }
 static void eepRead(uint8_t* d) { for (uint32_t a = 0; a < AVR_EEP; a++) d[a] = cmd(0xA0, a >> 8, a, 0); }
@@ -138,7 +158,7 @@ static void pauseLine(bool low) {
 static void chipSleep() { resetLine(false); delay(2); if (kernelOn) { pauseLine(true); delay(1); resetLine(true); } else pauseLine(false); }
 
 static uint32_t crcOf(const uint8_t* d, uint32_t n) { uint32_t c = 2166136261u; for (uint32_t i = 0; i < n; i++) c = (c ^ d[i]) * 16777619u; return c; }
-static void eepPath(char* o, size_t n) { strlcpy(o, gamePath, n); char* d = strrchr(o, '.'); if (d) *d = 0; strlcat(o, ".eep", n); }
+static void eepPath(const char* game, char* o, size_t n) { strlcpy(o, game, n); char* d = strrchr(o, '.'); if (d) *d = 0; strlcat(o, ".eep", n); }
 
 // Перше знайомство з цим Pro Micro: зберегти те, що в ньому вже було (гра і її прогрес)
 static void backupChip() {
@@ -164,74 +184,95 @@ static void backupChip() {
 }
 
 // ═══════════ Прийом кадрів ═══════════════════════════════════════════════════
-// Екран на Pro Micro не підключено, але гра однаково шле йому кадри по SPI: 1024 байти поспіль.
-// Лічильник імпульсів (PCNT) рахує такти SCK і будить задачу рівно на 8192-му — процесор не чекає
-// в циклі, як у тестовій прошивці. Якщо гра перед кадром шле команди, беремо останні 1024 байти.
-static const int FB = 1024, RXN = FB + 64;
-static uint8_t* rx = nullptr; static uint8_t frame[FB];
+// Екран на Pro Micro не підключено, але гра однаково шле йому кадри по SPI. SPI-приймач із DMA пише їх у буфер, а лічильник
+// імпульсів (PCNT) рахує такти SCK увесь час, навіть між записами, і будить задачу на кожному 8192-му, тобто на межі кадру.
+// Коли починати запис і що з прийнятого картинка, а що команди, вирішує oledtap.h (його перевірено на потоках 317 ігор).
+static const int FB = 1024;
+static uint8_t frame[FB];
 static SemaphoreHandle_t frameLock = nullptr, frameReady = nullptr;
 static TaskHandle_t snoopTask = nullptr;
 static volatile bool snoopOn = false, snoopIdle = true;
-static volatile uint8_t fps = 0; static uint32_t frames = 0, resyncs = 0;
+static volatile uint8_t fps = 0; static uint32_t frames = 0;
 
-static void IRAM_ATTR onFull(void*) { BaseType_t w = pdFALSE; if (snoopTask) vTaskNotifyGiveFromISR(snoopTask, &w); if (w) portYIELD_FROM_ISR(); }
+static volatile uint32_t wraps = 0, edgeAt = 0; static volatile uint8_t goAtEdge = 0;      // goAtEdge: 1 — почати запис рівно на межі, 2 — почато точно, 3 — невідомо, з якого біта
+static inline uint32_t IRAM_ATTR sckNow() { return PCNT.cnt_unit[0].pulse_cnt_un & 0xFFFF; }
+static inline void IRAM_ATTR csLine(bool hi) { if (hi) GPIO.out1_w1ts.val = 1u << (PIN_PM_CS - 32); else GPIO.out1_w1tc.val = 1u << (PIN_PM_CS - 32); }
+static void IRAM_ATTR onFull(void*) {
+  wraps = wraps + 1;
+  if (goAtEdge == 1) { const uint32_t a = sckNow(); csLine(false); const uint32_t b = sckNow(); edgeAt = wraps * 8192 + a; goAtEdge = a == b ? 2 : 3; }
+  BaseType_t w = pdFALSE; if (snoopTask) vTaskNotifyGiveFromISR(snoopTask, &w); if (w) portYIELD_FROM_ISR();
+}
+
+struct TapHw {
+  uint8_t* rx = nullptr; spi_slave_transaction_t t = {}; bool armed = false; uint32_t fpsT = 0, fpsN = 0;
+  bool on() { return snoopOn; }
+  uint32_t us() { return micros(); }
+  uint32_t pos() {                                           // тактів SCK від останнього обнулення
+    for (;;) { const uint32_t w = wraps, c = sckNow(); const bool late = (PCNT.int_raw.val & 1) && c < 4096; if (w == wraps) return (w + late) * 8192 + c; }      // late — лічильник уже перескочив, а переривання ще не встигло
+  }
+  void zero() { pcnt_counter_pause(PCNT_UNIT_0); pcnt_counter_clear(PCNT_UNIT_0); wraps = 0; ulTaskNotifyTake(pdTRUE, 0); pcnt_counter_resume(PCNT_UNIT_0); }
+  void arm();
+  void start() { csLine(false); }
+  int stop(uint32_t& at) {
+    csLine(true); at = pos(); spi_slave_transaction_t* r = nullptr;
+    if (spi_slave_get_trans_result(SPI2_HOST, &r, pdMS_TO_TICKS(50)) != ESP_OK) return 0;      // запис лишається заряджений
+    armed = false; return min<int>(r->trans_len, t.length);
+  }
+  bool edge(int ms) {
+    const uint32_t m = millis(); if (m - fpsT >= 1000) { fps = min<uint32_t>(fpsN, 255); fpsN = 0; fpsT = m; }
+    return ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms));
+  }
+  uint32_t startAtEdge() {
+    static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED; uint32_t was = pos(), at = millis(); goAtEdge = 1;
+    while (goAtEdge == 1) {
+      edge(1); const uint32_t p = pos(); if (p != was) { was = p; at = millis(); }
+      if (goAtEdge == 1 && (!snoopOn || millis() - at > 2)) { portENTER_CRITICAL(&mux); const bool off = goAtEdge == 1; if (off) goAtEdge = 0; portEXIT_CRITICAL(&mux); if (off) return ~0u; }      // потік затих
+    }
+    const bool ok = goAtEdge == 2; goAtEdge = 0; if (ok) return edgeAt; uint32_t x; stop(x); arm(); return ~0u;
+  }
+  void frame();
+};
+static TapHw tapHw; static OledStream* oled = nullptr; static OledTap<TapHw>* tap = nullptr;
+void TapHw::arm() { if (armed) return; t = {}; t.length = OledTap<TapHw>::RXN * 8; t.rx_buffer = rx; csLine(true); armed = spi_slave_queue_trans(SPI2_HOST, &t, pdMS_TO_TICKS(20)) == ESP_OK; if (!armed) vTaskDelay(1); }
+void TapHw::frame() { xSemaphoreTake(frameLock, portMAX_DELAY); oled->show(::frame); xSemaphoreGive(frameLock); xSemaphoreGive(frameReady); frames++; fpsN++; }
 
 static bool snoopInit() {
   static bool done = false; if (done) return true;
-  rx = (uint8_t*)heap_caps_calloc(1, RXN, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); if (!rx) return false;
-  frameLock = xSemaphoreCreateMutex(); frameReady = xSemaphoreCreateBinary();
-  spi_bus_config_t bus = {}; bus.mosi_io_num = PIN_PM_MOSI; bus.miso_io_num = -1; bus.sclk_io_num = PIN_PM_SCK; bus.quadwp_io_num = -1; bus.quadhd_io_num = -1; bus.max_transfer_sz = RXN;
+  const int n = OledTap<TapHw>::RXN;
+  if (!tapHw.rx) tapHw.rx = (uint8_t*)heap_caps_calloc(1, n + 8, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!oled) { oled = (OledStream*)heap_caps_calloc(1, sizeof(OledStream), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); if (oled) oled->reset(); }
+  if (!tapHw.rx || !oled) return false;
+  if (!tap) tap = new OledTap<TapHw>(tapHw, *oled);
+  if (!frameLock) { frameLock = xSemaphoreCreateMutex(); frameReady = xSemaphoreCreateBinary(); }
+  spi_bus_config_t bus = {}; bus.mosi_io_num = PIN_PM_MOSI; bus.miso_io_num = -1; bus.sclk_io_num = PIN_PM_SCK; bus.quadwp_io_num = -1; bus.quadhd_io_num = -1; bus.max_transfer_sz = n;
   spi_slave_interface_config_t sl = {}; sl.mode = 0; sl.spics_io_num = PIN_PM_CS; sl.queue_size = 1;
   if (spi_slave_initialize(SPI2_HOST, &bus, &sl, SPI_DMA_CH_AUTO) != ESP_OK) return false;
-  gpio_set_direction((gpio_num_t)PIN_PM_CS, GPIO_MODE_INPUT_OUTPUT); gpio_set_level((gpio_num_t)PIN_PM_CS, 1);
+  gpio_set_direction((gpio_num_t)PIN_PM_CS, GPIO_MODE_INPUT_OUTPUT); csLine(true);
   pcnt_config_t pc = {}; pc.pulse_gpio_num = PIN_PM_SCK; pc.ctrl_gpio_num = PCNT_PIN_NOT_USED; pc.lctrl_mode = PCNT_MODE_KEEP; pc.hctrl_mode = PCNT_MODE_KEEP;
   pc.pos_mode = PCNT_COUNT_INC; pc.neg_mode = PCNT_COUNT_DIS; pc.counter_h_lim = FB * 8; pc.counter_l_lim = -1; pc.unit = PCNT_UNIT_0; pc.channel = PCNT_CHANNEL_0;
   if (pcnt_unit_config(&pc) != ESP_OK) return false;
   gpio_set_pull_mode((gpio_num_t)PIN_PM_SCK, GPIO_PULLDOWN_ONLY);
   pcnt_filter_disable(PCNT_UNIT_0); pcnt_event_enable(PCNT_UNIT_0, PCNT_EVT_H_LIM);
-  pcnt_isr_service_install(0); pcnt_isr_handler_add(PCNT_UNIT_0, onFull, nullptr);
+  pcnt_isr_service_install(0); pcnt_isr_handler_add(PCNT_UNIT_0, onFull, nullptr); pcnt_counter_pause(PCNT_UNIT_0); pcnt_counter_clear(PCNT_UNIT_0); pcnt_counter_resume(PCNT_UNIT_0);
   done = true; return true;
 }
 
 static void snoopLoop(void*) {
-  uint32_t fpsT = millis(), fpsN = 0;
   for (;;) {
     if (!snoopOn) { snoopIdle = true; fps = 0; vTaskDelay(pdMS_TO_TICKS(5)); continue; }
-    snoopIdle = false;
-    spi_slave_transaction_t t = {}, *res = nullptr; t.length = RXN * 8; t.rx_buffer = rx;
-    gpio_set_level((gpio_num_t)PIN_PM_CS, 1);
-    if (spi_slave_queue_trans(SPI2_HOST, &t, pdMS_TO_TICKS(20)) != ESP_OK) { vTaskDelay(1); continue; }
-    pcnt_counter_pause(PCNT_UNIT_0); pcnt_counter_clear(PCNT_UNIT_0); ulTaskNotifyTake(pdTRUE, 0); pcnt_counter_resume(PCNT_UNIT_0);
-    gpio_set_level((gpio_num_t)PIN_PM_CS, 0);
-    bool full = false; int16_t c = 0, last = -1;
-    while (snoopOn) {
-      if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(3))) { full = true; break; }
-      pcnt_get_counter_value(PCNT_UNIT_0, &c);
-      if (c > 0 && c == last) { resyncs++; break; }        // прийшло щось коротше за кадр (команди екрана) — починаємо заново
-      last = c;
-    }
-    if (full) {                                             // дочекатися паузи після останнього байта
-      last = -1;
-      for (int k = 0; k < 40; k++) { pcnt_get_counter_value(PCNT_UNIT_0, &c); if (c == last) break; last = c; delayMicroseconds(6); }
-    }
-    gpio_set_level((gpio_num_t)PIN_PM_CS, 1);
-    if (spi_slave_get_trans_result(SPI2_HOST, &res, pdMS_TO_TICKS(50)) != ESP_OK) { vTaskDelay(1); continue; }
-    uint32_t bits = res->trans_len;
-    if (full && bits >= FB * 8 && (bits & 7) == 0) {
-      xSemaphoreTake(frameLock, portMAX_DELAY); memcpy(frame, rx + bits / 8 - FB, FB); xSemaphoreGive(frameLock);
-      xSemaphoreGive(frameReady); frames++; fpsN++;
-    }
-    if (millis() - fpsT >= 1000) { fps = min<uint32_t>(fpsN, 255); fpsN = 0; fpsT = millis(); }
+    snoopIdle = false; tap->pass();
   }
 }
-static void snoopStart() {
+// fresh — гра починається з початку: екран порожній, рахунок із нуля. Після паузи рахунок триває, бо гра могла заснути посеред кадру
+static void snoopStart(bool fresh) {
   if (!snoopInit()) return;
   // ISP щойно керував цими пінами як виходами — повертаємо їх приймачу
   gpio_set_direction((gpio_num_t)PIN_PM_SCK, GPIO_MODE_INPUT); gpio_set_direction((gpio_num_t)PIN_PM_MOSI, GPIO_MODE_INPUT);
   esp_rom_gpio_connect_in_signal(PIN_PM_SCK, FSPICLK_IN_IDX, false); esp_rom_gpio_connect_in_signal(PIN_PM_MOSI, FSPID_IN_IDX, false);
   esp_rom_gpio_connect_in_signal(PIN_PM_SCK, PCNT_SIG_CH0_IN0_IDX, false);
   gpio_set_pull_mode((gpio_num_t)PIN_PM_SCK, GPIO_PULLDOWN_ONLY);
-  if (!snoopTask) xTaskCreatePinnedToCore(snoopLoop, "snoop", 3072, nullptr, 7, &snoopTask, 0);
+  if (!snoopTask) xTaskCreatePinnedToCore(snoopLoop, "snoop", 4096, nullptr, 7, &snoopTask, 0);
+  if (fresh) { oled->reset(); tapHw.zero(); tap->end = tap->seen = 0; tap->endless = false; }
   xSemaphoreTake(frameReady, 0); snoopOn = true;
 }
 static void snoopStop() { snoopOn = false; for (int i = 0; i < 60 && !snoopIdle; i++) delay(2); }
@@ -245,68 +286,81 @@ static void soundRoute(bool on) {
 }
 
 // ═══════════ Запуск і зупинка ════════════════════════════════════════════════
-static void saveEep() {                                     // Pro Micro уже в режимі ISP
+static uint16_t tm[5];                                      // останній запуск: читання файлу, пробудження чипа, запис, перевірка, збереження — мс
+static void saveEep(const char* game) {                     // Pro Micro уже в режимі ISP; game — чий прогрес лежить у чипі
   uint8_t* e = (uint8_t*)malloc(AVR_EEP * 2); if (!e) return;
-  eepRead(e); char p[FS_PATH]; eepPath(p, sizeof p);
+  eepRead(e); char p[FS_PATH]; eepPath(game, p, sizeof p);
   size_t n = 0; File f = LittleFS.open(p); if (f) { n = f.read(e + AVR_EEP, AVR_EEP); f.close(); }
   if (n != AVR_EEP || memcmp(e, e + AVR_EEP, AVR_EEP)) { f = LittleFS.open(p, "w"); if (f) { f.write(e, AVR_EEP); f.close(); } }
   free(e);
+  Preferences pr; pr.begin("pm", false); if (pr.getBool("run", false)) pr.putBool("run", false); pr.end();
 }
 
 static bool prepare() {
-  Preferences pr;
+  Preferences pr; uint32_t t0 = millis(); auto lap = [&](int i) { const uint32_t n = millis(); tm[i] = n - t0; t0 = n; }; memset(tm, 0, sizeof tm);
   phase = "Reading game"; progress = 0;
   uint32_t size = loadHex(gamePath); if (!size) return false;
   bool kern = addKernel(size); kernelOn = false;
-  uint32_t crc = crcOf(img, AVR_FLASH), pages = AVR_FLASH / AVR_PAGE;
-  auto blank = [&](uint32_t p) { for (uint32_t i = 0; i < AVR_PAGE; i++) if (img[p * AVR_PAGE + i] != 0xFF) return false; return true; };
-  phase = "Waking Pro Micro"; progress = 0.03f;
+  uint32_t crc = crcOf(img, AVR_FLASH), pages = AVR_FLASH / AVR_PAGE, used = 0;
+  auto blank = [&](uint32_t p) { const uint32_t* w = (const uint32_t*)(img + p * AVR_PAGE); for (uint32_t i = 0; i < AVR_PAGE / 4; i++) if (w[i] != 0xFFFFFFFFu) return false; return true; };
+  for (uint32_t p = 0; p < pages; p++) used += !blank(p);
+  lap(0); phase = "Waking Pro Micro"; progress = 0.03f;
   if (!ispBegin()) { strcpy(errText, "Pro Micro doesn't answer"); return false; }
   uint32_t sig = signature();
   if (sig != 0x1E9587) { snprintf(errText, sizeof errText, "Wrong chip: %06X", (unsigned)sig); return false; }
-  pr.begin("pm", true); uint32_t known = pr.getUInt("crc", 0); String was = pr.getString("path", ""); pr.end();
-  // та сама гра вже всередині? Звіряємо кожну восьму сторінку — 0.1 с замість 3 с запису
+  pr.begin("pm", true); uint32_t known = pr.getUInt("crc", 0); String was = pr.getString("path", ""); const bool left = pr.getBool("run", false); pr.end();
+  // приставку вимкнули посеред іншої гри: її прогрес досі лише в чипі — спершу зберегти
+  if (left && known > 1 && was.length() && was != gamePath && LittleFS.exists(was)) saveEep(was.c_str());
+  // та сама гра вже всередині? Звіряємо кожну восьму сторінку — 0.05 с замість запису
   bool same = known == crc;
   for (uint32_t p = 0; p < pages && same; p += 8) same = blank(p) || pageSame(p);
   if (kern) for (uint32_t p = AVRK_BASE / AVR_PAGE; p < pages && same; p++) same = pageSame(p);
+  lap(1);
   if (!same) {
     if (!known) { bool have = true; for (uint32_t p = 16; p < pages && have; p += 16) have = blank(p) || pageSame(p); if (!have) backupChip(); }
     pr.begin("pm", false); pr.putUInt("crc", 1); pr.end();  // запис перервуть — наступного разу почнемо заново
-    phase = "Writing"; progress = 0.08f;
-    if (!flashErase()) { strcpy(errText, "Erase failed"); return false; }
-    for (uint32_t p = 0; p < pages; p++) {
-      if (!blank(p) && !flashPage(p, img + p * AVR_PAGE)) { strcpy(errText, "Write failed"); return false; }
-      progress = 0.08f + 0.6f * (p + 1) / pages;
-    }
-    phase = "Checking";
-    for (uint32_t p = 0; p < pages; p++) {
-      if (!blank(p) && !pageSame(p)) { strcpy(errText, "Check failed, try again"); return false; }
-      progress = 0.68f + 0.27f * (p + 1) / pages; if ((p & 15) == 15) vTaskDelay(1);
+    for (int go = 0;; go++) {
+      phase = "Writing"; progress = 0.06f; uint32_t done = 0; bool ok = flashErase(); if (!ok) strcpy(errText, "Erase failed");
+      for (uint32_t p = 0; p < pages && ok && !cancel; p++) if (!blank(p)) { ok = flashPage(p, img + p * AVR_PAGE, !go) && (go || !echoBad); if (!ok) strcpy(errText, "Write failed"); progress = 0.06f + (go ? 0.68f : 0.88f) * ++done / used; }
+      if (cancel) return false;
+      lap(2); done = 0; if (go) phase = "Checking";              // повторна спроба (зв'язок із чипом ненадійний) — звіряємо кожен байт
+      for (uint32_t p = 0; p < pages && ok; p++) if (!blank(p)) { ok = go ? pageSame(p) : pageEnds(p); if (!ok) strcpy(errText, "Check failed, try again"); if (go) { progress = 0.74f + 0.22f * ++done / used; if ((done & 15) == 15) vTaskDelay(1); } }
+      lap(3); if (ok) break;
+      if (go == 2 || spdFrom + 1 >= (int)(sizeof SPD / sizeof *SPD)) return false;      // двічі повторюємо самі, щоразу повільніше
+      spdFrom++; if (!ispBegin()) { strcpy(errText, "Pro Micro doesn't answer"); return false; }
     }
     uint8_t hf = cmd(0x58, 0x08, 0, 0);
     if (!(hf & 1)) { cmd(0xAC, 0xA8, 0, hf | 1); ready(50); }   // завантажувач стерто: чип має стартувати з адреси 0
   }
   // прогрес гри: у чипі лишився від неї ж — він найсвіжіший; інакше беремо з файлу
+  phase = "Loading save"; progress = 0.97f;
   if (!same || was != gamePath) {
-    phase = "Loading save"; progress = 0.96f;
-    uint8_t* e = (uint8_t*)malloc(AVR_EEP); char p[FS_PATH]; eepPath(p, sizeof p);
+    uint8_t* e = (uint8_t*)malloc(AVR_EEP); char p[FS_PATH]; eepPath(gamePath, p, sizeof p);
     if (e) {
       memset(e, 0xFF, AVR_EEP); File f = LittleFS.open(p); if (f) { f.read(e, AVR_EEP); f.close(); }
       bool ok = eepWrite(e); free(e); if (!ok) { strcpy(errText, "Save restore failed"); return false; }
     }
-    pr.begin("pm", false); pr.putUInt("crc", crc); pr.putString("path", gamePath); pr.end();
   }
-  progress = 1; kernelOn = kern;
+  pr.begin("pm", false); if (!same) pr.putUInt("crc", crc); if (was != gamePath) pr.putString("path", gamePath); if (!pr.getBool("run", false)) pr.putBool("run", true); pr.end();
+  lap(4); progress = 1; kernelOn = kern;
   return true;
 }
 
-static TaskHandle_t prepTask = nullptr; static volatile bool cancel = false;
+// Бібліотека Arduboy2 на старті ~2 с показує напис ARDUBOY; затиснутий ВПРАВО його пропускає, а гра чекає, доки кнопку відпустять, і натискання не бачить
+static volatile uint8_t bootMask = 0; static volatile uint8_t mirrorMask = 0;
+static void letGo() {
+  if (!vs.abLogo) { bootMask = 1 << 3; pmMirrorKeys(mirrorMask); }
+  resetLine(true); state = PM_RUNNING;
+  if (bootMask) { vTaskDelay(pdMS_TO_TICKS(380)); bootMask = 0; pmMirrorKeys(mirrorMask); }
+}
+
+static TaskHandle_t prepTask = nullptr;
 static void prepLoop(void*) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     bool ok = prepare();
     ispEnd();
-    if (ok && !cancel) { snoopStart(); pauseLine(false); soundRoute(true); resetLine(true); state = PM_RUNNING; }
+    if (ok && !cancel) { snoopStart(true); pauseLine(false); soundRoute(true); letGo(); }
     else { chipSleep(); state = cancel ? PM_OFF : PM_ERROR; }
   }
 }
@@ -328,12 +382,12 @@ void pmStop() {
   if (state == PM_BUSY) { cancel = true; return; }
   if (state == PM_RUNNING || state == PM_PAUSED) {
     if (state == PM_RUNNING) { pmMirrorKeys(0); soundRoute(false); snoopStop(); }
-    if (ispBegin()) saveEep();
+    if (ispBegin()) saveEep(gamePath);
     ispEnd();
   }
   chipSleep(); state = PM_OFF;
 }
-void pmRestart() { if (state == PM_PAUSED) pmResume(); if (state != PM_RUNNING) return; resetLine(false); delay(15); resetLine(true); }
+void pmRestart() { if (state == PM_PAUSED) pmResume(); if (state != PM_RUNNING) return; resetLine(false); snoopStop(); snoopStart(true); if (!vs.abLogo) { bootMask = 1 << 3; pmMirrorKeys(mirrorMask); } resetLine(true); if (bootMask) { delay(380); bootMask = 0; pmMirrorKeys(mirrorMask); } }
 bool pmCanPause() { return kernelOn; }
 bool pmHolds(const char* path) { return state == PM_PAUSED && !strcmp(path, gamePath); }
 bool pmPause() {
@@ -343,7 +397,7 @@ bool pmPause() {
 }
 void pmResume() {
   if (state != PM_PAUSED) return;
-  snoopStart(); soundRoute(true); state = PM_RUNNING; pauseLine(false);
+  snoopStart(false); soundRoute(true); state = PM_RUNNING; pauseLine(false);
 }
 
 PmState pmState() { return state; }
@@ -359,12 +413,13 @@ bool pmWaitFrame(uint8_t* out, uint16_t ms) {
 
 // Кнопки паяні паралельно, тож притягнути лінію до землі зсередини ESP32 — те саме, що натиснути
 void pmMirrorKeys(uint8_t mask) {
-  static uint8_t now = 0; static const uint8_t P[6] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B};
-  if (mask == now) return;
+  static uint8_t now = 0; static const uint8_t P[6] = {BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_B}; static SemaphoreHandle_t mx = xSemaphoreCreateMutex();
+  mirrorMask = mask; if ((mask | bootMask) == now) return;
+  xSemaphoreTake(mx, portMAX_DELAY); mask |= bootMask;
   for (int i = 0; i < 6; i++) if ((mask ^ now) >> i & 1) {
     if (mask >> i & 1) { digitalWrite(P[i], LOW); pinMode(P[i], OUTPUT_OPEN_DRAIN); digitalWrite(P[i], LOW); } else pinMode(P[i], INPUT_PULLUP);
   }
-  now = mask;
+  now = mask; xSemaphoreGive(mx);
 }
 
 bool pmInfo(char* out, size_t n) {
@@ -375,16 +430,25 @@ bool pmInfo(char* out, size_t n) {
   return ok && sig == 0x1E9587;
 }
 
-// Команда USB-консолі: pm info | pm run <файл> | pm stop | pm stat
+// Команда USB-консолі: pm info | pm run <файл> | pm stop | pm pause | pm resume | pm speed 0..4 | pm verify | pm stat
 bool usbPromicro(const char* a) {
   char b[96];
-  if (!strncmp(a, "run ", 4)) { pmStart(a + 4); return true; }
+  if (!strncmp(a, "run ", 4)) { extern void arduboyOpen(const char*); if (LittleFS.exists(a + 4)) arduboyOpen(a + 4); else Serial.println("no such file"); return true; }      // так само, як із меню: гра одразу на екрані
   if (!strcmp(a, "stop")) { pmStop(); return true; }
   if (!strcmp(a, "pause")) { Serial.println(pmPause() ? "paused" : "cannot pause"); return true; }
   if (!strcmp(a, "resume")) { pmResume(); return true; }
   if (!strcmp(a, "line0") || !strcmp(a, "line1")) { pauseLine(a[4] == '0'); return true; }   // лише пін, для вимірів
   if (!strcmp(a, "info")) { pmInfo(b, sizeof b); Serial.println(b); return true; }
-  Serial.printf("state %d, %s %d%%, err '%s', fps %u, frames %u, resyncs %u\n", state, phase, (int)(progress * 100), errText, fps, (unsigned)frames, (unsigned)resyncs);
+  if (!strcmp(a, "echo") || !strcmp(a, "verify")) {        // діагностика: що чип відповідає на завантаження сторінки; чи збігається весь флеш із останньою записаною грою
+    if (state == PM_BUSY || state == PM_RUNNING || state == PM_PAUSED || !ispBegin()) { Serial.println("busy or no answer"); return true; }
+    if (a[0] == 'e') { static const uint32_t C[] = {0x400005A7, 0x48000539, 0x400006C1, 0x4800061E, 0xF0000000, 0x40000700}; for (uint32_t c : C) Serial.printf("%08X -> %08X\n", (unsigned)c, (unsigned)cmd32(c)); }
+    else { int bad = 0; for (uint32_t p = 0; img && p < AVR_FLASH / AVR_PAGE; p++) { bad += !pageSame(p); if ((p & 15) == 15) vTaskDelay(1); } Serial.printf(img ? "%d pages differ\n" : "no game was written yet\n", bad); }
+    ispEnd(); chipSleep(); return true;
+  }
+  if (!strncmp(a, "speed ", 6)) { spdFrom = constrain(atoi(a + 6), 0, (int)(sizeof SPD / sizeof *SPD) - 1); return true; }      // для вимірів: 0 — найшвидше
+  extern uint32_t displayShown, displayLost;
+  Serial.printf("screen: shown %u, replaced %u, missed %u\n", (unsigned)displayShown, (unsigned)displayLost, tap ? (unsigned)tap->lost : 0);
+  Serial.printf("state %d, %s %d%%, err '%s', fps %u, frames %u, resyncs %u, half %u, ms: read %u wake %u write %u check %u save %u\n", state, phase, (int)(progress * 100), errText, fps, (unsigned)frames, oled ? (unsigned)oled->odd : 0, (unsigned)halfCyc, tm[0], tm[1], tm[2], tm[3], tm[4]);
   return true;
 }
 #elif HAS_PROMICRO

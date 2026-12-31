@@ -8,6 +8,17 @@
 // рахує наступний — раніше він чекав по 10–25 мс, поки I2C дошле попередній.
 #pragma once
 #include <U8g2lib.h>
+
+// Шрифти «_tr» — ті самі літери, лише без західноєвропейських (é, ü, ß…), яких у цих написах немає; удвічі легші.
+// Українська — окремими шрифтами «_t_cyrillic».
+#define u8g2_font_4x6_tf      u8g2_font_4x6_tr
+#define u8g2_font_5x7_tf      u8g2_font_5x7_tr
+#define u8g2_font_6x10_tf     u8g2_font_6x10_tr
+#define u8g2_font_7x13B_tf    u8g2_font_7x13B_tr
+#define u8g2_font_8x13B_tf    u8g2_font_8x13B_tr
+#define u8g2_font_ncenB10_tf  u8g2_font_ncenB10_tr
+#define u8g2_font_ncenB12_tf  u8g2_font_ncenB12_tr
+#define u8g2_font_logisoso22_tf u8g2_font_logisoso22_tn
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
 #define DISPLAY_ASYNC 1
 #else

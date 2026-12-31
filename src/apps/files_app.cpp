@@ -118,16 +118,16 @@ static void openEntry(const Entry& e) {
 
 static void item(int i, int y, bool sel, void*) {
   const Entry& e = ents[i];
-  uiIconLive(2, y + 1, iconFor(e), sel);
+  uiIconLive(3, y, iconFor(e), sel);
   u8g2.setFont(UI_FONT);
   const char* nm = e.name;
 #if HAS_PSRAM
   if (int d = diskRow(e)) nm = d == 1 ? "Internal disk" : expDiskWhat();
 #endif
-  uiTextRow(22, y + 12, nm, e.dir ? 90 : 74, sel);
+  uiTextRow(24, y + 11, nm, e.dir ? 88 : 72, sel);
   u8g2.setFont(u8g2_font_4x6_tf);
-  if (e.dir) u8g2.drawStr(116, y + 11, ">");
-  else if (e.size != NO_SIZE) { char b[12]; fmtSize(e.size, b, sizeof b); u8g2.drawStr(120 - u8g2.getStrWidth(b), y + 11, b); }
+  if (e.dir) u8g2.drawStr(116, y + 10, ">");
+  else if (e.size != NO_SIZE) { char b[12]; fmtSize(e.size, b, sizeof b); u8g2.drawStr(119 - u8g2.getStrWidth(b), y + 10, b); }
 }
 
 #if HAS_PSRAM
@@ -138,17 +138,17 @@ static void disksOpen() { inDisks = true; dHelp = false; dl = UiList(); memset(d
 static void kb(uint32_t k, char* b, size_t n) { if (k < 1000) snprintf(b, n, "%uK", (unsigned)k); else if (k < 1024000) snprintf(b, n, k < 102400 ? "%.1fM" : "%.0fM", k / 1024.0f); else snprintf(b, n, "%.1fG", k / 1048576.0f); }
 static void diskItem(int i, int y, bool sel, void*) {
   static const uint8_t* const IC[3] = {ICON_DISK, ICON_CHIP, ICON_SDCARD}; const bool has = i < nDk; int kind = i; if (has) kind = !strcmp(dk[i].path, "/") ? 0 : !strcmp(dk[i].path, "/int") ? 1 : 2; else kind = 2;
-  uiIconLive(2, y, IC[kind], sel); u8g2.setFont(u8g2_font_5x7_tf);
+  uiIconLive(3, y, IC[kind], sel); u8g2.setFont(u8g2_font_5x7_tf);
   if (!has) {
-    const ExpDisk s = expDiskState(); u8g2.drawStr(22, y + 7, s == EXP_BLANK ? expDiskWhat() : "Memory card"); u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(22, y + 14, s == EXP_BUSY ? "looking..." : s == EXP_BLANK ? "A: format it" : s == EXP_PINS ? "EXP pins are busy" : "none, A: how to connect"); return;
+    const ExpDisk s = expDiskState(); u8g2.drawStr(24, y + 8, s == EXP_BLANK ? expDiskWhat() : "Memory card"); u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(24, y + 14, s == EXP_BUSY ? "looking..." : s == EXP_BLANK ? "A: format it" : s == EXP_PINS ? "EXP pins are busy" : "none, A: how to connect"); return;
   }
-  char a[12], b[12], t[28]; kb(dk[i].usedK, a, sizeof a); kb(dk[i].totalK, b, sizeof b); uiTextFit(22, y + 7, kind == 2 ? (strncmp(dk[i].name, "SD", 2) ? "Flash chip" : "SD card") : kind ? "Internal" : isdigit((uint8_t)*dk[i].name) ? "External" : dk[i].name, 60); u8g2.setFont(u8g2_font_4x6_tf); snprintf(t, sizeof t, "%s/%s", a, b); u8g2.drawStr(124 - u8g2.getStrWidth(t), y + 7, t);
-  animTo(dBar[i], dk[i].totalK ? (float)dk[i].usedK / dk[i].totalK : 0, 0.12f); uiBar(22, y + 9, 102, 5, dBar[i]);
+  char a[12], b[12], t[28]; kb(dk[i].usedK, a, sizeof a); kb(dk[i].totalK, b, sizeof b); uiTextFit(24, y + 8, kind == 2 ? (strncmp(dk[i].name, "SD", 2) ? "Flash chip" : "SD card") : kind ? "Internal" : isdigit((uint8_t)*dk[i].name) ? "External" : dk[i].name, 60); u8g2.setFont(u8g2_font_4x6_tf); snprintf(t, sizeof t, "%s/%s", a, b); u8g2.drawStr(124 - u8g2.getStrWidth(t), y + 8, t);
+  animTo(dBar[i], dk[i].totalK ? (float)dk[i].usedK / dk[i].totalK : 0, 0.12f); uiBar(24, y + 10, 99, 5, dBar[i]);
 }
 static void disksRun() {
   if (!dT || millis() - dT > 1500) { dT = uiStamp(); if (expDiskState() != EXP_BUSY) expDiskProbe(); nDk = disksList(dk, 3); }
-  const bool sdRow = expDiskState() != EXP_OK; dl.count = nDk + sdRow; dl.top = 12; dl.rowH = 17; dl.visible = 3;
+  const bool sdRow = expDiskState() != EXP_OK; dl.count = nDk + sdRow; dl.top = 13; dl.rowH = 17; dl.visible = 3;
   if (dHelp) {
     if (keyPressed(BTN_B) || keyPressed(BTN_A)) { dHelp = false; audioEvent(SND_BACK); }
     u8g2.clearBuffer(); uiHeader("Memory card", ICON_SDCARD); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(2, 21, "SD module or W25Q chip"); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(2, 30, "Wires to the EXP pins:"); uiXorBox(0, 33, 128, 10, 2); u8g2.setDrawColor(2); uiCenterStr(40, expDiskWires()); u8g2.setDrawColor(1);
@@ -260,7 +260,7 @@ void appFilesRun() {
     return;
   }
 
-  fl.top = 12; fl.rowH = 17; fl.visible = 3; fl.wrap = true; fl.count = nEnts;
+  fl.top = 13; fl.rowH = 17; fl.visible = 3; fl.wrap = true; fl.count = nEnts;
   if (!uiMenuActive()) {
     uiListInput(fl);
     uint32_t h = keyHeldMs(BTN_A);

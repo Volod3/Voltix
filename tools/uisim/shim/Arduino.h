@@ -125,7 +125,8 @@ class String {
   bool equals(const char* o) const { return s == o; }
   bool equalsIgnoreCase(const char* o) const { return strcasecmp(s.c_str(), o) == 0; }
   char charAt(unsigned i) const { return i < s.size() ? s[i] : 0; }
-  void concat(const char* o) { s += o; }
+  bool concat(const char* o) { s += o; return true; }
+  bool concat(const char* o, unsigned n) { s.append(o, n); return true; }
   bool isEmpty() const { return s.empty(); }
   String& operator+=(int v) { s += std::to_string(v); return *this; }
   String& operator+=(unsigned v) { s += std::to_string(v); return *this; }

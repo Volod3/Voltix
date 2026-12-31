@@ -56,9 +56,9 @@ static void scanFiles() {
 }
 
 static void fileItem(int i, int y, bool sel, void*) {
-  u8g2.drawXBM(2, y + 1, 16, 16, ICON_REMOTE);
+  uiIconLive(4, y, ICON_REMOTE, sel);
   char n[FS_NAME]; strlcpy(n, files[i], sizeof n); n[strlen(n) - 3] = 0;
-  u8g2.setFont(UI_FONT); uiTextRow(22, y + 12, n, 98, sel);
+  u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, n, 92, sel);
 }
 
 static void btnItem(int i, int y, bool sel, void*) {
@@ -74,7 +74,7 @@ static void btnItem(int i, int y, bool sel, void*) {
 
 static void runRemotes() {
   if (!curFile[0]) {
-    fileL.count = nFiles; fileL.top = 12; fileL.rowH = 17; fileL.visible = 3;
+    fileL.count = nFiles; fileL.top = 13; fileL.rowH = 17; fileL.visible = 3;
     uiListInput(fileL);
     if (nFiles && (keyPressed(BTN_A) || keyPressed(BTN_RIGHT))) {
       snprintf(curFile, sizeof curFile, "/ir/%s", files[fileL.idx]);
@@ -92,7 +92,7 @@ static void runRemotes() {
     u8g2.sendBuffer();
     return;
   }
-  btnL.count = nSigs; btnL.top = 12; btnL.rowH = 12; btnL.visible = 4;
+  btnL.count = nSigs; btnL.top = 13; btnL.rowH = 12; btnL.visible = 4;
   uiListInput(btnL);
   if (nSigs && keyPressed(BTN_A)) {
     irRxStop();
@@ -182,7 +182,7 @@ static void runLearn() {
       return;
     }
     case L_FILE: {
-      pickL.count = nFiles + 1; pickL.top = 12; pickL.rowH = 12; pickL.visible = 4;
+      pickL.count = nFiles + 1; pickL.top = 13; pickL.rowH = 12; pickL.visible = 4;
       uiListInput(pickL);
       if (keyPressed(BTN_B)) { ls = L_GOT; return; }
       if (keyPressed(BTN_A)) {

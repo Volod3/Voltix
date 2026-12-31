@@ -9,7 +9,13 @@ void menuNavBeep()    { audioEvent(SND_NAV); }
 void menuSelectBeep() { audioEvent(SND_SELECT); }
 void menuBackBeep()   { audioEvent(SND_BACK); }
 void buzTone(uint16_t freq, uint16_t ms) { audioTone(freq, ms); }
-void buzOff() { audioHold(0); audioStop(); }
+void buzOff() {
+  audioHold(0);
+#if HAS_PSRAM
+  if (audioMusicOn()) return;                // пісня у фоні — не чужий звук: екран гасне, а вона грає
+#endif
+  audioStop();
+}
 void buzToneRaw(uint16_t freq) { audioHold(freq); }
 
 // ── Snake ─────────────────────────────────────────────────────────────────────

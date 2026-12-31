@@ -17,6 +17,8 @@
 // Теми звуків: /themes/<назва>.thm — рядки `подія=RTTTL`, див. audioLoadTheme().
 #pragma once
 #include <Arduino.h>
+#include "board.h"
+#include "../config.h"
 
 enum AudioOut : uint8_t { AUDIO_OUT_BUZZER = 0, AUDIO_OUT_AUX = 1, AUDIO_OUT_BOTH = 2 };
 
@@ -79,6 +81,15 @@ void audioBootHum(float k);  // вступ: гул, що плавно росте
 void audioBootHit();         // удар і розсип іскор
 void audioBootLogo();        // фінал, коли зібралась назва
 int  audioQueued();          // нот у черзі (щоб не накопичувати звук навігації)   // після старих інструментів, що самі чіпали LEDC буззера
+
+// Музика у фоні (Ultra). Поки вона грає, клацання меню мовчать, а будь-який інший звук її перебиває: музика чекає тиші й веде далі.
+#if HAS_PSRAM
+extern bool audioMine;                       // true — ці ноти від самої музики
+void audioMusic(bool on);
+void audioOther();                           // прозвучало щось не з музики
+bool audioForeign();                         // чужий звук іще триває або щойно був
+bool audioMusicOn();                         // музика грає просто зараз
+#endif
 
 // Тривала нота без автозупинки (для ігор, де звук триває кадр) — 0 = тиша
 void audioHold(uint16_t freqHz, bool pluck = false);

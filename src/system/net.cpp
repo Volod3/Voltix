@@ -3,28 +3,34 @@
 #include "net.h"
 #include "blehost.h"
 #include <WiFi.h>
-#include <WebServer.h>
+#include <Preferences.h>
+#include <esp_netif.h>
+#include "httpd.h"
 #include <ESPmDNS.h>
 #include <esp_wifi.h>
 #include <esp_task_wdt.h>
 #include <time.h>
 
-extern WebServer server;
 extern bool wifiEnabled;
 
 static bool radioOn = false, apOn = false, serverOn = false, mdnsOn = false;
 static volatile NetState state = NET_OFF;
 static volatile NetFail fail = NETF_NONE;
-static volatile uint8_t lastReason = 0, dropCount = 0;
+static volatile uint8_t lastReason = 0, dropCount = 0; static volatile bool linked = false;      // linked — точка прийняла нас, чекаємо лише адресу
 static char curSsid[33] = "", pendPass[65] = "";
 static uint32_t connT = 0;
 static bool saveOnSuccess = false;
-// Автоперепідключення: зв'язок зник або мережі ще не було при старті — пробуємо збережені мережі по колу, дедалі рідше
-static bool keepTrying = false, again = false; static uint32_t retryAt = 0, retryGap = 0; static int retryIdx = 0;
+// Автопідключення. Спершу — та сама точка, що й минулого разу: канал і адреса відомі, це ~1 с. Не вийшло — швидкий пошук (~1.7 с)
+// і одразу до найсильнішої зі збережених, яку справді видно. Раніше збережені мережі перебирались наосліп: до 18 с на кожну
+// і дедалі довші паузи — до телефонної точки доступу черга могла дійти за кілька хвилин.
+static bool keepTrying = false, again = false, looking = false; static uint32_t retryAt = 0, retryGap = 0, lookT = 0, joinMs = 0; static uint8_t lookTry = 0, hunts = 0;
+static uint8_t pendCh = 0, pendMac[6];                 // куди саме йти; канал 0 — драйвер шукає сам
+struct LastAp { uint32_t id; uint8_t ch, mac[6]; };    // id — хеш назви мережі
+static uint32_t hashOf(const char* t) { uint32_t h = 2166136261u; while (*t) h = (h ^ (uint8_t)*t++) * 16777619u; return h; }
 static bool scanning = false;
 static int scanPass = 0, scanRetries = 0;
 static const int SCAN_PASSES = 2;
-static const uint32_t SCAN_MS_PER_CH = 300;
+static const uint32_t SCAN_MS_PER_CH = 180;
 static int scanCount = -1;
 static uint32_t scanT = 0;
 static NetAP aps[32];
@@ -34,7 +40,7 @@ static bool timeStarted = false;
 // Запуск драйвера Wi-Fi триває ~0.4 с, тож екран лише ставить завдання в чергу, а виконує їх по порядку
 // окрема задача. Доки busy() — стан підключення не оцінюємо: драйвер ще показує старе.
 static volatile bool held = false;
-enum RadioOp : uint8_t { OP_MODE, OP_DISC, OP_BEGIN, OP_AP_ON, OP_AP_OFF, OP_SCAN, OP_SERVER };
+enum RadioOp : uint8_t { OP_MODE, OP_DISC, OP_BEGIN, OP_AP_ON, OP_AP_OFF, OP_SCAN, OP_LOOK, OP_SERVER };
 static RadioOp ops[16]; static uint8_t opHead = 0, opTail = 0;
 static bool opTask = false;
 static portMUX_TYPE opMux = portMUX_INITIALIZER_UNLOCKED;
@@ -44,14 +50,17 @@ static void applyMode() {
   wifi_mode_t m = held ? (apOn ? WIFI_AP_STA : WIFI_STA) : radioOn && apOn ? WIFI_AP_STA : radioOn ? WIFI_STA : apOn ? WIFI_AP : WIFI_OFF;
   bleCoexSync();                          // до зміни режиму: без енергозбереження веб швидший, але з Bluetooth потрібен MIN_MODEM
   if (WiFi.getMode() != m) WiFi.mode(m);
+  // Без країни драйвер слухає канали 12–14 пасивно, по 1.3 с кожен: пошук тривав 5.6 с і не вкладався у свій час — бібліотека вважала його невдалим.
+  // Тепер 1–13 однаково швидко; після підключення діють правила самого роутера (AUTO).
+  if (m != WIFI_OFF) { wifi_country_t c = {"EU", 1, 13, 20, WIFI_COUNTRY_POLICY_AUTO}; esp_wifi_set_country(&c); }
 }
 #if HAS_PSRAM
-static void webTask(void*) { for (;;) { server.handleClient(); vTaskDelay(pdMS_TO_TICKS(state == NET_CONNECTED || apOn ? 4 : 100)); } }
+static void webTask(void*) { for (;;) { if (state == NET_CONNECTED || apOn) server.poll(12); else vTaskDelay(pdMS_TO_TICKS(100)); } }      // спить, доки хтось не звернеться
 #endif
 static bool serverMissing() { return (!serverOn && (radioOn || apOn)) || (!mdnsOn && (state == NET_CONNECTED || apOn)); }
 static void ensureServer() {
   if (!serverOn && (radioOn || apOn)) {
-    server.begin(); serverOn = true;
+    if (!server.begin(80)) return; serverOn = true;
 #if HAS_PSRAM
     xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, nullptr, 0);
 #endif
@@ -68,12 +77,13 @@ static void runOp(RadioOp op) {
     case OP_DISC: if (WiFi.getMode() & WIFI_STA) WiFi.disconnect(false, false); break;
     case OP_BEGIN: {
       char ss[33], pw[65]; strlcpy(ss, curSsid, sizeof ss); strlcpy(pw, pendPass, sizeof pw);
-      WiFi.setAutoReconnect(false);       // повторами керуємо самі
-      WiFi.disconnect(false, false); lastReason = 0;
-      WiFi.begin(ss, pw[0] ? pw : nullptr); connT = millis(); break; }
+      if (!(WiFi.getMode() & WIFI_STA)) applyMode(); WiFi.setAutoReconnect(false);       // повторами керуємо самі
+      WiFi.disconnect(false, false); lastReason = 0; linked = false;
+      WiFi.begin(ss, pw[0] ? pw : nullptr, pendCh, pendCh ? pendMac : nullptr); connT = millis(); break; }
     case OP_AP_ON: applyMode(); if (apOn) WiFi.softAP(vs.apSsid, strlen(vs.apPass) >= 8 ? vs.apPass : nullptr); break;
     case OP_AP_OFF: if (!apOn) { if (WiFi.getMode() & WIFI_AP) WiFi.softAPdisconnect(false); applyMode(); } break;
     case OP_SCAN: WiFi.scanNetworks(true, false, false, SCAN_MS_PER_CH); break;
+    case OP_LOOK: WiFi.disconnect(false, false); WiFi.scanNetworks(true, false, false, 170); break;       // бібліотека вважає пошук невдалим через 20 таких проміжків: зі 110 не встигала
     case OP_SERVER: ensureServer(); break;
   }
 }
@@ -106,7 +116,8 @@ static void post(RadioOp op) {
 static void modeChanged() { wifiEnabled = radioOn || apOn; }
 
 static void onWifiEvent(WiFiEvent_t ev, WiFiEventInfo_t info) {
-  if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) { lastReason = info.wifi_sta_disconnected.reason; dropCount++; }
+  if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) { lastReason = info.wifi_sta_disconnected.reason; dropCount++; linked = false; }
+  if (ev == ARDUINO_EVENT_WIFI_STA_CONNECTED) linked = true;
   if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) lastReason = 0;
 }
 
@@ -121,11 +132,29 @@ static void startTime() {
   timeStarted = true;
 }
 
+static void radioSet(bool on);
+static void connectTo(const char* ssid, const char* pass, uint8_t ch = 0, const uint8_t* mac = nullptr) {
+  strlcpy(curSsid, ssid, sizeof curSsid); strlcpy(pendPass, pass ? pass : "", sizeof pendPass); pendCh = mac ? ch : 0; if (mac) memcpy(pendMac, mac, 6);
+  saveOnSuccess = true; lastReason = 0; fail = NETF_NONE; again = false; state = NET_CONNECTING; connT = millis(); post(OP_BEGIN);
+}
+static void look() { looking = true; lookT = millis(); lookTry = 0; state = NET_CONNECTING; fail = NETF_NONE; hunts++; post(OP_LOOK); }
 static void joinSaved() {                 // під'єднатись до збереженої мережі й не здаватися
   if (!vs.autoConnect || netSavedCount() <= 0) return;
-  SavedNet n; netSavedGet(0, n);
-  netConnect(n.ssid, n.pass);
-  keepTrying = true; retryIdx = 1;
+  if (!radioOn) radioSet(true); keepTrying = true; retryGap = 0; retryAt = 0; hunts = 0; joinMs = millis();
+  Preferences pr; LastAp l = {}; pr.begin("lastap", true); pr.getBytes("ap", &l, sizeof l); pr.end();
+  SavedNet n; for (int i = 0; l.ch && netSavedGet(i, n); i++) if (hashOf(n.ssid) == l.id) { connectTo(n.ssid, n.pass, l.ch, l.mac); return; }
+  look();
+}
+static uint32_t lookMs = 0;
+static void lookDone(int n) {             // що видно → до кого йти
+  int best = -1, score = -999; SavedNet sn, pick; for (int i = 0; i < n; i++) for (int k = 0; netSavedGet(k, sn); k++) if (WiFi.SSID(i) == sn.ssid) { const int v = WiFi.RSSI(i) + (k ? 0 : 12); if (v > score) { score = v; best = i; pick = sn; } }      // остання вдала — трохи попереду
+  looking = false; lookMs = millis() - lookT; if (best >= 0) { uint8_t mac[6]; memcpy(mac, WiFi.BSSID(best), 6); const uint8_t ch = WiFi.channel(best); WiFi.scanDelete(); connectTo(pick.ssid, pick.pass, ch, mac); return; }
+  WiFi.scanDelete(); state = NET_FAILED; fail = NETF_NO_AP; retryAt = 0;
+}
+static void joined() {                    // запам'ятати точку для швидкого старту; запасні DNS — телефонна точка доступу іноді не відповідає на запити імен
+  LastAp l = {}, was = {}; l.id = hashOf(curSsid); l.ch = WiFi.channel(); if (const uint8_t* m = WiFi.BSSID()) memcpy(l.mac, m, 6);
+  Preferences pr; pr.begin("lastap", false); pr.getBytes("ap", &was, sizeof was); if (memcmp(&l, &was, sizeof l)) pr.putBytes("ap", &l, sizeof l); pr.end();
+  if (esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF")) { esp_netif_dns_info_t d = {}; d.ip.type = ESP_IPADDR_TYPE_V4; d.ip.u_addr.ip4.addr = (uint32_t)IPAddress(1, 1, 1, 1); esp_netif_set_dns_info(nif, ESP_NETIF_DNS_BACKUP, &d); d.ip.u_addr.ip4.addr = (uint32_t)IPAddress(8, 8, 8, 8); esp_netif_set_dns_info(nif, ESP_NETIF_DNS_FALLBACK, &d); }
 }
 void netBegin() {
   WiFi.persistent(false);                 // свої паролі тримаємо в NVS самі
@@ -135,20 +164,22 @@ void netBegin() {
 }
 
 static void retryLoop() {
-  if (held || !keepTrying || !radioOn || scanning || state != NET_FAILED) return;
-  if (!retryAt) { retryGap = constrain(retryGap * 2, 5000u, 60000u); retryAt = millis() + retryGap; return; }
+  if (held || !keepTrying || !radioOn || scanning || looking || state != NET_FAILED) return;
+  if (!retryAt) { retryGap = constrain(retryGap + 4000, 4000u, 25000u); retryAt = millis() + retryGap; return; }
   if ((int32_t)(millis() - retryAt) < 0) return;
-  retryAt = 0;
-  int n = netSavedCount(); if (!n) { keepTrying = false; return; }
-  SavedNet s; netSavedGet(retryIdx++ % n, s);
-  uint32_t gap = retryGap; netConnect(s.ssid, s.pass); keepTrying = true; retryGap = gap;
+  retryAt = 0; if (!netSavedCount()) { keepTrying = false; return; }
+  look();
 }
 
 void netLoop() {
 #if !HAS_PSRAM
-  if (serverOn && !busy()) server.handleClient();
+  if (serverOn && !busy()) server.poll(0);
 #endif
   if (busy()) return;
+  if (looking) {
+    const int n = WiFi.scanComplete(); if (n >= 0) lookDone(n); else if (n == WIFI_SCAN_FAILED && millis() - lookT > 900) { lookT = millis(); if (++lookTry < 3) post(OP_LOOK); else lookDone(0); } else if (millis() - lookT > 9000) lookDone(0);
+    if (looking || busy()) return;
+  }
   if (scanning) {
     int n = WiFi.scanComplete();
     if (n >= 0) {
@@ -183,8 +214,9 @@ void netLoop() {
   if (state == NET_CONNECTING) {
     wl_status_t st = WiFi.status(); uint32_t el = millis() - connT;
     if (st == WL_CONNECTED) {
-      state = NET_CONNECTED; fail = NETF_NONE; keepTrying = true; retryGap = 0; retryAt = 0;
+      state = NET_CONNECTED; fail = NETF_NONE; keepTrying = true; retryGap = 0; retryAt = 0; if (joinMs) joinMs = millis() - joinMs;
       if (saveOnSuccess) netSavedPut(curSsid, pendPass);
+      joined();
       for (int i = 0; i < max(0, scanCount); i++) if (!strcmp(aps[i].ssid, curSsid)) aps[i].saved = true;
       startTime();
     } else {
@@ -192,7 +224,8 @@ void netLoop() {
       uint8_t r = lastReason;
       bool wrong = r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_MIC_FAILURE;
       NetFail f = r == WIFI_REASON_NO_AP_FOUND ? NETF_NO_AP : wrong ? NETF_WRONG_PASS : NETF_NONE;
-      if (f != NETF_NONE && !again && el > 1500) { again = true; lastReason = 0; post(OP_BEGIN); }
+      if (pendCh && (r || (!linked && el > 5000)) && el > 300) { pendCh = 0; if (keepTrying && !hunts) look(); else { again = true; lastReason = 0; post(OP_BEGIN); } }      // точка переїхала на інший канал або мовчить — шукаємо
+      else if (f != NETF_NONE && !again && el > 1500) { again = true; lastReason = 0; post(OP_BEGIN); }
       else if ((f != NETF_NONE && again && el > 4000) || el > 18000) {
         fail = f == NETF_NONE ? NETF_TIMEOUT : f;
         state = NET_FAILED; retryAt = 0;
@@ -201,7 +234,7 @@ void netLoop() {
     }
   } else if (state == NET_CONNECTED && WiFi.status() != WL_CONNECTED) {
     // зв'язок пропав — одразу підключаємось знову
-    state = NET_CONNECTING; connT = millis(); fail = NETF_NONE; saveOnSuccess = false; again = false; lastReason = 0;
+    state = NET_CONNECTING; connT = millis(); fail = NETF_NONE; saveOnSuccess = false; again = false; lastReason = 0; hunts = 0; joinMs = millis();
     post(OP_BEGIN);
   }
   retryLoop();
@@ -212,7 +245,7 @@ void netLoop() {
 static void radioSet(bool on) {
   if (on == radioOn) return;
   radioOn = on;
-  if (!on) { post(OP_DISC); state = NET_OFF; scanning = false; keepTrying = false; }
+  if (!on) { post(OP_DISC); state = NET_OFF; scanning = looking = false; keepTrying = false; }
   else if (state == NET_OFF) state = NET_IDLE;
   modeChanged(); post(OP_MODE);
 }
@@ -222,9 +255,9 @@ bool netRadioOn() { return radioOn; }
 void netHold(bool on) { if (held == on) return; held = on; post(OP_MODE); if (on) while (busy()) delay(5); }   // ESP-NOW потребує вже готового радіо
 
 void netScanStart() {
-  if (scanning) return;
+  if (scanning) return; if (looking) { looking = false; state = NET_FAILED; retryAt = 0; }      // той самий пошук, лише з показом
   if (!radioOn) radioSet(true);
-  // 300 мс на канал (роутери шлють «маячок» раз на ~100 мс) і два проходи — ~8 с, зате бачимо майже все
+  // 180 мс на канал (роутери шлють «маячок» раз на ~100 мс) і два проходи — ~5 с, зате бачимо майже все
   scanPass = 0; scanRetries = 0;
   post(OP_SCAN);
   scanning = true;
@@ -238,18 +271,19 @@ void netConnect(const char* ssid, const char* pass) {
   if (!radioOn) radioSet(true);
   SavedNet sn;
   if (!pass && netSavedFind(ssid, sn)) pass = sn.pass;
-  strlcpy(curSsid, ssid, sizeof curSsid);
-  strlcpy(pendPass, pass ? pass : "", sizeof pendPass);
-  saveOnSuccess = true;
-  lastReason = 0; fail = NETF_NONE; again = false; keepTrying = false; retryAt = 0; retryGap = 0;
-  state = NET_CONNECTING; connT = millis();
-  post(OP_BEGIN);
+  looking = false; keepTrying = false; retryAt = 0; retryGap = 0; joinMs = millis(); hunts = 1; const uint8_t* mac = nullptr; uint8_t ch = 0;
+  if (scanCount > 0 && millis() - scanT < 60000) for (int i = 0; i < scanCount; i++) if (!strcmp(aps[i].ssid, ssid)) { mac = aps[i].bssid; ch = aps[i].channel; break; }      // щойно бачили в списку — йдемо прямо туди
+  connectTo(ssid, pass, ch, mac);
 }
 
 void netDisconnect() {
   post(OP_DISC);
   state = radioOn ? NET_IDLE : NET_OFF;
-  fail = NETF_NONE; keepTrying = false;
+  fail = NETF_NONE; keepTrying = looking = false;
+}
+void netInfo(char* b, size_t n) {         // для діагностики: команда wifi
+  static const char* const ST[] = {"off", "idle", "connecting", "connected", "failed"};
+  snprintf(b, n, "%s%s, network '%s', saved %d, tries %u, reason %u, next try in %d s, joined in %u ms, look %u ms, channel %d, %d dBm", ST[state], looking ? " (looking around)" : "", curSsid, netSavedCount(), hunts, lastReason, retryAt ? (int)((int32_t)(retryAt - millis()) / 1000) : 0, state == NET_CONNECTED ? (unsigned)joinMs : 0, (unsigned)lookMs, (int)WiFi.channel(), netRssi());
 }
 
 NetState netState() { return state; }

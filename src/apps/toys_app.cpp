@@ -207,7 +207,7 @@ static const Toy TOYS[] = {
 static const int NT_ = sizeof TOYS / sizeof TOYS[0];
 static UiList tl; static int cur = -1; static uint32_t hintT = 0;
 bool toysPlaying() { return cur >= 0 && currentMode == MODE_TOYS; }      // заставка не вмикається, поки іграшка працює
-static void item(int i, int y, bool sel, void*) { uiIconLive(4, y, TOYS[i].icon, sel); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 9, TOYS[i].name); u8g2.setFont(u8g2_font_4x6_tf); uiTextFit(26, y + 16, TOYS[i].hint, 92); }
+static void item(int i, int y, bool sel, void*) { uiIconLive(4, y, TOYS[i].icon, sel); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 8, TOYS[i].name); u8g2.setFont(u8g2_font_4x6_tf); uiTextFit(26, y + 15, TOYS[i].hint, 92); }
 static void leave() { if (cur == 4) imuEnd(); cur = -1; free(m); m = nullptr; }
 void appToysRun() {
   if (navJustEntered()) { leave(); tl.cur = tl.idx; }
@@ -217,7 +217,7 @@ void appToysRun() {
     if (TOYS[cur].keys && millis() - hintT < 2600) { const uint32_t e = millis() - hintT; const float k = min(1.0f, min(e / 200.0f, (2600 - e) / 200.0f)); const int y = 64 - (int)(9 * k); u8g2.setDrawColor(0); u8g2.drawBox(0, y, 128, 9); u8g2.setDrawColor(1); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(y + 7, TOYS[cur].keys); }
     u8g2.sendBuffer(); return;
   }
-  tl.count = NT_; tl.top = 12; tl.rowH = 17; tl.visible = 3; uiListInput(tl);
+  tl.count = NT_; tl.top = 13; tl.rowH = 17; tl.visible = 3; tl.two = true; uiListInput(tl);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { m = (Mem*)bigCalloc(sizeof(Mem)); if (!m) { uiToast("Not enough memory"); return; } cur = tl.idx; t0 = hintT = millis(); if (TOYS[cur].init) TOYS[cur].init(); audioEvent(SND_SELECT); keyConsumeAll(); u8g2.startTransition(1); return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
   u8g2.clearBuffer(); uiHeader("Toys"); uiListDraw(tl, item); u8g2.sendBuffer();

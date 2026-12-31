@@ -91,7 +91,7 @@ bool webToolRun() {
     if (mx > 0) { int h = max(6, (int)(vis * vis / (mx + vis))); u8g2.drawBox(126, top + (int)((vis - h) * scrollY / mx), 2, h); }
     uiFooter(mode == W_TR ? "A: new   >: copy" : "A: new search", "B: back");
   } else if (mode == W_COIN) {
-    cl.count = NC; cl.top = 12; cl.rowH = 12; cl.visible = 4; uiListInput(cl); uiListDraw(cl, coinItem);
+    cl.count = NC; cl.top = 13; cl.rowH = 12; cl.visible = 4; uiListInput(cl); uiListDraw(cl, coinItem);
   } else {
     float dt = (now - issT) / 1000.0f, x = (lon + dt * 0.066f + 180) / 360 * 128, y = 12 + (78 - lat) / 136 * 46; x = fmodf(x + 128, 128); int xi = (int)x, yi = constrain((int)y, 13, 56);
     auto land = [](int a, int b) { return a >= 0 && a < 128 && b >= 0 && b < 46 && WORLD_MAP[b * 16 + a / 8] >> (a & 7) & 1; };

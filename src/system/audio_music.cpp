@@ -118,8 +118,18 @@ int audioListThemes(char names[][24], int max) {
   return n;
 }
 
+#if HAS_PSRAM
+bool audioMine = false; static bool musOn = false, other = false; static uint32_t otherT = 0;
+void audioMusic(bool on) { musOn = on; if (!on) other = false; }
+void audioOther() { if (!musOn) return; if (!other) { audioStop(); other = true; } otherT = millis(); }
+bool audioMusicOn() { return musOn && !other; }
+bool audioForeign() { if (!other) return false; if (audioBusy()) otherT = millis(); if (millis() - otherT < 700) return true; other = false; return false; }
+#endif
 void audioEvent(SoundEvent ev) {
   if (ev >= SND_EVENT_COUNT || audioVolume() == 0) return;
+#if HAS_PSRAM
+  if (musOn && !other && ev != SND_ERROR && ev != SND_NOTIFY && ev != SND_ALARM) return;      // клацання не рвуть пісню
+#endif
   // навігація не має накопичуватись у черзі при швидкому гортанні
   if ((ev == SND_NAV || ev == SND_KEY) && audioQueued() > 2) return;
   if ((ev == SND_NAV || ev == SND_KEY) && !vs.keyClick) return;      // «Key click sound» вимкнено

@@ -58,14 +58,14 @@ static void modItem(int i, int y, bool, void*) {
   int right = 118;
   if (found[i] == 0) { uiSpinner(112, y + 8, 4); right = 104; }
   else if (found[i] == 2) { u8g2.drawXBM(102, y, 16, 16, ICON_CHECK); right = 99; }
-  u8g2.setFont(UI_FONT); uiTextFit(26, y + 9, WIRE[i].title, right - 26);
+  u8g2.setFont(UI_FONT); uiTextFit(26, y + 8, WIRE[i].title, right - 26);
   u8g2.setFont(u8g2_font_4x6_tf);
-  uiTextFit(26, y + 16, found[i] == 0 ? "looking..." : found[i] == 1 ? "not attached, A: wiring" : found[i] == 3 ? "on EXP3, A: wiring" : i == 2 ? radioName : i == 0 ? "voice, recorder" : i == 4 ? "PN532, tags" : "mouse, level", right - 26);
+  uiTextFit(26, y + 15, found[i] == 0 ? "looking..." : found[i] == 1 ? "not attached, A: wiring" : found[i] == 3 ? "on EXP3, A: wiring" : i == 2 ? radioName : i == 0 ? "voice, recorder" : i == 4 ? "PN532, tags" : "mouse, level", right - 26);
 }
 static bool listRun() {
   if (view) { drawWiring(view - 1, "power is 3.3 V only"); if (keyPressed(BTN_B) || keyPressed(BTN_A) || keyPressed(BTN_LEFT)) { view = 0; t0 = millis(); probing = 0; memset(found, 0, sizeof found); audioEvent(SND_BACK); u8g2.startTransition(-1); keyConsumeAll(); } return true; }
   probeStep();
-  ml.count = 5; ml.top = 12; ml.rowH = 17; ml.visible = 3; uiListInput(ml);
+  ml.count = 5; ml.top = 13; ml.rowH = 17; ml.visible = 3; ml.two = true; uiListInput(ml);
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); return false; }
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { view = ml.idx + 1; t0 = millis(); audioEvent(SND_SELECT); u8g2.startTransition(1); keyConsumeAll(); return true; }
   u8g2.clearBuffer(); uiHeader("Modules"); uiListDraw(ml, modItem); u8g2.sendBuffer(); return true;

@@ -13,7 +13,7 @@
 
 Потрібен Pillow (pip install pillow); для mp4 тощо — ffmpeg. Формати: docs/FORMATS.md.
 """
-import argparse, os, shutil, struct, subprocess, sys, tempfile, uuid, urllib.request
+import argparse, os, shutil, struct, subprocess, sys, tempfile, urllib.parse, urllib.request
 
 try:
     from PIL import Image, ImageOps, ImageSequence
@@ -140,12 +140,8 @@ def video_frames_ffmpeg(path, fps, start=None, length=None):
 
 def send(host, path, folder):
     """Залити файл на приставку через веб-меню (POST /api/fs/upload)."""
-    b = uuid.uuid4().hex
-    data = open(path, "rb").read()
-    body = (f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{os.path.basename(path)}\"\r\n"
-            f"Content-Type: application/octet-stream\r\n\r\n").encode() + data + f"\r\n--{b}--\r\n".encode()
-    url = f"http://{host}/api/fs/upload?path={folder}"
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    url = f"http://{host}/api/fs/upload?" + urllib.parse.urlencode({"path": folder, "name": os.path.basename(path)})
+    req = urllib.request.Request(url, data=open(path, "rb").read(), headers={"Content-Type": "application/octet-stream"})
     with urllib.request.urlopen(req, timeout=60) as r:
         print(f"  → {host}{folder}/{os.path.basename(path)} ({r.status})")
 
