@@ -841,7 +841,7 @@ static void drawCharge() {
 void uiOverlay() {
   uint32_t now = millis();
   if (vs.showFps) drawFps();                                 // під усім іншим: вікна й шторки лягають поверх
-  drawCharge();
+  drawCharge(); { extern void friendsOverlay(); friendsOverlay(); }
   if (toastDur) {
     uint32_t e = now - toastStart;
     if (e >= toastDur + 220) toastDur = 0;
@@ -950,11 +950,12 @@ void uiMessage(const char* title, const char* l1, const char* l2, uint16_t ms) {
 
 // ══ Меню дій ══════════════════════════════════════════════════════════════════
 // Панель виїжджає справа поверх екрана; під нею екран «пригасає».
-static struct { bool on; UiList l; float x, vx; int n; const char* title; } mn;
-void uiMenuOpen(int sel, const char* title) { mn.on = true; mn.title = title; mn.l = UiList(); mn.l.idx = sel; mn.l.cur = sel; mn.x = 0; mn.vx = 0; mn.n = 0; audioEvent(SND_SELECT); keyConsumeAll(); }
+static struct { bool on; UiList l; float x, vx; int n; const char* title; uint32_t seen; } mn;      // seen — коли екран востаннє малював меню
+void uiMenuOpen(int sel, const char* title) { mn.on = true; mn.title = title; mn.l = UiList(); mn.l.idx = sel; mn.l.cur = sel; mn.x = 0; mn.vx = 0; mn.n = 0; mn.seen = millis(); holdSeenT = 0; audioEvent(SND_SELECT); keyConsumeAll(); }
 void uiMenuClose() { mn.on = false; }
 void uiMenuCancel() { mn.on = false; mn.x = mn.vx = 0; }
-bool uiMenuActive() { return mn.on || mn.x > 0.02f; }
+// Відкрите меню забирає всі кнопки. Якщо екран перестав його малювати (видалили останній файл теки, список спорожнів), воно закривається саме — інакше приставка «зависла» б
+bool uiMenuActive() { if ((mn.on || mn.x > 0.02f) && millis() - mn.seen > 500) uiMenuCancel(); return mn.on || mn.x > 0.02f; }
 static void menuRow(int i, int y, bool, void* c) {
   const UiMenuItem& it = ((const UiMenuItem*)c)[i];
   u8g2.setFont(UI_FONT);
@@ -963,7 +964,8 @@ static void menuRow(int i, int y, bool, void* c) {
   uiTextFit(45, y + 9, it.name, r - 45);
 }
 int uiMenuRun(const UiMenuItem* it, int n) {
-  if (!uiMenuActive()) return -1;
+  if (!mn.on && mn.x <= 0.02f) return -1;
+  mn.seen = millis();
   springTo(mn.x, mn.vx, mn.on ? 1.0f : 0.0f, 300, 30);
   int r = -1; mn.n = n; mn.l.count = n;                    // і під час заїзду: рядків рівно стільки, скільки дали
   if (n <= 0) { uiMenuCancel(); return -1; }

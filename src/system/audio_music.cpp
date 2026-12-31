@@ -133,6 +133,9 @@ void audioEvent(SoundEvent ev) {
   // навігація не має накопичуватись у черзі при швидкому гортанні
   if ((ev == SND_NAV || ev == SND_KEY) && audioQueued() > 2) return;
   if ((ev == SND_NAV || ev == SND_KEY) && !vs.keyClick) return;      // «Key click sound» вимкнено
+  // одне натискання — один звук: меню вже клацнуло, а екран, який воно відкрило, клацає вдруге
+  static uint32_t clickT = 0; static uint8_t clickEv = SND_NAV; const bool click = ev == SND_NAV || ev == SND_KEY || ev == SND_SELECT || ev == SND_BACK || ev == SND_TOGGLE_ON || ev == SND_TOGGLE_OFF;
+  if (click) { if (clickEv != SND_NAV && clickEv != SND_KEY && millis() - clickT < 90) return; clickT = millis(); clickEv = ev; }
   const char* s = themeEv[ev].length() ? themeEv[ev].c_str() : DEFAULT_THEME[ev];
   audioPlayRtttl(s);
 }

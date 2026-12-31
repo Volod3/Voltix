@@ -1,0 +1,57 @@
+--[[ GameOS app
+name = Jumper
+type = game
+about = jump up to the stars
+icon =
+................
+.....#....#.....
+.....#....#.....
+.....######.....
+....########....
+....#.##.#.#....
+....########....
+....########....
+.....######.....
+.....##..##.....
+................
+.......#........
+..##########....
+................
+........######..
+................
+]]
+local best = tonumber(load_data() or "0") or 0
+local x, y, vx, vy, plats, cam, top, st, face, squash
+local function add(py) local r = math.random(); local h = -py; plats[#plats + 1] = {x = math.random(2, 106), y = py, w = math.max(12, 24 - h / 160), kind = r < 0.12 and "spring" or (r < 0.3 and h > 200) and "move" or (r < 0.42 and h > 400) and "weak" or "", d = math.random(0, 1) * 2 - 1} end
+local function reset() x, y, vx, vy, cam, face, squash = 64, 40, 0, -70, 0, 1, 0; plats = {{x = 50, y = 54, w = 28, kind = ""}}; top = 54; while top > -70 do top = top - math.random(12, 17); add(top) end end
+function init() reset(); st = "title" end
+local function score() return math.floor(-cam / 4) end
+function update(dt)
+  if pressed("b") then exit() end
+  if st == "over" or st == "record" then if pressed("a") then reset(); st = "play" end; return end
+  if st == "title" and (pressed("a") or pressed("left") or pressed("right")) then st = "play" end
+  local dir = (key("right") and 1 or 0) - (key("left") and 1 or 0); if dir ~= 0 then face = dir end
+  vx = lerp(vx, dir * 78, math.min(1, dt * 9)); vy = vy + 125 * dt; local old = y; x = (x + vx * dt) % 128; y = y + vy * dt; squash = math.max(0, squash - dt * 5)
+  for i = #plats, 1, -1 do local p = plats[i]
+    if p.kind == "move" then p.x = p.x + p.d * 28 * dt; if p.x < 1 or p.x + p.w > 126 then p.d = -p.d; p.x = clamp(p.x, 1, 126 - p.w) end end
+    if vy > 0 and old + 5 <= p.y + 1 and y + 5 >= p.y and x + 4 > p.x and x - 4 < p.x + p.w then
+      squash = 1; y = p.y - 5; vy = p.kind == "spring" and -122 or -74; burst(x, p.y, 5, 30); if p.kind == "spring" then tone(900, 120); shake(1) else tone(420, 35) end; if p.kind == "weak" then burst(p.x + p.w / 2, p.y, 14, 45); table.remove(plats, i) end
+    elseif p.y > cam + 68 then table.remove(plats, i) end end
+  if st == "title" then y = math.min(y, 50); return end
+  if y < cam + 26 then cam = y - 26 end
+  while top > cam - 12 do top = top - math.random(11, math.floor(clamp(16 - cam / 400, 16, 21))); add(top) end
+  if y > cam + 72 then st = "over"; shake(5); tone(110, 450); if score() > best then best = score(); save(tostring(best)); st = "record" end end
+end
+function draw()
+  for i = 1, 16 do local sx, sy = i * 53 % 128, (i * 29 - cam * (0.15 + i % 3 * 0.1)) % 64; pixel(sx, sy); if i % 5 == 0 then pixel(sx + 1, sy); pixel(sx, sy + 1) end end
+  for _, p in ipairs(plats) do local py = p.y - cam
+    if p.kind == "weak" then for k = 0, p.w - 1, 3 do box(p.x + k, py, 2, 2) end else box(p.x, py, p.w, 3, 1) end
+    if p.kind == "spring" then line(p.x + p.w / 2 - 3, py - 1, p.x + p.w / 2 + 3, py - 1); line(p.x + p.w / 2 - 3, py - 3, p.x + p.w / 2 + 3, py - 3) end end
+  if st ~= "play" then color(0); box(20, 6, 88, 30, 4); color(1); frame(20, 6, 88, 30, 4) end
+  local w, h = 9 + round(squash * 3), 9 - round(squash * 3); local px, py = x - w / 2, y - cam + 5 - h
+  color(0); box(px - 1, py - 1, w + 2, h + 2); color(1); box(px, py, w, h, 2); color(0); box(x - 2 + face, py + 2, 1, 2); box(x + 2 + face, py + 2, 1, 2); color(1); line(px + 1, py - 1, px + 1, py - 3); line(px + w - 2, py - 1, px + w - 2, py - 3)
+  font("small")
+  if st == "play" then local s = score() .. " m"; color(0); box(0, 0, width(s) + 3, 8); color(1); text(1, 1, s)
+  else font("normal"); center(8, st == "title" and "Jumper" or st == "record" and "New record!" or "Oops")
+    font("small"); center(19, st == "title" and "left, right" or score() .. " m"); center(27, "best " .. best .. " m   A: go") end
+end

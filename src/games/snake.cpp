@@ -57,7 +57,8 @@ static void turn(Sn& s, int d) {                                        // че�
 }
 // Робот: найкоротший шлях до їжі, а якщо його немає — туди, де більше місця
 static void robot(Sn& s) {
-  static int16_t dist[N], qu[N]; int best = -1, bd = 9999, broom = -1;
+  static int16_t* dist = nullptr; if (!dist && !(dist = (int16_t*)malloc(N * 4))) return; int16_t* const qu = dist + N;   // береться з купи лише тоді, коли граєш із роботом
+  int best = -1, bd = 9999, broom = -1;
   auto flood = [&](int from) { int a = 0, b = 0; for (int i = 0; i < N; i++) dist[i] = -1; dist[from] = 0; qu[b++] = from; while (a < b) { int c = qu[a++]; for (int d = 0; d < 4; d++) { int n = go(c, d); if (n >= 0 && dist[n] < 0 && !occ[n]) { dist[n] = dist[c] + 1; qu[b++] = n; } } } return b; };
   for (int d = 0; d < 4; d++) {
     if (((d + 2) & 3) == s.dir) continue; int n = go(s.cell(0), d); if (n < 0 || (occ[n] && n != s.cell(s.len - 1))) continue;
@@ -189,6 +190,7 @@ void run() {
     }
   }
   draw(dt);
+  if (st == READY && mode == DUEL && !(wins[0] + wins[1])) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.setDrawColor(0); u8g2.drawBox(40, 51, 48, 8); u8g2.setDrawColor(1); uiCenterStr(57, "A+B: pause"); }      // A і B тут повертають другу змійку, тож пауза — обидві разом
   if (st == READY) { float k = easeOutBack(min(1.0f, readyT * 4)); int h = (int)(15 * k); u8g2.setDrawColor(0); u8g2.drawBox(34, 36 - h / 2, 60, h); u8g2.setDrawColor(1); u8g2.drawRFrame(34, 36 - h / 2, 60, max(3, h), 1); if (h > 11) { char b[16]; if (mode == MAZE) snprintf(b, sizeof b, "Maze %d", level + 1); else if (two()) snprintf(b, sizeof b, "Round %d", wins[0] + wins[1] + 1); else strcpy(b, "Ready?"); u8g2.setFont(UI_FONT); uiCenterStr(40, b); } }
   gPresent(dt); ledFlashUpdate();
 }

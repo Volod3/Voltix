@@ -1,0 +1,77 @@
+--[[ GameOS app
+name = Moon lander
+type = game
+about = land softly, save fuel
+icon =
+................
+......####......
+.....######.....
+....##.##.##....
+....########....
+...##########...
+...##.####.##...
+..##...##...##..
+..#....##....#..
+.##.........##..
+......#..#......
+.......##.......
+..####....####..
+##....####....##
+################
+................
+]]
+local best = tonumber(load_data() or "0") or 0
+local gx, px, pw, x, y, vx, vy, fuel, level, score, st, wait, stars, ground, why
+
+local function build()
+  ground = {}; local h = math.random(46, 56)
+  pw = math.max(12, 26 - level * 2); px = math.random(8, 118 - pw)
+  for i = 0, 32 do ground[i] = h; h = clamp(h + math.random(-6, 6), 38, 61) end
+  local a, b = px // 4, (px + pw) // 4 + 1; for i = a, b do ground[i] = ground[a] end
+  x, y, vx, vy, fuel = math.random(20, 100), 12, math.random(-12, 12), 0, math.max(45, 100 - level * 5); wait = 0
+end
+function init() stars = {}; for i = 1, 30 do stars[i] = {math.random(0, 127), math.random(0, 45)} end; level, score, st = 1, 0, "title"; build() end
+local function gy(at) at = clamp(at, 0, 127); local i = math.floor(at / 4); return lerp(ground[i], ground[i + 1], at / 4 - i) end
+
+function update(dt)
+  if pressed("b") then exit() end
+  if st ~= "fly" then
+    wait = wait + dt
+    if pressed("a") and wait > 0.5 then if st == "win" then level = level + 1 else level, score = 1, 0 end; build(); st = "fly" end
+    return
+  end
+  vy = vy + 9 * dt
+  if key("a") and fuel > 0 then vy = vy - 24 * dt; fuel = fuel - 13 * dt; if math.random() < 0.6 then burst(x, y + 5, 1, 18) end; tone(70, 20) end
+  if fuel > 0 then if key("left") then vx = vx - 14 * dt; fuel = fuel - 4 * dt elseif key("right") then vx = vx + 14 * dt; fuel = fuel - 4 * dt end end
+  fuel = math.max(0, fuel)
+  x = x + vx * dt; y = y + vy * dt; if x < 4 then x = 4; vx = -vx / 2 elseif x > 123 then x = 123; vx = -vx / 2 end; if y < 4 then y = 4; vy = 0 end
+  if y + 5 >= math.min(gy(x - 4), gy(x + 4)) then
+    wait = 0
+    if x - 4 >= px - 1 and x + 4 <= px + pw + 1 and vy < 13 and math.abs(vx) < 9 then
+      local p = math.floor(20 * level + fuel); score = score + p; st = "win"; pop(x, y - 10, "+" .. p); play("w:d=16,o=5,b=180:c,e,g,8c6")
+      if score > best then best = score; save(tostring(best)) end
+    else st = "lost"; why = vy >= 13 and "too fast" or math.abs(vx) >= 9 and "too much sideways" or "missed the pad"; burst(x, y, 50, 80); shake(6); tone(90, 500) end
+  end
+end
+
+function draw()
+  for i, s in ipairs(stars) do if (millis() // 400 + i) % 11 > 0 then pixel(s[1], s[2]) end end
+  circle(18, 13, 7); pixel(16, 11); pixel(20, 14); pixel(17, 16)
+  for i = 0, 31 do line(i * 4, ground[i], i * 4 + 4, ground[i + 1]) end
+  for i = 0, 127, 3 do local h = gy(i); for k = h + 3 + i % 4, 63, 5 do pixel(i, k) end end
+  local py = ground[px // 4]; box(px, py - 1, pw, 3); if millis() // 250 % 2 == 0 then box(px, py - 4, 2, 3); box(px + pw - 2, py - 4, 2, 3) end
+  if st ~= "lost" then
+    sprite(x - 5, y - 5, "...#####...|..#######..|..##.#.##..|..#######..|.#########.|.##.###.##.|#...###...#|#...#.#...#|##.......##")
+    if st == "fly" and key("a") and fuel > 0 then triangle(x - 2, y + 4, x + 2, y + 4, x, y + 7 + math.random(0, 4)) end
+    if st == "fly" and fuel > 0 then if key("left") then line(x + 6, y - 1, x + 9, y - 1) elseif key("right") then line(x - 6, y - 1, x - 9, y - 1) end end
+  end
+  font("small")
+  if st == "fly" then
+    text(40, 1, "fuel"); bar(58, 1, 40, 5, fuel / 100); text(102, 1, "lv " .. level)
+    if vy > 13 and millis() // 120 % 2 == 0 then text(104, 9, "SLOW!") end
+  else
+    color(0); box(18, 10, 92, 33, 4); color(1); frame(18, 10, 92, 33, 4); font("normal")
+    center(13, st == "title" and "Moon lander" or st == "win" and "Landed!" or "Crash")
+    font("small"); center(25, st == "title" and "A: engine, < >: turn" or st == "win" and "score " .. score or why); center(34, "best " .. best .. "   A: go")
+  end
+end

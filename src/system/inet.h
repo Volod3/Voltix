@@ -6,7 +6,7 @@
 #pragma once
 #include <Arduino.h>
 
-enum InetJob : uint8_t { IJ_WEATHER = 0, IJ_RATES, IJ_IPINFO, IJ_PING, IJ_APP, IJ_WEB, IJ_SHOP, IJ_COUNT };
+enum InetJob : uint8_t { IJ_WEATHER = 0, IJ_RATES, IJ_IPINFO, IJ_PING, IJ_TEST, IJ_APP, IJ_WEB, IJ_SHOP, IJ_COUNT };
 enum InetStatus : uint8_t { IS_IDLE, IS_BUSY, IS_OK, IS_ERROR };
 
 struct WeatherDay { char wd[4]; int8_t code; int8_t tmax, tmin; uint8_t pop; };
@@ -32,12 +32,17 @@ extern WeatherData inetWeather;
 extern RatesData inetRates;
 extern IpData inetIp;
 extern PingData inetPing;
+// Перевірка зв'язку по кроках: Wi-Fi → адреса (DNS) → інтернет → шифрування → швидкість
+enum : uint8_t { NT_WAIT, NT_RUN, NT_OK, NT_FAIL };
+struct NetTest { volatile uint8_t st[5] = {}; volatile int val[5] = {}; volatile int code = 0; volatile bool done = false; };      // val: дБм, мс, мс, мс, КБ/с
+extern NetTest inetTest;
 
 void inetBegin();                  // показати дані, збережені минулого разу (Ultra)
 uint32_t inetAgeMin(InetJob j);    // скільки хвилин збереженим даним (0 — свіжі або невідомо)
 void inetRequest(InetJob j);       // поставити в чергу (повторний виклик під час роботи ігнорується)
 InetStatus inetStatus(InetJob j);
 const char* inetError(InetJob j);
+const char* inetDoing(InetJob j, uint32_t& ms);         // що саме зараз робиться і скільки вже триває
 
 // Довільний запит: IJ_APP — власні програми, IJ_WEB — вбудовані екрани (web_tools.cpp); відповідь до 48 КБ. IJ_SHOP — ігри Arduboy, до 128 КБ
 bool inetFetch(const char* url, InetJob ch = IJ_APP, const char* post = nullptr, size_t n = 0, const char* type = nullptr);   // false — попередній ще йде

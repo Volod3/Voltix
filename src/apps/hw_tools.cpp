@@ -4,6 +4,7 @@
 // зайнята кнопками, екраном, диском і Pro Micro, і зайвий сигнал там міг би спалити пін.
 #include "../voltix.h"
 #include "../system/net.h"
+#include "wiring.h"
 #include "../WORLD_IR_CODES.h"
 #include "melodies.h"
 #include "driver/ledc.h"
@@ -244,6 +245,8 @@ static void stripFx(int fx, int n, uint32_t t) {
   }
 }
 static uint8_t stripGpio() { return PINS[vs.stripPin % PIN_N].gpio; }
+static bool stripMay(int i) { const uint8_t p = PINS[i].gpio; const AudioOut o = audioOutput(); return (HAS_PSRAM || p < 34) && !(o != AUDIO_OUT_AUX && p == buzPin) && !(o != AUDIO_OUT_BUZZER && p == vs.auxPin); }      // не входи без виходу і не там, де звук
+static void stripNext(int d) { for (int k = 0; k < PIN_N; k++) { vs.stripPin = (vs.stripPin % PIN_N + d + PIN_N) % PIN_N; if (stripMay(vs.stripPin)) return; } }
 static void stripDrop() { if (tape) { tape->clear(); tape->show(); delete tape; tape = nullptr; } pinMode(stripGpio(), INPUT); }
 static void stripPins() {                                               // узяти вибраний пін і порядок кольорів
   static const uint16_t O[3] = {NEO_GRB, NEO_RGB, NEO_BRG}; const uint8_t p = stripGpio(); own(p); irD2Locked = p == builtinPin;
@@ -257,6 +260,7 @@ static void stripItem(int i, int y, bool sel, void*) {
   if (sel) { char q[30]; snprintf(q, sizeof q, "< %s >", v); uiRowValue(y, 10, q); } else uiRowValue(y, 10, v);
 }
 static void stripOpen() {
+  if (!stripMay(vs.stripPin % PIN_N)) stripNext(1);
   stripPins(); stripOn = true; stripL = UiList();
 }
 static void stripClose() { stripDrop(); irD2Locked = false; settingsSave(); }
@@ -268,7 +272,7 @@ static bool stripRun() {
     if (stripL.idx == 0) { int old = vs.stripN; vs.stripN = constrain(old + d, 1, STRIP_MAX); if (vs.stripN < old) for (int i = vs.stripN; i < old; i++) tape->setPixelColor(i, 0); }
     else if (stripL.idx == 1) vs.stripFx = (vs.stripFx + d + SFX_N) % SFX_N;
     else if (stripL.idx == 2) vs.stripBr = constrain(vs.stripBr + d * 5, 5, 100);
-    else { stripDrop(); if (stripL.idx == 3) vs.stripPin = (vs.stripPin % PIN_N + d + PIN_N) % PIN_N; else vs.stripOrder = (vs.stripOrder + d + 3) % 3; stripPins(); }
+    else { stripDrop(); if (stripL.idx == 3) stripNext(d > 0 ? 1 : -1); else vs.stripOrder = (vs.stripOrder + d + 3) % 3; stripPins(); }
     settingsSave(); audioEvent(SND_NAV);
   }
   if (keyPressed(BTN_A)) { stripOn = !stripOn; audioEvent(stripOn ? SND_TOGGLE_ON : SND_TOGGLE_OFF); }
@@ -293,10 +297,15 @@ static bool stripRun() {
 #endif
 
 // ═══════════ Серво ═══════════════════════════════════════════════════════════
-static float servoA = 90, servoShown = 90; static bool servoAuto = false; static uint32_t servoT = 0;
+static float servoA = 90, servoShown = 90; static bool servoAuto = false, servoWire = true; static uint32_t servoT = 0;
 static void servoWrite(float a) { pwmSet(servoGpio, 50, (500 + a / 180 * 2000) / 20000.0f); }
 static bool servoRun() {
   uint32_t now = millis();
+  if (servoWire) {                                  // спершу — куди вставити сигнальний дріт
+    uint8_t p[8]; int n = 0; for (int i = 0; i < PIN_N && n < 8; i++) if (HAS_PSRAM || PINS[i].gpio < 34) p[n++] = PINS[i].gpio;      // GPIO34–39 старої плати — лише входи
+    const int r = wiringOne("Servo", "SG90: power it from 5 V", "PWM", p, n, servoGpio, "A: start"); if (r < 0) return false; if (r == 2) saveSettings();
+    if (r == 1) { servoWire = false; own(servoGpio); irD2Locked = servoGpio == builtinPin; servoShown = 0; keyConsumeAll(); u8g2.startTransition(1); } return true;
+  }
   int d = 5 * (keyRepeat(BTN_RIGHT) - keyRepeat(BTN_LEFT)) + keyRepeat(BTN_UP) - keyRepeat(BTN_DOWN);
   if (d) { servoAuto = false; servoA = constrain(roundf(servoA) + d, 0.0f, 180.0f); }
   static bool held = false;
@@ -473,7 +482,7 @@ void hwToolStart(int m) {
 #if CFG_USE_NEOPIXEL
     case TOOL_STRIP: stripOpen(); break;
 #endif
-    case TOOL_SERVO: own(servoGpio); servoAuto = false; servoShown = 0; irD2Locked = servoGpio == builtinPin; break;
+    case TOOL_SERVO: servoWire = true; servoAuto = false; break;
     case TOOL_GPIO: gpioOpen(); break;
     case TOOL_AIR: airOff = !netRadioOn(); memset(chH, 0, sizeof chH); airCh = 0; break;
     case TOOL_MELODY: melPlay = false; noteI = 0; melBar = 0; break;

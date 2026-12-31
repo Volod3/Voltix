@@ -8,7 +8,10 @@
 #include <esp_chip_info.h>
 #include <esp_bt.h>
 #include "driver/ledc.h"
+#include "system/savers.h"
 #include <math.h>
+#include <memory>
+#include <new>
 
 // ── Температура чіпа — датчик у самому кристалі, раз на секунду ─────────
 static float _chipTempCached = 0.0f;
@@ -638,7 +641,7 @@ static void saveSettingsNow() {
  EEPROM.write(8, wsPin);
  EEPROM.write(9, builtinPin);
  EEPROM.write(10, extraPin);
- EEPROM.write(11, 2); // lang always English
+ EEPROM.write(11, servoGpio);
  EEPROM.write(12, irPin);
  EEPROM.write(13, EEPROM_MAGIC_BYTE);
  EEPROM.write(14, buzVol);
@@ -743,8 +746,12 @@ void loadSettings() {
 #else
    extraPin = (ep >= 1 && ep <= 48) ? ep : PIN_EXTRA_DEFAULT; }
 #endif
- { uint8_t sg = EEPROM.read(11);  // ми раніше писали lang=2 сюди, тепер не чіпаємо
-   servoGpio = PIN_SERVO_DEFAULT; (void)sg; } // servo завжди default — безпечно
+ servoGpio = PIN_SERVO_DEFAULT;
+#if defined(BOARD_ULTRA)
+ for (uint8_t p : {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5}) if (EEPROM.read(11) == p) servoGpio = p;      // лише вільні піни роз'єму (раніше тут лежала двійка — мова)
+#else
+ for (uint8_t p : {2, 5, 15, 18, 19, 23, PIN_NRF_CE, PIN_NRF_CSN}) if (EEPROM.read(11) == p) servoGpio = p;
+#endif
 
  { uint8_t irPinByte = EEPROM.read(12);
    if (HAS_PROMICRO) irPin = IR_PIN_DEFAULT;                  // Ultra: ІЧ припаяно назавжди
@@ -752,7 +759,7 @@ void loadSettings() {
    else irPin = IR_PIN_DEFAULT; }
 
  { uint8_t rxb = EEPROM.read(15);
-   irRxPin = HAS_PROMICRO ? IR_RX_PIN : (rxb == 5 || rxb == 34 || rxb == IR_RX_PIN) ? rxb : IR_RX_PIN; }
+   irRxPin = HAS_PROMICRO ? IR_RX_PIN : (rxb == 5 || rxb == 15 || rxb == 34 || rxb == 36) ? rxb : IR_RX_PIN; }
 
  { uint8_t bv = EEPROM.read(14);
    buzVol = (bv <= 5) ? bv : 3; }
@@ -974,7 +981,7 @@ static void ssResetActivity() {
 static void ssForceWake() {
   ssLastActivity = millis();
   if (ssActive) {
-    ssActive = false;
+    ssActive = false; saverEnd();
     u8g2.setContrast(displayBrightness);
 #if CFG_USE_NEOPIXEL
     strip.setBrightness(ledBrightness);
@@ -998,6 +1005,7 @@ static unsigned long ssGetTimeout() {
 #endif
   extern bool toysPlaying(); if (toysPlaying()) return 0xFFFFFFFFUL;
 #endif
+  extern bool friendsBusy(); if (friendsBusy()) return 0xFFFFFFFFUL;       // їде файл від друга або до нього
   if (modeIsGame()) return 0xFFFFFFFFUL; // в іграх скрінсейвер ніколи не активується
 
   uint8_t sec = ssTimeoutSec;
@@ -1014,7 +1022,7 @@ static void ssDraw() {
   float dt = min(0.1f, (now - ssLastFrame) / 1000.0f);
   ssLastFrame = now;
   u8g2.clearBuffer();
-  if (vs.ssStyle == 1) { u8g2.sendBuffer(); return; }                      // «чорний екран»
+  if (saverDraw(vs.ssStyle, dt)) { u8g2.sendBuffer(); return; }
   struct Star { float x, y, z; };
   static Star st[26]; static bool made = false;
   for (Star& p : st) {
@@ -1041,7 +1049,7 @@ static void ssDraw() {
 // Анімація входу в заставку: поточний кадр стискається по вертикалі в лінію, лінія — в точку
 static bool ssTvOff() {                                   // false — натиснули кнопку: екран одразу повертається
   if (vs.animSpeed == 3) return true;
-  static uint8_t src[1024];
+  std::unique_ptr<uint8_t[]> hold(new (std::nothrow) uint8_t[1024]); if (!hold) return true; uint8_t* const src = hold.get();
   memcpy(src, u8g2.getBufferPtr(), 1024);
   uint32_t t0 = millis();
   for (;;) {
@@ -1083,7 +1091,7 @@ static bool ssHandle() {
 
   // timeout = 0xFFFFFFFF → заблоковано (гра активна, не пауза) → скидаємо і виходимо
   if (timeout == 0xFFFFFFFFUL) {
-    if (ssActive) { ssActive = false; u8g2.setContrast(displayBrightness); }
+    if (ssActive) { ssActive = false; saverEnd(); u8g2.setContrast(displayBrightness); }
     ssLastActivity = now;
     return false;
   }
@@ -1122,7 +1130,7 @@ static bool ssHandle() {
   if (ssAnyButton()) {
     if (!ssWakeDebounce) {
       ssWakeDebounce = true;
-      ssActive = false;
+      ssActive = false; saverEnd();
       ssLastActivity = now;
       u8g2.setContrast(displayBrightness);
       u8g2.setInvert(invertColors); // відновлюємо інверсію
@@ -1141,7 +1149,7 @@ static bool ssHandle() {
 
   // Перевіряємо чи активність була скинута ззовні (напр. веб-запитом)
   if (millis() - ssLastActivity < 500) {
-    ssActive = false;
+    ssActive = false; saverEnd();
     u8g2.setContrast(displayBrightness);
     u8g2.setInvert(invertColors); // відновлюємо інверсію
 #if CFG_USE_NEOPIXEL
@@ -1949,6 +1957,7 @@ void timerService(); void batteryService();
 void systemLoop() {
  jankMark(nullptr);
  netLoop();          // Wi-Fi, точка доступу, веб-сервер
+ { extern void linkLoop(); linkLoop(); }      // друзі поруч: повідомлення й файли між приставками
  jankMark("network");
  bhLoop();           // Bluetooth-клавіатура / миша → кнопки
  jankMark("bluetooth");
@@ -1969,7 +1978,7 @@ void loop() {
  systemLoop();
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
-{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); }
+{ extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); { extern void friendsService(); friendsService(); } }
  jankMark("background apps");
  timerService();     // таймер іде у фоні і сам відкриває сигнал
  batteryService();   // історія напруги для екрана батареї
@@ -2112,7 +2121,8 @@ void loop() {
  case MODE_USBPC: { extern void appUsbPcRun(); applyMenuLed(); appUsbPcRun(); break; }
  case MODE_MUSIC: { extern void appMusicRun(); applyMenuLed(); appMusicRun(); break; }
  case MODE_TERMINAL: { extern void appTerminalRun(); applyMenuLed(); appTerminalRun(); break; }
- case MODE_APPS: { extern void appLuaRun(); appLuaRun(); break; }
+ case MODE_APPS: case MODE_MYGAMES: { extern void appLuaRun(); appLuaRun(); break; }
+ case MODE_FRIENDS: { extern void appFriendsRun(); appFriendsRun(); break; }
  case MODE_MORSE: { extern void appMorseRun(); appMorseRun(); break; }
 
  case MODE_INTERNET:

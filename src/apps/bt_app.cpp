@@ -191,7 +191,7 @@ static bool tilt(float& gx, float& gz) {
 }
 
 // ═════════════════════════ Екрани ════════════════════════════════════════════
-enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_PHRASES, BS_SCAN, BS_HOST };
+enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_PHRASES, BS_SCAN, BS_HOST, BS_WIRE };
 static BtScreen scr = BS_MENU;
 static UiList menuL;
 
@@ -456,17 +456,57 @@ static void runScan() {
 // ── Меню ─────────────────────────────────────────────────────────────────────
 // ── Клавіатура / миша → приставка ───────────────────────────────────────────
 static UiList hostL;
-static void hostItem(int i, int y, bool, void*) {
+#if defined(BOARD_ULTRA)
+static const int HAS_USB_HOST = 1;
+#else
+static const int HAS_USB_HOST = 0;
+#endif
+static const uint8_t* kindIcon(uint8_t k) { return k == 2 ? ICON_MOUSE : k == 9 ? ICON_BT : ICON_KEYBOARD; }
+static void hostItem(int i, int y, bool sel, void*) {
+  if (i == bhCount()) { uiIconLive(4, y, ICON_USB, sel); u8g2.setFont(UI_FONT); uiDrawUTF8(26, y + 11, "By USB cable"); return; }
   const BhDevice* d = bhDevice(i); if (!d) return;
-  u8g2.drawXBM(4, y, 16, 16, d->kind == 2 ? ICON_REMOTE : ICON_KEYBOARD);
-  u8g2.setFont(UI_FONT); uiTextFit(26, y + 11, d->name, 70);
+  uiIconLive(4, y, kindIcon(d->kind), sel);
+  u8g2.setFont(UI_FONT); uiTextFit(26, y + (d->kind == 9 ? 8 : 11), d->name, 78);
+  if (d->kind == 9) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(26, y + 15, "other device"); }
   uiSignal(108, y + 4, d->rssi);
+}
+// Порожньо — не «нічого немає», а підказка, що зробити: вони змінюються самі
+static uint32_t tipT = 0;
+static void hostTips(bool scanning) {
+  static const struct { const char *a, *b; } T[] = {{"Hold its pair button", "until the light blinks fast"}, {"Turn it off on the PC", "a mouse talks to one device"}, {"Bluetooth 4.0 or newer", "older ones use another radio"}, {"Has a USB stick?", "that is not Bluetooth"}};
+  const uint32_t now = millis() - tipT; const int k = now / 3500 % (sizeof T / sizeof *T), f = now % 3500; const int slide = f < 260 ? (int)(10 * (1 - easeOutCubic(f / 260.0f))) : 0;
+  const int cx = 64, cy = 25; const bool lit = now / 160 & 1;            // мишка з лампочкою, що блимає, і хвилі від неї
+  u8g2.drawRFrame(cx - 7, cy - 9, 15, 20, 6); u8g2.drawHLine(cx - 6, cy - 1, 13); u8g2.drawVLine(cx, cy - 8, 7); if (lit) u8g2.drawBox(cx - 1, cy + 4, 3, 3); else u8g2.drawPixel(cx, cy + 5);
+  if (scanning) for (int w = 0; w < 3; w++) { const int r = 13 + (now / 60 + w * 8) % 24; if (r < 34) for (int s = -1; s <= 1; s += 2) for (int j = -4; j <= 4; j++) { const float an = j * .1f; u8g2.drawPixel(cx + s * (int)lroundf(r * cosf(an)), cy + (int)lroundf(r * sinf(an))); } }
+  u8g2.setFont(UI_FONT); uiCenterStr(46 + slide / 3, T[k].a); u8g2.setFont(u8g2_font_4x6_tf); if (f > 120) uiCenterStr(54, T[k].b);
+#if defined(BOARD_ULTRA)
+  uiCenterStr(63, scanning ? ">: by USB cable   B: back" : "A: again  >: by USB  B: back");
+#else
+  uiCenterStr(63, scanning ? "B: back" : "A: search again   B: back");
+#endif
+}
+// Провідна миша чи клавіатура (або з радіоприймачем-«свистком»): роз'єм USB-C стає господарем
+static void runWire() {
+  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); scr = BS_HOST; keyConsumeAll(); return; }
+  char nm[24]; const UsbHostState u = usbHostState(nm, sizeof nm); const bool want = vs.usbHost, restart = want != (u != UH_OFF);
+  if (keyPressed(BTN_A)) {
+    audioEvent(SND_SELECT);
+    if (uiConfirm("USB-C port", want ? "Give it back to the PC?" : "Use it for a mouse?", "The console restarts")) { vs.usbHost = !want; settingsSave(); settingsFlush(); delay(100); ESP.restart(); }
+    keyConsumeAll(); return;
+  }
+  const uint32_t now = millis(); u8g2.clearBuffer(); uiHeader("USB mouse, keys"); const int in = u == UH_READY ? 0 : 6 + (int)lroundf(4 * sinf(now / 350.0f));
+  u8g2.drawRFrame(12, 15, 34, 20, 3); u8g2.drawFrame(18, 18, 22, 11); u8g2.drawBox(46, 22, 3, 7); if (u == UH_READY) u8g2.drawBox(26, 21, 6, 5);      // приставка з гніздом
+  u8g2.drawBox(50 + in, 23, 6, 5); u8g2.drawBox(56 + in, 21, 9, 9); u8g2.drawHLine(65 + in, 25, 100 - 65 - in); u8g2.drawRFrame(100, 16, 15, 19, 6); u8g2.drawHLine(101, 24, 13); u8g2.drawVLine(107, 17, 7);
+  if (u == UH_READY) for (int k = 0; k < 4; k++) { const int x = 98 - (now / 40 + k * 10) % 36; u8g2.setDrawColor(0); u8g2.drawVLine(x, 24, 3); u8g2.setDrawColor(1); }
+  u8g2.setFont(UI_FONT); uiCenterStr(47, u == UH_READY ? nm[0] ? nm : "Connected" : u == UH_STRANGE ? "Not a mouse or keyboard" : u == UH_WAIT ? "Plug it in now" : restart ? "Restart to finish" : "Port works with a PC now");
+  u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(55, u == UH_READY ? "works everywhere" : u == UH_OFF ? "USB-C adapter with power needed" : "adapter must give it 5 V"); uiCenterStr(63, want ? "A: back to PC mode   B: back" : "A: use for a mouse   B: back");
+  u8g2.sendBuffer();
 }
 static void connectingScreen() {                          // приставка ◦◦◦ клавіатура: крапки біжать назустріч
   uint32_t t = millis();
   uiHeader("Connecting");
   u8g2.drawXBM(20, 20, 16, 16, ICON_EMU);
-  u8g2.drawXBM(92, 20, 16, 16, bhConnectedKind() == 2 ? ICON_REMOTE : ICON_KEYBOARD);
+  u8g2.drawXBM(92, 20, 16, 16, kindIcon(bhConnectedKind()));
   for (int k = 0; k < 6; k++) { int x = 44 + k * 8; float w = sinf(t / 160.0f - k * 0.8f); if (w > 0.2f) u8g2.drawDisc(x, 28, w > 0.8f ? 2 : 1); else u8g2.drawPixel(x, 28); }
   u8g2.setFont(UI_FONT); uiCenterStr(49, "Pairing...");
   u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(61, "B: cancel");
@@ -476,7 +516,7 @@ static void runHost() {
   BhState s = bhState();
   if (s != hostPrev) {
     if (s == BH_CONNECTED) { audioEvent(SND_SUCCESS); uiToast(bhConnectedKind() == 2 ? "Mouse connected" : "Keyboard connected", ICON_KEYBOARD); keyConsumeAll(); }
-    else if (s == BH_FAILED) { audioEvent(SND_ERROR); uiToast("Could not connect", ICON_BT); }
+    else if (s == BH_FAILED) { audioEvent(SND_ERROR); uiToast(bhWhy()[0] ? bhWhy() : "Could not connect", ICON_BT, 2600); }
     hostPrev = s;
   }
   if (s == BH_CONNECTED) {
@@ -487,7 +527,7 @@ static void runHost() {
     if (keyTapped(BTN_B, 300)) { scr = BS_MENU; audioEvent(SND_BACK); return; }
     u8g2.clearBuffer();
     uiHeader("Connected");
-    u8g2.drawXBM(56, 15, 16, 16, bhConnectedKind() == 2 ? ICON_REMOTE : ICON_KEYBOARD);
+    u8g2.drawXBM(56, 15, 16, 16, kindIcon(bhConnectedKind()));
     for (int k = 0; k < 2; k++) if (((millis() / 300) + k) & 1) u8g2.drawCircle(64, 23, 12 + k * 4, U8G2_DRAW_UPPER_RIGHT | U8G2_DRAW_LOWER_RIGHT);
     u8g2.setFont(UI_FONT); uiCenterStr(42, bhConnectedName());
     u8g2.setFont(u8g2_font_4x6_tf);
@@ -502,20 +542,19 @@ static void runHost() {
     return;
   }
   if (keyPressed(BTN_B)) { bhScanStop(); scr = BS_MENU; audioEvent(SND_BACK); keyConsumeAll(); return; }
-  hostL.count = bhCount(); hostL.top = 13; hostL.rowH = 17; hostL.visible = 3; hostL.wrap = false;
+  const int found = bhCount(); hostL.count = found ? found + HAS_USB_HOST : 0; hostL.top = 13; hostL.rowH = 17; hostL.visible = 3; hostL.wrap = false;
   uiListInput(hostL);
   if (keyPressed(BTN_A)) {
     audioEvent(SND_SELECT);
-    if (hostL.count) bhConnect(hostL.idx); else if (s != BH_SCANNING) bhScanStart();
+    if (hostL.count && hostL.idx >= found) { bhScanStop(); scr = BS_WIRE; } else if (hostL.count) bhConnect(hostL.idx); else if (s != BH_SCANNING) bhScanStart();
     keyConsumeAll(); return;
   }
-  if (keyPressed(BTN_RIGHT) && s != BH_SCANNING) { audioEvent(SND_SELECT); bhScanStart(); }
+  if (keyPressed(BTN_RIGHT)) { if (HAS_USB_HOST && !found) { audioEvent(SND_SELECT); bhScanStop(); scr = BS_WIRE; keyConsumeAll(); return; } if (s != BH_SCANNING) { audioEvent(SND_SELECT); bhScanStart(); } }
   u8g2.clearBuffer();
-  uiHeader(s == BH_SCANNING ? "Searching..." : "Keyboard & mouse");
+  char hd[28]; if (s == BH_SCANNING) snprintf(hd, sizeof hd, bhOthers() ? "Searching... +%d" : "Searching...", bhOthers()); else strcpy(hd, found ? "Keyboard & mouse" : "Nothing found");
+  uiHeader(hd);
   if (!hostL.count) {
-    if (s == BH_SCANNING) uiSpinner(64, 30, 8); else u8g2.drawXBM(56, 18, 16, 16, ICON_KEYBOARD);
-    u8g2.setFont(UI_FONT); uiCenterStr(51, s == BH_SCANNING ? "Turn on pairing mode" : "Nothing found");
-    u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(61, s == BH_SCANNING ? "on the keyboard or mouse" : "A: search again   B: back");
+    hostTips(s == BH_SCANNING);
   } else uiListDraw(hostL, hostItem);
   u8g2.sendBuffer();
 }
@@ -579,9 +618,9 @@ void appBluetoothRun() {
     }
   }
   if (inited != scr) {
-    inited = scr;
+    const bool back = inited == BS_WIRE; inited = scr;
     if (scr == BS_SCAN) startNearbyScan();
-    if (scr == BS_HOST) { hostL = UiList(); hostPrev = bhState(); if (bhState() != BH_CONNECTED) bhScanStart(); }
+    if (scr == BS_HOST) { tipT = millis(); if (!back || !bhCount()) hostL = UiList(); hostPrev = bhState(); if (bhState() != BH_CONNECTED) bhScanStart(); }
   }
   switch (scr) {
     case BS_MOUSE: runMouse(); return;
@@ -591,6 +630,7 @@ void appBluetoothRun() {
     case BS_PHRASES: runPhrases(); return;
     case BS_SCAN: runScan(); return;
     case BS_HOST: runHost(); return;
+    case BS_WIRE: runWire(); return;
     default: break;
   }
   menuL.count = 7; menuL.top = 13; menuL.rowH = 17; menuL.visible = 3;

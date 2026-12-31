@@ -4,6 +4,7 @@
 // Приймач:  журнал сигналів з протоколом, адресою, командою і формою сигналу
 #include "../voltix.h"
 #include "../system/ir.h"
+#include "wiring.h"
 
 enum IrMode : uint8_t { IRM_REMOTES, IRM_LEARN, IRM_RX };
 static IrMode mode;
@@ -141,6 +142,19 @@ static void waitAnim() {
   }
 }
 
+// Куди під'єднати приймач: A на екрані очікування
+static bool irWire = false;
+static bool irWiring() {
+  if (!irWire) return false; int r;
+#if defined(BOARD_ULTRA)
+  r = modWiring(MG_IR, "A: ready");
+#else
+  static const uint8_t P[] = {34, 36, 5, 15}; extern uint8_t irRxPin; extern void saveSettings(); r = wiringOne("IR receiver", "TSOP / VS1838, 38 kHz, 3.3 V", "OUT", P, 4, irRxPin, "A: ready"); if (r == 2) { saveSettings(); r = 0; }
+#endif
+  if (r) { irWire = false; keyConsumeAll(); u8g2.startTransition(-1); } return true;
+}
+static void irWireAsk() { if (keyPressed(BTN_A)) { irWire = true; audioEvent(SND_SELECT); keyConsumeAll(); u8g2.startTransition(1); } }
+
 static void pickItem(int i, int y, bool, void*) {
   u8g2.setFont(u8g2_font_6x12_t_cyrillic);
   if (i == 0) { u8g2.drawStr(4, y + 10, "+ New remote"); return; }
@@ -149,18 +163,19 @@ static void pickItem(int i, int y, bool, void*) {
 }
 
 static void runLearn() {
+  if (irWiring()) return;
   irRxStart();
   switch (ls) {
     case L_WAIT: {
       IrCapture c;
       if (irRxPoll(c)) { cap = c; ls = L_GOT; audioEvent(SND_SHUTTER); setLed(0, 120, 0); keyConsumeAll(); }
       if (keyPressed(BTN_B)) { audioEvent(SND_BACK); irRxStop(); irClosed = true; return; }
+      if (ls == L_WAIT) irWireAsk();
       u8g2.clearBuffer();
       uiHeader("IR learn", ICON_REMOTE);
       waitAnim();
-      u8g2.setFont(UI_FONT);
-      if (irRxNoise() > 3) uiCenterStr(60, "Noisy input: check wiring");
-      else uiCenterStr(60, "Point remote, press a key");
+      u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(54, irRxNoise() > 3 ? "Noisy: check the wiring" : "Point remote, press a key");
+      uiFooter("A: wiring", "B: back");
       u8g2.sendBuffer();
       return;
     }
@@ -221,6 +236,7 @@ static IrCapture* logC = nullptr; static int nLog = 0;
 static uint32_t gotT = 0;
 
 static void runRx() {
+  if (irWiring()) return;
   irRxStart();
   IrCapture c;
   if (irRxPoll(c)) {
@@ -230,12 +246,13 @@ static void runRx() {
   }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); irRxStop(); irClosed = true; return; }
   if (keyPressed(BTN_LEFT)) { nLog = 0; }
+  if (!nLog) irWireAsk();
   u8g2.clearBuffer();
   uiHeader("IR receiver", ICON_REMOTE);
   char b[48];
   if (!nLog) {
     waitAnim();
-    u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(56, "Waiting for signal");
+    u8g2.setFont(u8g2_font_5x7_tf); uiCenterStr(54, "Waiting for signal");
   } else {
     drawWave(2, 14, 124, 8, logC[0]);
     for (int i = 0; i < nLog; i++) {
@@ -249,9 +266,7 @@ static void runRx() {
       u8g2.setDrawColor(1);
     }
   }
-  u8g2.setFont(u8g2_font_4x6_tf);
-  snprintf(b, sizeof b, "noise %u/s", irRxNoise());
-  u8g2.drawStr(2, 64 - (nLog >= 4 ? 0 : 0), nLog < 4 ? b : "");
+  snprintf(b, sizeof b, "noise %u/s", irRxNoise()); if (!nLog) uiFooter("A: wiring", b); else if (nLog < 4) uiFooter(b, "<: clear");
   u8g2.sendBuffer();
 }
 
@@ -259,7 +274,7 @@ static void runRx() {
 void appIrOpen(int m) {
   mode = (IrMode)m; if (!sigs) sigs = (IrSignal*)calloc(48, sizeof(IrSignal)); if (!logC) logC = (IrCapture*)calloc(4, sizeof(IrCapture));
   irClosed = !sigs || !logC; if (irClosed) uiToast("Not enough memory");
-  curFile[0] = 0; ls = L_WAIT; nLog = 0; saveRaw = false;
+  curFile[0] = 0; ls = L_WAIT; nLog = 0; saveRaw = false; irWire = false;
   scanFiles();
   fileL.idx = 0; fileL.cur = 0;
 }

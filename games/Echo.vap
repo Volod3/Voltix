@@ -1,0 +1,63 @@
+--[[ GameOS app
+name = Echo
+type = game
+about = repeat the melody
+icon =
+................
+......####......
+.....######.....
+.....######.....
+......####......
+.###...##...###.
+#####......####.
+#####......#####
+#####......#####
+.###...##...###.
+......#..#......
+.....#....#.....
+.....#....#.....
+......####......
+................
+................
+]]
+-- Приставка грає послідовність — повтори її кнопками
+local K = {"up", "right", "down", "left"}; local POS = {{64, 18}, {92, 34}, {64, 50}, {36, 34}}; local HZ = {660, 523, 392, 330}
+local best = tonumber(load_data() or "0") or 0
+local seq, at, st, t, glow, speed
+
+local function hit(i, ms) glow[i] = 1; tone(HZ[i], ms); burst(POS[i][1], POS[i][2], 8, 45) end
+local function more() seq[#seq + 1] = math.random(1, 4); at, t, st = 0, 0.7, "show"; speed = math.max(0.2, 0.55 - #seq * 0.02) end
+function init() glow = {0, 0, 0, 0}; seq = {}; st = "title"; t = 0 end
+
+function update(dt)
+  if pressed("b") then exit() end
+  for i = 1, 4 do glow[i] = math.max(0, glow[i] - dt * 3) end
+  if st == "title" or st == "over" then
+    t = t + dt; if st == "title" and t > 0.45 then t = 0; glow[math.random(1, 4)] = 1 end
+    if pressed("a") then seq = {}; more() end; return
+  end
+  if st == "show" then
+    t = t - dt
+    if t <= 0 then at = at + 1; if at > #seq then st = "play"; at = 1 else hit(seq[at], math.floor(speed * 700)); t = speed end end
+    return
+  end
+  for i = 1, 4 do if pressed(K[i]) then
+    if seq[at] == i then
+      hit(i, 140); at = at + 1
+      if at > #seq then pop(64, 26, "+1"); if #seq > best then best = #seq; save(tostring(best)) end; more() end
+    else st = "over"; t = 0; glow[seq[at]] = 3; shake(6); tone(110, 600); return end
+  end end
+end
+
+function draw()
+  for i = 1, 4 do
+    local p, r = POS[i], 9 + round(glow[i] * 3)
+    if glow[i] > 0.05 then circle(p[1], p[2], r, true); circle(p[1], p[2], math.min(20, r + round((1 - math.min(1, glow[i])) * 10))) else circle(p[1], p[2], 9); circle(p[1], p[2], 6) end
+  end
+  for i = 0, 11 do local a = i / 12 * 6.283 + millis() / 1500; pixel(64 + math.cos(a) * 9, 34 + math.sin(a) * 7) end
+  if #seq > 0 then local s = tostring(#seq); text(65 - width(s) // 2, 30, s) end
+  font("small"); text(1, 1, "best " .. best)
+  local s = st == "show" and "listen" or st == "play" and "repeat!" or ""; text(127 - width(s), 1, s)
+  if st == "title" then color(0); box(47, 27, 34, 14); color(1); font("normal"); center(29, "Echo"); font("small"); text(1, 57, "A: start"); text(100, 57, "B: exit")
+  elseif st == "over" then text(1, 57, "A: again"); local w = "missed it"; text(127 - width(w), 57, w) end
+end

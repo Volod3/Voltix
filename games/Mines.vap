@@ -1,0 +1,66 @@
+--[[ GameOS app
+name = Mines
+type = game
+about = find mines, think
+icon =
+................
+.......##.......
+..##...##...##..
+..###..##..###..
+...##########...
+....########....
+....##..####....
+.#####.########.
+.##############.
+....########....
+....########....
+...##########...
+..###..##..###..
+..##...##...##..
+.......##.......
+................
+]]
+-- A — відкрити, утримати A — прапорець. Перше поле завжди безпечне.
+local CW, CH, SZ = 14, 6, 9
+local best = tonumber(load_data() or "0") or 0
+local m, open, flag, cx, cy, st, left, mines, t0, t, hold, wins, placed
+local function id(x, y) return y * CW + x end
+local function around(x, y, f) for dy = -1, 1 do for dx = -1, 1 do local a, b = x + dx, y + dy; if (dx ~= 0 or dy ~= 0) and a >= 0 and a < CW and b >= 0 and b < CH then f(a, b) end end end end
+local function reset() m, open, flag, cx, cy, st, placed, t, hold = {}, {}, {}, 6, 2, "play", false, 0, 0; mines = 11 + math.min(6, (wins or 0) * 2); left = CW * CH - mines end
+function init() wins = 0; reset(); st = "title" end
+local function place(sx, sy) local n = 0; while n < mines do local x, y = math.random(0, CW - 1), math.random(0, CH - 1); if not m[id(x, y)] and (math.abs(x - sx) > 1 or math.abs(y - sy) > 1) then m[id(x, y)] = true; n = n + 1 end end; placed = true end
+local function count(x, y) local n = 0; around(x, y, function(a, b) if m[id(a, b)] then n = n + 1 end end); return n end
+local function reveal(x, y)
+  local q = {{x, y}}
+  while #q > 0 do
+    local c = table.remove(q); local i = id(c[1], c[2])
+    if not open[i] and not flag[i] then open[i] = true; left = left - 1; if count(c[1], c[2]) == 0 then around(c[1], c[2], function(a, b) if not open[id(a, b)] then q[#q + 1] = {a, b} end end) end end
+  end
+end
+function update(dt)
+  if pressed("b") then exit() end
+  if st ~= "play" then t = t + (st == "title" and 0 or 0); if pressed("a") then reset() end; return end
+  if placed then t = t + dt end
+  if repeated("left") then cx = (cx - 1) % CW elseif repeated("right") then cx = (cx + 1) % CW elseif repeated("up") then cy = (cy - 1) % CH elseif repeated("down") then cy = (cy + 1) % CH end
+  local i = id(cx, cy); local was = hold; hold = key("a") and hold + dt or 0
+  if was < 0.35 and hold >= 0.35 and not open[i] then flag[i] = not flag[i]; tone(flag[i] and 900 or 500, 50) end
+  if hold == 0 and was > 0 and was < 0.35 and not flag[i] and not open[i] then
+    if not placed then place(cx, cy) end
+    if m[i] then st = "over"; wins = 0; shake(7); burst(cx * SZ + 5, cy * SZ + 13, 50, 80); tone(90, 600); return end
+    reveal(cx, cy); tone(700, 25)
+    if left == 0 then wins = wins + 1; st = "win"; play("w:d=16,o=5,b=180:c,e,g,8c6"); local s = math.floor(t); if best == 0 or s < best then best = s; save(tostring(s)) end end
+  end
+end
+function draw()
+  font("small"); local f = 0; for _, v in pairs(flag) do if v then f = f + 1 end end
+  text(1, 1, "mines " .. mines - f); local s = math.floor(t) .. " s"; text(64 - width(s) // 2, 1, s); s = best > 0 and "best " .. best or ""; text(127 - width(s), 1, s)
+  for y = 0, CH - 1 do for x = 0, CW - 1 do
+    local px, py, i = x * SZ + 1, y * SZ + 9, id(x, y)
+    if st == "over" and m[i] then circle(px + 4, py + 4, 2, true); line(px + 1, py + 4, px + 7, py + 4); line(px + 4, py + 1, px + 4, py + 7)
+    elseif open[i] then local n = count(x, y); if n > 0 then text(px + 3, py + 1, tostring(n)) else pixel(px + 4, py + 4) end
+    else box(px, py, 8, 8, 1); if flag[i] then color(0); line(px + 3, py + 1, px + 3, py + 6); triangle(px + 3, py + 1, px + 6, py + 2, px + 3, py + 4); color(1) end end
+  end end
+  if st == "play" then local px, py = cx * SZ, cy * SZ + 8; if millis() // 220 % 3 > 0 then color(2); frame(px, py, 10, 10); color(1) end
+  else color(0); box(16, 18, 96, 32, 4); color(1); frame(16, 18, 96, 32, 4); font("normal"); center(21, st == "title" and "Mines" or st == "win" and "Clean!" or "Boom")
+    font("small"); center(33, st == "win" and "next has more mines" or "A: open, hold A: flag"); center(41, "A: go   B: exit") end
+end

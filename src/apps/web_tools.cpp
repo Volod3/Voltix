@@ -8,7 +8,7 @@
 #include <ArduinoJson.h>
 
 enum { W_WIKI, W_TR, W_COIN, W_ISS };
-static int mode = 0; static bool typing = false, have = false, asked = false; static char query[96] = "", err[32] = "";
+static int mode = 0; static bool typing = false, have = false, asked = false; static char query[96] = "", err[40] = "";
 static char* text = nullptr; static const size_t TEXT = 2600; static char titleS[64] = "";
 static float scrollY = 0, scrollT = 0; static int lines = 0; static uint32_t t0 = 0, tFetch = 0;
 
@@ -65,7 +65,8 @@ static void type() { typing = true; kbOpen(mode == W_WIKI ? "Find an article" : 
 
 void webToolOpen(int m) { mode = m; have = asked = false; err[0] = 0; t0 = millis(); cl = UiList(); nTrail = 0; if (m <= W_TR) { query[0] = 0; type(); } else ask(); }
 
-static void drawBusy(const char* s) { uiSpinner(64, 32, 8); u8g2.setFont(u8g2_font_6x10_tf); uiCenterStr(54, s); }
+void inetDrawBusy(int j, const char* what); void inetDrawError(const char* e);
+static void drawBusy(const char* s) { inetDrawBusy(IJ_WEB, s); }
 bool webToolRun() {
   if (typing) {
     KbResult r = kbRun(); if (r == KB_RUNNING) return true;
@@ -80,7 +81,7 @@ bool webToolRun() {
 
   static const char* const T[] = {"Wikipedia", "Translate", "Crypto", "Space station"};
   u8g2.clearBuffer(); u8g2.setFontMode(1); uiHeader(mode == W_WIKI && have ? titleS : T[mode]);
-  if (err[0] && !(mode == W_ISS && have)) { u8g2.setFont(UI_FONT); uiCenterStr(34, err); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(48, "A: try again   B: back"); }
+  if (err[0] && !(mode == W_ISS && have)) inetDrawError(err);
   else if (!have) drawBusy(mode == W_WIKI ? "Searching" : mode == W_TR ? "Translating" : "Loading");
   else if (mode <= W_TR) {
     if (keyRepeat(BTN_DOWN)) scrollT += 20; if (keyRepeat(BTN_UP)) scrollT -= 20;

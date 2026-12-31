@@ -1,6 +1,7 @@
 // Voltix — мережа (див. net.h)
 #include "../voltix.h"
 #include "net.h"
+#include "now.h"
 #include "blehost.h"
 #include <WiFi.h>
 #include <Preferences.h>
@@ -49,6 +50,7 @@ static bool busy() { portENTER_CRITICAL(&opMux); bool b = opTask || opHead != op
 static void applyMode() {
   wifi_mode_t m = held ? (apOn ? WIFI_AP_STA : WIFI_STA) : radioOn && apOn ? WIFI_AP_STA : radioOn ? WIFI_STA : apOn ? WIFI_AP : WIFI_OFF;
   bleCoexSync();                          // до зміни режиму: без енергозбереження веб швидший, але з Bluetooth потрібен MIN_MODEM
+  if (!(m & WIFI_STA)) nowDrop();         // ESP-NOW живе на цьому ж інтерфейсі: спершу його
   if (WiFi.getMode() != m) WiFi.mode(m);
   // Без країни драйвер слухає канали 12–14 пасивно, по 1.3 с кожен: пошук тривав 5.6 с і не вкладався у свій час — бібліотека вважала його невдалим.
   // Тепер 1–13 однаково швидко; після підключення діють правила самого роутера (AUTO).

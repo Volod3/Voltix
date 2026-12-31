@@ -5,6 +5,8 @@
 #include "net.h"
 #include "inet.h"
 #include "icons.h"
+#include "clip.h"
+#include "ai_limit.h"
 
 struct Msg { bool me; uint8_t bot; uint32_t t; char* text; bool tool; };      // tool — написала приставка: вивід команди, результат перевірки
 static Msg* chats = nullptr;                             // AI_CHATS × AI_MSGS
@@ -15,7 +17,7 @@ static volatile AiState st = AI_IDLE;
 static char err[96] = "";
 
 static const AiBot BOTS[] = {
-  {"Assistant", "free, no key needed",  ICON_BOT,      LOGO_BOT,      AP_FREE,    "openai", false},
+  {"Assistant", "picks the best free AI",  ICON_BOT,      LOGO_BOT,      AP_FREE,    "openai", false},
   {"GPT-OSS",   "open GPT, Groq key",   ICON_GPT,      LOGO_GPT,      AP_GROQ,    "openai/gpt-oss-120b", false},
   {"Gemini",    "Google key",           ICON_GEMINI,   LOGO_GEMINI,   AP_GOOGLE,  "gemini-flash-latest", true},
   {"DeepSeek",  "Pollinations, paid",   ICON_DEEPSEEK, LOGO_DEEPSEEK, AP_POLL,    "deepseek", false},
@@ -71,7 +73,7 @@ void aiSetKey(AiProv p, const char* key) {
 
 // ── Розмови ──────────────────────────────────────────────────────────────────
 static bool loaded = false, dirtyChats = false; static uint32_t dirtyT = 0;
-static void draftDrop();
+static void draftDrop(); static int botNow();
 static void markDirty() { dirtyChats = true; dirtyT = millis(); }
 static void chatsLoad();
 
@@ -85,7 +87,7 @@ static void addTo(int c, bool me, uint8_t bot, uint32_t t, const char* s, size_t
 static void push(bool me, const char* s, bool tool = false) {
   chatsLoad(); if (!chats) return;
   chatBotIdx[curChat] = vs.aiBot;
-  addTo(curChat, me, vs.aiBot, millis(), s, strlen(s), tool); markDirty();
+  addTo(curChat, me, me ? vs.aiBot : botNow(), millis(), s, strlen(s), tool); markDirty();
 }
 
 // Файл /ai/chats.txt: "V2 <поточна>", "C <розмова> <асистент>", "M <1=моє|0=відповідь|2=приставка> <текст>" (\n і \\ екрануються)
@@ -151,8 +153,17 @@ bool aiChatSwitch(int i) {
 }
 
 // поточний асистент: сервіс і модель (Custom — з налаштувань)
-static AiProv curProv() { const AiBot& b = aiBot(vs.aiBot); return b.model[0] ? b.prov : (AiProv)(vs.aiProvider % AP_COUNT); }
-static const char* curModel() { const AiBot& b = aiBot(vs.aiBot); return b.model[0] ? b.model : vs.aiModel; }
+// Відповідає не завжди той, кого вибрали: Assistant сам бере найкращого з тих, на кого є ключ, а коли в когось вичерпався ліміт — питання йде наступному.
+static int useBot = -1; static uint32_t tried = 0; static bool switched = false, forceGuide = false, plainAsk = false;
+static int botNow() { return useBot >= 0 ? useBot : vs.aiBot; }
+int aiWho() { return botNow(); }
+static int nextBot(bool eyes) {
+  static const uint8_t BEST[] = {2, 1, 5, 6, 9, 0};       // Gemini, GPT-OSS, Mistral, Qwen, GLM, безкоштовний без ключа
+  for (int pass = eyes ? 0 : 1; pass < 2; pass++) for (uint8_t b : BEST) { const AiBot& q = aiBot(b); if ((tried >> b & 1) || (!pass && !q.eyes) || !aiHasKey(q.prov) || (b && aiLimWait(b))) continue; return b; }
+  return -1;
+}
+static AiProv curProv() { const AiBot& b = aiBot(botNow()); return b.model[0] ? b.prov : (AiProv)(vs.aiProvider % AP_COUNT); }
+static const char* curModel() { const AiBot& b = aiBot(botNow()); return b.model[0] ? b.model : vs.aiModel; }
 
 static uint8_t* shots = nullptr; static bool haveShots = false;      // кадри перевірки програми для ШІ зі зором
 #define AI_PIC_MAX 400000                                             // найбільша картинка, байтів
@@ -168,6 +179,8 @@ static void liveAdd(const char* s) {
   while (n >= AI_TEXT && n && (live[n - 1] & 0xC0) == 0x80) n--;   // не різати літеру UTF-8 навпіл
   live[n] = 0; liveLen = n;
 }
+static volatile bool workLimited = false;                    // сервіс відмовив, але може відповісти інший
+static void startJob();
 static void failMsg(const char* e) { strlcpy(err, e, sizeof err); workFail = true; }
 
 // Слабкі моделі помітно розумніші, якщо спершу міркують уголос. Людині ці міркування не показуємо: <think> … </think>
@@ -187,7 +200,7 @@ static void dropThink(char* s) {
   if (!*a) { a = s + 7; for (const char* p = a; (p = strstr(p, "\n\n")); p += 2) if (p[2]) a = p + 2; if (const char* e = strstr(a, "</think>")) *(char*)e = 0; }      // обірвалось на думці — лишаємо останній абзац
   memmove(s, a, strlen(a) + 1);
 }
-const char* aiLive() { if (st != AI_BUSY || !live) return ""; if (twoParts) { const char* a = partTwo(live); return a ? a : ""; } return afterThink(live); }
+const char* aiLive() { if (st != AI_BUSY || !live || (plainAsk && !strncmp("GUIDE", live, max<size_t>(1, min<size_t>(5, strlen(live)))))) return ""; if (twoParts) { const char* a = partTwo(live); return a ? a : ""; } return afterThink(live); }
 void aiCancel() { if (st == AI_BUSY) stopReq = true; }
 
 // ШІ любить розмітку Markdown — на маленькому екрані зірочки й решітки лише заважають
@@ -352,6 +365,13 @@ bool aiAskFix(const char* path, const char* error) {
 }
 
 static void finish() {                                   // головний потік: задача завершилась
+  const bool some = live && live[0];
+  if (some && plainAsk && !stopReq && strlen(live) < 12 && !strncmp(live, "GUIDE", 5)) { forceGuide = true; workDone = false; startJob(); return; }      // просить довідку про приставку — питаємо вдруге, вже з нею
+  if (workLimited && !some && !stopReq) {
+    const int was = botNow(); tried |= 1u << was; const Msg* q = nMsg ? &at(curChat, nMsg - 1) : nullptr; const int n = nextBot(q && (haveShots || !strncmp(q->text, "[pic /", 6)));
+    if (n >= 0) { char t[64]; snprintf(t, sizeof t, "%s is busy or at its limit\n%s answers now", aiBot(was).name, aiBot(n).name); useBot = n; switched = true; workDone = workFail = false; err[0] = 0; uiToast(t, ICON_CHAT, 2600); startJob(); return; }
+  }
+  if (some && !workFail) aiLimDone(botNow());
   if (live) dropThink(live);
   if (live) takeActions(live);
   if (live) aiClean(live);
@@ -369,7 +389,7 @@ static void finish() {                                   // головний п�
 #endif
 #include <time.h>
 
-struct Job { AiProv prov; char* body; size_t len; String key; };
+struct Job { AiProv prov; int bot; char* body; size_t len; String key; };
 
 // Рядок у JSON; b росте в PSRAM
 struct Out {
@@ -447,13 +467,15 @@ static const char* askLang() {
 }
 static void addFile(String& s, const char* path) { File f = LittleFS.open(path); if (f && f.size() < AI_TEXT) { char c[257]; int n; while ((n = f.read((uint8_t*)c, 256)) > 0) { c[n] = 0; s += c; } } }
 static int tokensFor(AiProv p) { return p == AP_CLAUDE || p == AP_GOOGLE || p == AP_OPENAI ? 16000 : p == AP_FREE || p == AP_POLL ? 2600 : p == AP_GROQ ? 4000 : 6000; }      // у Gemini, GPT і Claude сюди входять і роздуми
-#if HAS_PSRAM
-// Зразок за жанром: лише коли просять щось створити. Слова шукаємо від початку слова, великі літери — і кирилиця теж — без різниці
+// Слова шукаємо від початку слова, великі літери — і кирилиця теж — без різниці
 static bool hasWord(const char* t, const char* w, size_t n) { for (const char* p = t; (p = strchr(p, *w)); p++) if (!strncmp(p, w, n) && (p == t || !((uint8_t)p[-1] >= 0x80 || isalnum((uint8_t)p[-1])))) return true; return false; }
 static bool anyWord(const char* t, const char* list) { while (*list) { size_t n = strcspn(list, " "); if (hasWord(t, list, n)) return true; list += n; while (*list == ' ') list++; } return false; }
 static void lowerUa(const char* q, char (&t)[400]) {
   size_t n = 0; for (; *q && n < sizeof t - 2; q++) { uint8_t a = *q, b = q[1]; if (a == 0xD0 && b) { if (b >= 0x90 && b <= 0x9F) b += 0x20; else if (b >= 0xA0 && b <= 0xAF) { a = 0xD1; b -= 0x20; } else if (b >= 0x80 && b <= 0x8F) { a = 0xD1; b += 0x10; } t[n++] = a; t[n++] = b; q++; } else t[n++] = tolower(a); } t[n] = 0;
 }
+// «Переклади скопійоване»: скопійований текст іде разом із запитанням
+static bool wantsClip(const char* q) { char t[400]; lowerUa(q, t); return anyWord(t, "скопій скопиров скопіюв копіюв буфер вставле clipboard copied"); }
+#if HAS_PSRAM
 // Просте запитання чи щось про приставку й програми? Довга довідка про програми на звичайних запитаннях збиває слабку модель
 static bool aboutConsole(const char* q) {
   char t[400]; lowerUa(q, t);
@@ -479,7 +501,10 @@ static bool buildBody(Job& j) {
     snprintf(b, sizeof b, " Now it is %s, %d-%02d-%02d %02d:%02d.", WD[tm.tm_wday % 7], tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min); sys += b; }
 #if HAS_PSRAM
   const bool think = j.prov == AP_FREE && agent && nMsg && at(curChat, nMsg - 1).me && !fixing() && !appCode && !aboutConsole(at(curChat, nMsg - 1).text);
-  if (agent && (!think || curFile())) { sys += AI_GUIDE;       // розмова про програму: довідка потрібна, але подумати все одно варто
+  bool acted = false; for (int i = max(0, nMsg - 6); i < nMsg; i++) { const Msg& m = at(curChat, i); acted = acted || m.tool || strstr(m.text, "[app: ") || strstr(m.text, "[picture: ") || strstr(m.text, "[music: "); }
+  plainAsk = agent && !think && !forceGuide && !acted && !appCode && !curFile() && nMsg && at(curChat, nMsg - 1).me && !fixing() && !aboutConsole(at(curChat, nMsg - 1).text);
+  if (plainAsk) sys += " You can also write apps and games for this console, draw pictures, compose melodies and run console commands. If the user asks for any of that, answer with the single word GUIDE: you will get the instructions. Otherwise just answer.";      // без довідки запитання втричі дешевше — ліміту вистачає надовше
+  else if (agent && (!think || curFile())) { sys += AI_GUIDE;       // розмова про програму: довідка потрібна, але подумати все одно варто
     if (j.prov != AP_FREE) sys += "You may write up to 220 lines if the task needs it. Make it look polished: animations, sound, a title and a game over screen.\n"; }
   twoParts = think;
   if (think) sys += " Work in two parts. Part 1: solve the question step by step in the user's language, at most 100 words, check numbers and look for a trap. Then write a line with only ===. Part 2, after that line: one or two complete sentences for the user that state the result itself (the number, name or time). The length limit applies to part 2.";
@@ -499,7 +524,7 @@ static bool buildBody(Job& j) {
 #if HAS_PSRAM
     if (!user && !last && at(curChat, i + 1).tool && (strstr(tx, "[app: ") || strstr(tx, "did not fit)") || strstr(tx, "[picture: ") || strstr(tx, "[music: "))) continue;      // невдалу спробу модель побачить у самому коді, позначка її лише плутає
     if (s.length()) s += "\n\n"; if (m.tool) s += "[message from the console, not from the user]\n";
-    if (user) s += tx; else { String x = tx; for (const char* k : {"[app: ", "[picture: ", "[music: "}) { int q = x.indexOf(k), z = q < 0 ? -1 : x.indexOf('\n', q); if (q >= 0) x = x.substring(0, q) + (z < 0 ? String() : x.substring(z)); } x.trim(); s += x.length() ? x : String("Done."); }
+    if (user) { s += tx; if (last && m.me && !strstr(tx, "[copied text]") && wantsClip(tx)) { if (clipText()[0]) { s += "\n[copied text]\n"; s += clipText(); } else s += "\n(Nothing is copied on the console yet. Tell the user how: Copy answer in the chat menu, or hold A on the text line of the keyboard.)"; } } else { String x = tx; for (const char* k : {"[app: ", "[picture: ", "[music: "}) { int q = x.indexOf(k), z = q < 0 ? -1 : x.indexOf('\n', q); if (q >= 0) x = x.substring(0, q) + (z < 0 ? String() : x.substring(z)); } x.trim(); s += x.length() ? x : String("Done."); }
     if (last) {
       const char* f = appCode ? nullptr : curFile(); char* code = f ? readAll(f, 24000) : nullptr; const char* c = appCode ? appCode : code;
       if (c && agent && (m.me || fixing())) {
@@ -528,7 +553,8 @@ static bool buildBody(Job& j) {
     s = String();
 #else
     (void)last; (void)lastPic; if (i > first || !cl) o.raw(",");
-    o.raw(user ? "{\"role\":\"user\",\"content\":" : "{\"role\":\"assistant\",\"content\":"); o.str(tx);
+    o.raw(user ? "{\"role\":\"user\",\"content\":" : "{\"role\":\"assistant\",\"content\":");
+    if (last && m.me && !strstr(tx, "[copied text]") && wantsClip(tx)) { String z(tx); z += clipText()[0] ? "\n[copied text]\n" : "\n(Nothing is copied on the console yet: tell the user.)"; z += clipText(); o.str(z.c_str()); } else o.str(tx);
 #endif
     o.raw("}");
   }
@@ -569,7 +595,7 @@ struct Reader {
   int line(char* o, int cap) { int n = 0; for (;;) { int v = byte(); if (v < 0) { o[n] = 0; return n ? n : -1; } if (v == '\n') break; if (v != '\r' && n < cap - 1) o[n++] = v; } o[n] = 0; return n; }
 };
 
-static char why[96] = ""; static int retryS = 0;         // Retry-After: скільки секунд сервіс просить зачекати
+static char why[96] = ""; static int retryS = 0, limitS = 0;         // Retry-After: скільки секунд сервіс просить зачекати
 // Повертає код HTTP; < 0 — мережа. Усі важкі об'єкти живуть лише тут і звільняються при виході.
 static int request(const Job& j) {
   const Prov& p = PROV[j.prov];
@@ -591,9 +617,10 @@ static int request(const Job& j) {
     else if (!strncmp(l, "content-length:", 15)) r->left = atoi(l + 15);
     else if (!strncmp(l, "content-type:", 13) && strstr(l, "event-stream")) sse = true;
     else if (!strncmp(l, "retry-after:", 12)) retryS = atoi(l + 12);
+    else if (strstr(l, "ratelimit")) aiLimHeader(j.bot, l);
   }
   if (code != 200) {                                        // сервіс сам пояснює, що не так: «credit balance is too low», «model not found»
-    int n = 0; for (int v; n < CAP - 1 && (v = r->byte()) >= 0;) l[n++] = v; l[n] = 0; why[0] = 0;
+    int n = 0; for (int v; n < CAP - 1 && (v = r->byte()) >= 0;) l[n++] = v; l[n] = 0; why[0] = 0; limitS = code == 429 ? aiLimHit(j.bot, retryS, l) : 0;
     if (const char* m = strstr(l, "\"message\"")) { m = strchr(m + 9, '"'); if (m) { m++; size_t k = 0; while (*m && *m != '"' && k < sizeof why - 1) { if (*m == '\\') m++; if (!*m) break; why[k++] = *m++; } why[k] = 0; } }
     return code;
   }
@@ -630,25 +657,28 @@ static void work(Job* j) {
   if (j->prov == AP_FREE && freeAt && millis() - freeAt < 43000) { waitAll = (45000 - (millis() - freeAt)) / 1000; waitTill = (freeAt + 45000) | 1; }
   for (int tr = 0; tr < 3 && !stopReq; tr++) {
     uint32_t t0 = millis(); why[0] = 0; code = request(*j); { size_t n = strlen(trace); snprintf(trace + n, sizeof trace - n, "%s%d/%d %.1fs", n ? ", " : "", code, retryS, (millis() - t0) / 1000.0f); }
-    if (j->prov == AP_FREE && code == 200) freeAt = millis() | 1;
+    if (j->prov == AP_FREE && code == 200) { freeAt = millis(); if (!freeAt) freeAt = 1; }
     waitTill = 0;
     if (liveLen || code == 200 || code == 400 || code == 401 || code == 403 || code == 404) break;
     if (code == 402 && j->prov == AP_FREE && limited < 4 && retryS < 120) {      // одна відповідь на 45 с на всю мережу Wi-Fi: чекаємо самі й рівно стільки, скільки каже сервіс
       limited++; tr--; waitAll = constrain(retryS > 0 ? retryS : 45, 1, 60) + 1; waitTill = (millis() + waitAll * 1000) | 1;
       while ((int32_t)(waitTill - millis()) > 0 && !stopReq) vTaskDelay(pdMS_TO_TICKS(100)); waitTill = 0; continue;
     }
-    if (code == 402 || code == 451 || (code == 429 && j->prov != AP_FREE)) break;
+    if (code == 429 && j->prov != AP_FREE && tr < 2 && limitS <= 12) {            // ліміт «за хвилину» майже минув: дочекатись швидше, ніж міняти асистента
+      waitAll = limitS + 1; waitTill = (millis() + waitAll * 1000) | 1; while ((int32_t)(waitTill - millis()) > 0 && !stopReq) vTaskDelay(pdMS_TO_TICKS(100)); waitTill = 0; continue;
+    }
+    if (code == 402 || code == 413 || code == 451 || (code == 429 && j->prov != AP_FREE)) break;
     for (int k = 0; k < (code == 429 ? 25 : 8) && !stopReq; k++) vTaskDelay(pdMS_TO_TICKS(100));   // безкоштовний сервіс відповідає по одному запиту — трохи чекаємо
   }
   if (!liveLen && !stopReq && code != 200) {
-    char e[96];
+    char e[96]; workLimited = !aiPaid(j->prov) && (code == 404 || code == 413 || code == 429 || code >= 500 || (!vs.aiBot && code >= 400));
     switch (code) {
       case 401: case 403: strcpy(e, "Wrong key: check Keys"); break;
       case 402: if (j->prov == AP_FREE && retryS >= 120) snprintf(e, sizeof e, "Free limit is used up. Wait %d h or add a free key", (retryS + 3599) / 3600); else strcpy(e, j->prov == AP_FREE ? "Free AI: 1 answer per 45 s, wait" : "No credits left on this key"); break;
       case 451: strcpy(e, "The AI declined to answer this"); break;
       case 413: strcpy(e, j->prov == AP_GROQ ? "Too long for free Groq: start a new chat" : "The picture is too big"); break;
       case 404: case 400: strlcpy(e, why[0] ? why : "Model is not available", sizeof e); break;
-      case 429: strcpy(e, j->prov == AP_OPENAI && strstr(why, "quota") ? "No money on the OpenAI account" : "Limit of this key reached: wait or change assistant"); break;
+      case 429: if (j->prov == AP_OPENAI && strstr(why, "quota")) strcpy(e, "No money on the OpenAI account"); else { char t[48]; aiLimText(j->bot, t, sizeof t); snprintf(e, sizeof e, "%s %s", aiBot(j->bot).name, t); } break;
       case -3: code = NE_MEM;
       default: netWhy(code, e, sizeof e);
     }
@@ -704,8 +734,8 @@ AiState aiHearState() { return hearSt; }
 void aiHearCancel() { hearStop = true; }
 const char* aiHeard() { return heard; }
 
-static void askNow() {
-  err[0] = 0; workFail = workDone = stopReq = false;
+static void startJob() {
+  err[0] = 0; workFail = workDone = stopReq = workLimited = false;
   AiProv p = curProv();
   auto no = [](const char* e) { strlcpy(err, e, sizeof err); st = AI_ERROR; };
   if (aiNeedsKey(p) && !aiHasKey(p)) return no(aiPaid(curProv()) ? "Paid key needed: open Keys" : "Free key needed: open Keys");
@@ -718,7 +748,7 @@ static void askNow() {
   if (ESP.getMaxAllocHeap() < 40000) return no("Low memory: turn off Bluetooth");
 #endif
   Job* j = new (std::nothrow) Job(); if (!j) return no("Not enough memory");
-  j->prov = p; j->key = aiGetKey(p); j->body = nullptr;
+  j->prov = p; j->bot = botNow(); j->key = aiGetKey(p); j->body = nullptr;
   if (!buildBody(*j)) { free(j->body); delete j; return no("Not enough memory"); }
   st = AI_BUSY;
   if (xTaskCreatePinnedToCore(worker, "ai", 9216, j, 1, nullptr, 0) != pdPASS) { free(j->body); delete j; no("Not enough memory"); }
@@ -728,6 +758,7 @@ int aiWaitLeft() { uint32_t w = waitTill; int l = w ? (int)((int32_t)(w - millis
 AiState aiState() {
   chatsLoad();
   if (st == AI_BUSY && workDone) finish();
+  if (st != AI_BUSY) aiLimSave();
   if (dirtyChats && st != AI_BUSY && millis() - dirtyT > 1500) chatsSave();
   return st;
 }
@@ -746,16 +777,17 @@ const char* aiTrace() { return ""; }
 static bool ext = false; static volatile int extSt = 0;       // міст до справжнього ШІ (tools/emulator/ai_bridge.py): 1 — запит чекає, 2 — забрали
 extern "C" void emu_ai_ext(int on) { ext = on; }
 extern "C" int emu_ai_poll(char* out, int n) {              // рядки: сервер, шлях, номер сервісу, ключ; далі тіло запиту
-  if (!ext || extSt != 1) return 0; Job j{curProv(), nullptr, 0, aiGetKey(curProv())}; if (!buildBody(j)) return 0; extSt = 2; const Prov& p = PROV[j.prov];
+  if (!ext || extSt != 1) return 0; Job j{curProv(), botNow(), nullptr, 0, aiGetKey(curProv())}; if (!buildBody(j)) return 0; extSt = 2; const Prov& p = PROV[j.prov];
   int k = snprintf(out, n, "%s\n%s\n%d\n%s\n", p.host, p.path, (int)j.prov, j.key.c_str()); k += snprintf(out + k, n - k, "%s", j.body); free(j.body); return k;
 }
 extern "C" void emu_ai_answer(const char* text, const char* error) { if (extSt != 2) return; strlcpy(fake, text, sizeof fake); if (*error) { strlcpy(err, error, sizeof err); workFail = true; } askT = millis(); extSt = 0; }
-extern "C" int emu_ai_body(char* out, int n) { Job j{curProv(), nullptr, 0, ""}; if (!buildBody(j)) return 0; int k = min(n, (int)j.len); memcpy(out, j.body, k); free(j.body); return j.len; }      // тіло справжнього запиту — для перевірки
-static void askNow() {
-  err[0] = 0; workFail = workDone = stopReq = false; liveInit(); st = AI_BUSY; askT = millis();
+extern "C" int emu_ai_body(char* out, int n) { Job j{curProv(), botNow(), nullptr, 0, ""}; if (!buildBody(j)) return 0; int k = min(n, (int)j.len); memcpy(out, j.body, k); free(j.body); return j.len; }      // тіло справжнього запиту — для перевірки
+static void startJob() {
+  err[0] = 0; workFail = workDone = stopReq = workLimited = false; liveInit(); st = AI_BUSY; askT = millis();
   if (aiNeedsKey(curProv()) && !aiHasKey(curProv())) { strlcpy(err, aiPaid(curProv()) ? "Paid key needed: open Keys" : "Free key needed: open Keys", sizeof err); st = AI_ERROR; return; }
   if (ext) { fake[0] = 0; extSt = 1; return; }
   const char* q = nMsg ? at(curChat, nMsg - 1).text : "";
+  if (strstr(q, "limit demo") && botNow()) { aiLimHit(botNow(), 0, botNow() == 2 ? "\"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel-FreeTier\" limit: 20, model" : "Rate limit reached: Limit 1000. Please try again in 7m12.5s."); workLimited = true; return; }
   if (strstr(q, "TEST FAILED")) { strcpy(fake, "Знайшов помилку: забув задати швидкість.\n<<<<<<< SEARCH\n  by = by + speed * dt\n=======\n  by = by + (40 + n * 4) * dt\n>>>>>>> REPLACE"); return; }
   if (strstr(q, "faster")) { strcpy(fake, "Зробив швидшою.\n```edit\n<<<<<<< SEARCH\nby = by + (40 + n * 4) * dt\n=======\n  by = by + (70 + n * 8) * dt\n>>>>>>> REPLACE\n```"); return; }
   if (strstr(q, "wrong edit")) { strcpy(fake, "<<<<<<< SEARCH\nno such line\n=======\nx\n>>>>>>> REPLACE"); return; }
@@ -777,6 +809,7 @@ static void askNow() {
 }
 AiState aiState() {
   chatsLoad();
+  if (st == AI_BUSY && workLimited) { workFail = true; snprintf(err, sizeof err, "%s: limit", aiBot(botNow()).name); finish(); return st; }
   if (st == AI_BUSY && ext && extSt) { if (!stopReq) return st; extSt = 0; }
   if (st == AI_BUSY) {
     uint32_t e = aiWaitLeft() ? 0 : millis() - askT; size_t n = strlen(fake), k = ext ? e * 2 : e < 900 ? 0 : (e - 900) / 14; if (k > n) k = n; if (workFail) { workFail = false; st = AI_ERROR; return st; }
@@ -789,13 +822,18 @@ AiState aiState() {
 }
 #endif
 
+static void askNow() {                                   // нове запитання: хто відповідатиме
+  tried = 0; useBot = -1; switched = forceGuide = false; const Msg* q = nMsg ? &at(curChat, nMsg - 1) : nullptr; const bool eyes = q && (haveShots || !strncmp(q->text, "[pic /", 6));
+  if (!vs.aiBot || (!aiPaid(curProv()) && aiLimWait(vs.aiBot) > 12)) { const int n = nextBot(eyes); if (n >= 0) { switched = vs.aiBot && n != vs.aiBot; useBot = n; } }
+  startJob();
+}
 static char attach[FS_PATH] = "";
 const char* aiAttached() { return attach; }
 bool aiAttach(const char* p) {
   attach[0] = 0; if (!p || !*p) return false; File f = LittleFS.open(p); if (!f || f.isDirectory() || f.size() > AI_PIC_MAX) return false;
   strlcpy(attach, p, sizeof attach); return true;
 }
-bool aiSees() { return aiBot(vs.aiBot).eyes; }
+bool aiSees() { return aiBot(st == AI_BUSY || vs.aiBot ? botNow() : max(0, nextBot(true))).eyes; }
 void aiAsk(const char* text) {
   if (st == AI_BUSY || (!*text && !attach[0])) return;
 #if HAS_PSRAM

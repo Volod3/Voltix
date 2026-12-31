@@ -8,6 +8,7 @@
 #include <esp_task_wdt.h>
 
 extern uint8_t irPin, irRxPin;
+#include "modpins.h"
 
 static uint32_t parseHexBytes(String v) {
   // "04 00 00 00" → 0x00000004 (байти у файлі йдуть від молодшого)
@@ -179,6 +180,9 @@ static uint16_t noise = 0, noiseNow = 0; static uint32_t noiseT = 0;
 static uint64_t lastVal = 0; static uint32_t lastT = 0;
 
 void irRxStart() {
+#if defined(BOARD_ULTRA)
+  irRxPin = modGpio(MP_IR);
+#endif
   if (rxOn && rxPin == irRxPin) return;
   // disableIRIn() звільняє таймер, а друге його вимикання поспіль — падіння (так вмирало «IR learn» → назад → «IR receiver»).
   // Деструктор вимикає сам, тож приймач лишаємо жити між екранами, а видаляємо лише ввімкненим — коли змінився пін

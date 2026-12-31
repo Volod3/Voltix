@@ -6,14 +6,15 @@
 #include <Arduino.h>
 
 struct DiskInfo { const char* name; const char* path; uint32_t totalK, usedK; };
+static const uint32_t DISK_COUNTING = 0xFFFFFFFF;   // usedK: ще рахуємо (велика карта)
 #if HAS_PSRAM
 enum ExpDisk : uint8_t { EXP_NONE, EXP_BUSY, EXP_OK, EXP_BLANK, EXP_PINS };        // нема, шукаємо, працює, треба форматувати, піни зайняті
 void disksBegin();                              // після головного диска
 int  disksList(DiskInfo* d, int max);           // заповнює назви й розміри (кілька мс)
 void expDiskProbe();                            // пошук у фоні; наявний диск — перевірка, чи не витягли
 ExpDisk expDiskState();
+bool expDiskOn();                               // карта працює або саме шукається
 const char* expDiskWhat();                      // «SD card 7.4 GB»
-const char* expDiskWires();                     // «SCK 1, MISO 2, MOSI 3, CS 5» — номери EXP
 bool expDiskFormat();                           // лише після згоди людини
 void expPinTaken(uint8_t pin);                  // пін забирає інструмент: диск від'єднується
 bool isDiskRoot(const char* path);

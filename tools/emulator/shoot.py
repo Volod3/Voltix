@@ -56,6 +56,8 @@ def run(L, name, steps, outdir):
             L.emu_run(st[2] + 200)
         elif k == "wait":
             L.emu_run(st[1])
+        elif k == "env":
+            ctypes.CDLL(None).setenv(st[1].encode(), st[2].encode(), 1)
         elif k == "set":
             L.emu_set(st[1].encode(), st[2])
         elif k == "type":                                     # ("type", "текст") — ввести у відкриту клавіатуру й підтвердити

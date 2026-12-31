@@ -4,6 +4,7 @@
 // (запускається автоматично перед кожною збіркою). Відкривається за адресою з вкладки
 // Wi-Fi або http://gameos.local.
 #include "../voltix.h"
+#include "clip.h"
 #include "net.h"
 #include "disks.h"
 #include "ir.h"
@@ -20,6 +21,7 @@
 #define ARDUINOJSON_ENABLE_ARDUINO_STRING 1
 #endif
 #include <ArduinoJson.h>
+#include "savers.h"
 
 extern bool invertColors, builtinLedEnabled;
 extern uint8_t ssTimeoutSec;
@@ -69,6 +71,8 @@ static bool safePath(const String& p) { return p.startsWith("/") && p.indexOf(".
 
 // ── набір тексту з телефона: сторінка /kb із QR-коду — та сама головна, вона сама відкриє потрібне ──────────
 static void hKbGet() { JsonDocument d; kbRemoteSeen(); d["open"] = kbIsActive(); d["title"] = kbTitle(); d["text"] = kbText(); sendJson(d); }
+static void hClipGet() { JsonDocument d; d["text"] = clipText(); JsonArray a = d["old"].to<JsonArray>(); char b[64]; for (int i = 1, n = clipCount(); i < n; i++) if (clipPeek(i, b, sizeof b)) a.add(b); sendJson(d); }
+static void hClipSet() { if (server.hasArg("pick")) clipPick(server.arg("pick").toInt()); else { const String t = server.arg("plain"); if (t.length()) clipSetText(t.c_str()); else clipForget(); } uiToast("Text from phone\nis copied", ICON_CHECK, 1600); ok(); }
 static void hKbSet() { kbRemoteSeen(); sysWake(); if (!kbIsActive()) return fail("на приставці немає поля вводу", 409); kbRemoteSet(server.arg("plain").c_str(), server.hasArg("done")); ok(); }
 
 // ── сторінка ─────────────────────────────────────────────────────────────────
@@ -121,7 +125,7 @@ static void wsMsg(int id, char* m, size_t n) { if (id < 0 || id >= 16 || !vw[id]
 static void wsBye(int id) { if (id < 0 || id >= 16 || !vw[id]) return; for (int k = 0; k < 6; k++) if (vw[id]->held >> k & 1) wsKey(*vw[id], k, false); free(vw[id]); vw[id] = nullptr; }
 static void wsIdle(int id) {
   Viewer* v = id >= 0 && id < 16 ? vw[id] : nullptr; if (!v) return; const uint32_t s = u8g2.frameSeq(), now = millis(); if (!v->first && (s == v->seq || now - v->t < 24)) return;      // до 40 кадрів за секунду
-  static uint8_t f[1024], out[1025]; memcpy(f, u8g2.lastFrame(), 1024); v->seq = s; v->t = now; size_t n = 1; out[0] = 0;
+  static uint8_t* f = nullptr; if (!f && !(f = (uint8_t*)malloc(2049))) return; uint8_t* const out = f + 1024; memcpy(f, u8g2.lastFrame(), 1024); v->seq = s; v->t = now; size_t n = 1; out[0] = 0;
   for (int p = 0; p < 8; p++) if (v->first || memcmp(f + p * 128, v->last + p * 128, 128)) { out[0] |= 1 << p; memcpy(out + n, f + p * 128, 128); n += 128; }
   if (n > 1 && server.socketSend(id, out, n)) { memcpy(v->last, f, 1024); v->first = false; }
 }
@@ -236,7 +240,7 @@ static void hForget() { netSavedForget(server.arg("ssid").c_str()); ok(); }
 struct WebSet { const char* key; uint8_t kind; void* ptr; int lo, hi; };   // kind: 0 bool, 1 uint8, 2 int8
 static const WebSet WSETS[] = {
   {"listAnim", 0, &vs.listAnim, 0, 1}, {"cursorStyle", 1, &vs.cursorStyle, 0, 1}, {"transStyle", 1, &vs.transStyle, 0, 2},
-  {"ssStyle", 1, &vs.ssStyle, 0, 1}, {"batPercent", 0, &vs.batPercent, 0, 1}, {"menuStars", 0, &vs.menuStars, 0, 1},
+  {"ssStyle", 1, &vs.ssStyle, 0, SV_ALL}, {"batPercent", 0, &vs.batPercent, 0, 1}, {"menuStars", 0, &vs.menuStars, 0, 1},
   {"showClock", 0, &vs.showClock, 0, 1}, {"bootLogo", 0, &vs.bootLogo, 0, 1}, {"toastTime", 1, &vs.toastTime, 0, 2},
   {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
   {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
@@ -349,7 +353,7 @@ static void hOpen() {                                           // ?app=назв
 #if HAS_ARDUBOY
   extern void arduboyOpen(const char*); if (p.startsWith("/arduboy/") && p.endsWith(".hex")) { arduboyOpen(p.c_str()); return ok(); }
 #endif
-  if (p.startsWith("/apps/") && p.endsWith(".vap")) luaAppOpen(p.c_str()); else filesOpen(p.c_str()); ok();
+  if ((p.startsWith("/apps/") || p.startsWith("/games/")) && p.endsWith(".vap")) luaAppOpen(p.c_str()); else filesOpen(p.c_str()); ok();
 }
 // Чат з телефона: {"q": "питання", "pic": "/photos/a.jpg"} — розмова відкривається й на екрані приставки
 static void hAiGet() {
@@ -415,7 +419,7 @@ void webBegin() {
   server.on("/", WEB_GET, io<hRoot>);
   server.on("/kb", WEB_GET, io<hRoot>);
   server.on("/api/kb", WEB_GET, ui<hKbGet>);
-  server.on("/api/kb", WEB_POST, ui<hKbSet>);
+  server.on("/api/kb", WEB_POST, ui<hKbSet>); server.on("/api/clip", WEB_GET, ui<hClipGet>); server.on("/api/clip", WEB_POST, ui<hClipSet>);
   server.on("/api/status", WEB_GET, ui<hStatus>);
   server.on("/api/screen", WEB_GET, io<hScreen>);
   server.on("/api/key", WEB_POST, ui<hKey>);

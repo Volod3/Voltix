@@ -2,12 +2,12 @@
 // ──────────────────────────────────────────────────────────────────────────────
 // Режими: проти бота (Easy / Normal / Hard / Insane), двоє на одній приставці, онлайн (дві приставки, ESP-NOW).
 // Фізика — фіксованим кроком 1/120 с: більше к/с лише плавніше, а не швидше.
-// Бот прогнозує, куди прилетить м'яч (з відбиттями від стін), але має затримку реакції,
-// похибку прицілу і обмежену швидкість — тому кутові та швидкі удари його обігрують.
+// Бот (pong_bot.h) грає «очима», як людина: бачить із запізненням, вгадує приблизно, втомлюється і програє, бо не встиг.
 // Керування: ↑/↓ — ракетка; гравець 2 (на одній приставці): A — вниз, B — вгору.
 // ← або B (соло/онлайн) — пауза. Гра до 7 очок.
 #include "../voltix.h"
 #include "../system/mp.h"
+#include "pong_bot.h"
 
 namespace Pong {
 enum Scr : uint8_t { MENU, LOBBY, PLAY, PAUSE, OVER };
@@ -20,11 +20,11 @@ static bool host = true;
 
 static const float W = 128, H = 64, PH = 14, PH_EASY = 18, PW = 3, LX = 3, RX = 122, BALLR = 2;
 static const int WIN = 7;
-static float bx, by, bvx, bvy, spd, p1, p2, p2v;
+static float bx, by, bvx, bvy, spd, p1, p2;
 static int s1, s2;
 static float acc = 0;
 static uint32_t serveT = 0, overT = 0, hitT = 0;
-static float botErr = 0; static uint32_t botWakeT = 0;
+static PongBot brain;
 static uint8_t hitFlash = 0, scoredBy = 0;
 static float shake = 0;
 
@@ -33,12 +33,7 @@ struct NetState { int16_t bx, by, p1, p2; uint8_t s1, s2, ev; };
 struct NetInput { int16_t p2; };
 static uint8_t evOut = 0;             // біти подій для звуку в гостя: 1 стіна, 2 ракетка, 4 гол
 
-// Рівні бота. Підібрано моделюванням сотень партій: на Easy виграє майже кожен, Normal — боротьба, Hard — для вправних.
-// Раніше похибка Easy (9 px) дорівнювала тому, що прощає ракетка разом із м'ячем, тож бот майже не промахувався.
-struct Level { float maxv; int react; float err; float lapse; float ease; };      // px/с, мс, px, шанс «задивитися», поблажка за кожне очко переваги
-static const Level LV[4] = {{30, 420, 12, 0.22f, 0.12f}, {46, 280, 8, 0.10f, 0.06f}, {68, 170, 5, 0.04f, 0}, {92, 110, 2.5f, 0, 0}};
 static float leftH() { return mode == BOT && diff == 0 ? PH_EASY : PH; }          // на Easy ракетка гравця довша
-static float slack() { return 1 + LV[diff].ease * max(0, s2 - s1); }
 
 static void serve(int dir) {
   bx = W / 2; by = H / 2; spd = 70;
@@ -48,33 +43,14 @@ static void serve(int dir) {
 }
 
 static void newGame() {
-  s1 = s2 = 0; p1 = p2 = (H - PH) / 2; p2v = 0;
+  s1 = s2 = 0; p1 = p2 = (H - PH) / 2;
   serve(random(2) ? 1 : -1);
-  scr = PLAY; acc = 0; overT = 0; botErr = 0; botWakeT = 0;
+  scr = PLAY; acc = 0; overT = 0; brain.reset(H);
   setLed(0, 0, 180);
 }
 
-// Куди прилетить м'яч на лінії x (з відбиттями від верху/низу)
-static float predictY(float x) {
-  if (bvx <= 0) return H / 2;
-  float t = (x - bx) / bvx, y = by + bvy * t;
-  float span = H - 2 * BALLR;
-  y -= BALLR;
-  y = fmodf(y, 2 * span); if (y < 0) y += 2 * span;
-  if (y > span) y = 2 * span - y;
-  return y + BALLR;
-}
-
-static void bot(float dt) {
-  const float maxv = LV[diff].maxv / slack();
-  float target;                                    // похибка і затримка задаються при ударі гравця (paddleHit)
-  if (bvx > 0 && millis() > botWakeT) {
-    target = predictY(RX) + botErr - PH / 2;
-  } else target = (H - PH) / 2;                              // м'яч летить від бота — повертається до центру
-  float d = target - p2;
-  float want = constrain(d * 8, -maxv, maxv);
-  p2v += (want - p2v) * min(1.0f, dt * 12);                   // інерція
-  p2 = constrain(p2 + p2v * dt, 0.0f, H - PH);
+static void bot(float dt) {                        // поки м'яч лежить перед подачею, бот не знає, куди він полетить
+  const bool wait = millis() < serveT; p2 = brain.step(dt, {bx, by, wait ? 0 : bvx, wait ? 0 : bvy}, p2, PH, RX, H, BALLR, PongBot::level(diff), s2 - s1);
 }
 
 static void paddleHit(float py, bool left) {
@@ -86,13 +62,7 @@ static void paddleHit(float py, bool left) {
   bx = left ? LX + PW + BALLR : RX - BALLR;
   hitFlash = 6; hitT = millis();
   sndPongPaddle(); vibroGame(20); evOut |= 2;
-  if (left) {
-    ledFlash(0, 220, 255, 100);
-    const Level& l = LV[diff]; const float k = slack();
-    botWakeT = millis() + (uint32_t)(l.react * k);
-    botErr = (random(-100, 101) / 100.0f) * l.err * (spd / 90.0f) * k;   // швидший м'яч — більше помилок
-    if (random(1000) < l.lapse * k * 1000) botErr += random(2) ? 14 : -14; // інколи задивляється
-  } else ledFlash(255, 120, 0, 100);
+  brain.hit(); if (left) ledFlash(0, 220, 255, 100); else ledFlash(255, 120, 0, 100);
 }
 
 static void physics(float dt) {
@@ -105,7 +75,7 @@ static void physics(float dt) {
   if (bx < -4 || bx > W + 4) {
     bool p2scored = bx < 0;
     if (p2scored) s2++; else s1++;
-    scoredBy = p2scored ? 2 : 1; shake = 3;
+    scoredBy = p2scored ? 2 : 1; shake = 3; brain.scored(p2scored);
     sndPongScore(); vibroGame(50); evOut |= 4;
     ledFlash(p2scored ? 255 : 0, p2scored ? 0 : 200, 0, 400);
     if (s1 >= WIN || s2 >= WIN) { scr = OVER; overT = millis(); if (mode != BOT || s1 > s2) audioEvent(SND_SUCCESS); else sndPongLose(); }
@@ -257,6 +227,7 @@ void run() {
   if (mode == ONLINE && !mpLinked()) { uiToast("Opponent left", nullptr, 1500); mpEnd(); scr = MENU; return; }
   u8g2.clearBuffer();
   drawField();
+  if (mode == LOCAL2 && !(s1 + s2) && millis() < serveT + 1800) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(9, 62, "up, down"); u8g2.drawStr(102, 62, "B, A"); uiCenterStr(62, "<: pause"); }      // хто чим грає і як вийти: B тут — ракетка
   if (mode == ONLINE) { u8g2.setFont(u8g2_font_4x6_tf); char b[12]; snprintf(b, sizeof b, "%ums", (unsigned)mpPingMs()); u8g2.drawStr(1, 63, b); }
   u8g2.sendBuffer();
   ledFlashUpdate();

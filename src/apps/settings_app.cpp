@@ -5,6 +5,7 @@
 #include "../voltix.h"
 #include "../system/net.h"
 #include "../system/board.h"
+#include "../system/savers.h"
 
 extern bool invertColors, builtinLedEnabled;
 extern uint8_t ssTimeoutSec, buzPin;
@@ -70,7 +71,7 @@ static void sTrans(int v) { vs.transStyle = v; saveAll(); }
 static const char* lTrans(int v) { static const char* n[] = {"Slide", "Dissolve", "Off"}; return n[v]; }
 static int gSsSt() { return vs.ssStyle; }
 static void sSsSt(int v) { vs.ssStyle = v; saveAll(); }
-static const char* lSsSt(int v) { static const char* n[] = {"Logo", "Black"}; return n[v]; }
+static const char* lSsSt(int v) { return SAVER_NAME[v]; }
 static int gBatP() { return vs.batPercent; }
 static void sBatP(int v) { vs.batPercent = v; saveAll(); }
 
@@ -84,7 +85,7 @@ static const Item DISPLAY_ITEMS[] = {
   {"Show FPS", T_TOGGLE, gShowFps, sShowFps, 0, 1, 1, nullptr, nullptr},
   {"Animations", T_CHOICE, gAnim, sAnim, 0, 3, 1, lAnim, nullptr},
   {"Screensaver", T_CHOICE, gSleep, sSleep, 0, 5, 1, lSleep, nullptr},
-  {"Saver style", T_CHOICE, gSsSt, sSsSt, 0, 1, 1, lSsSt, nullptr},
+  {"Saver style", T_CHOICE, gSsSt, sSsSt, 0, SV_ALL, 1, lSsSt, nullptr},
   {"Transitions", T_CHOICE, gTrans, sTrans, 0, 2, 1, lTrans, nullptr},
   {"List animation", T_TOGGLE, gListA, sListA, 0, 1, 1, nullptr, nullptr},
   {"Cursor style", T_CHOICE, gCur, sCur, 0, 1, 1, lCur, nullptr},

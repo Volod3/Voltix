@@ -1,0 +1,61 @@
+--[[ GameOS app
+name = Cave
+type = game
+about = fly a drone, hold A
+icon =
+................
+###..######..###
+#......##......#
+................
+...###..........
+....#...........
+.########..##...
+##.##.####......
+.########..##...
+...#..#.........
+................
+.......##.......
+#.....####.....#
+##..########..##
+################
+................
+]]
+local best = tonumber(load_data() or "0") or 0
+local y, vy, d, wall, st, gems, trail, gap, mid, target, got
+
+local function push() mid = clamp(mid + clamp(target - mid, -2.6, 2.6), gap / 2 + 3, 61 - gap / 2); if math.abs(target - mid) < 3 then target = math.random(16, 48) end; wall[#wall + 1] = {mid - gap / 2 + math.random(-1, 1), mid + gap / 2 + math.random(-1, 1)} end
+local function reset() y, vy, d, wall, gems, trail, gap, mid, target, got = 32, 0, 0, {}, {}, {}, 48, 32, 32, 0; for i = 1, 34 do push() end end
+function init() reset(); st = "title" end
+local function at(x) local p = (x + d % 4) / 4 + 1; local i = math.floor(p); local a, b, f = wall[i], wall[i + 1] or wall[i], p - i; return lerp(a[1], b[1], f), lerp(a[2], b[2], f) end
+
+function update(dt)
+  if pressed("b") then exit() end
+  if st ~= "play" then if pressed("a") then reset(); st = "play" end; return end
+  local v = math.min(88, 40 + d / 45); local before = d // 4; d = d + v * dt
+  for _ = 1, d // 4 - before do table.remove(wall, 1); gap = math.max(21, gap - 0.055); push()
+    if math.random() < 0.05 then local w = wall[#wall]; gems[#gems + 1] = {x = 130, y = math.random(math.floor(w[1]) + 6, math.max(math.floor(w[1]) + 7, math.floor(w[2]) - 6))} end end
+  vy = clamp(vy + (key("a") and -105 or 92) * dt, -52, 58); y = y + vy * dt
+  if key("a") and millis() // 40 % 2 == 0 then tone(180 + math.floor(64 - y) * 4, 15) end
+  trail[#trail + 1] = {x = 22, y = y + math.random(-1, 1)}; if #trail > 14 then table.remove(trail, 1) end
+  for _, p in ipairs(trail) do p.x = p.x - v * dt end
+  for i = #gems, 1, -1 do local g = gems[i]; g.x = g.x - v * dt; if dist(g.x, g.y, 27, y) < 8 then got = got + 25; pop(30, y - 8, "+25"); burst(g.x, g.y, 12, 50); tone(1200, 50); table.remove(gems, i) elseif g.x < -5 then table.remove(gems, i) end end
+  for x = 22, 33, 3 do local a, b = at(x); if y - 3 < a or y + 3 > b then
+    st = "over"; shake(7); burst(27, y, 50, 85); tone(90, 500); local s = math.floor(d / 4) + got; if s > best then best = s; save(tostring(s)); st = "record" end; return end end
+end
+
+function draw()
+  for i = 1, 33 do local x, a, b = (i - 1) * 4 - d % 4, wall[i], wall[i + 1]; if b then
+    line(x, a[1], x + 4, b[1]); line(x, a[2], x + 4, b[2])
+    for k = 1, 3 do local h = (i + d // 4) * (k * 7 + 3) % 16 + 3; if a[1] - h > 0 then pixel(x + k, a[1] - h) end; if a[2] + h < 64 then pixel(x + k, a[2] + h) end end
+    if (i + d // 4) % 5 == 0 then line(x, a[1], x, a[1] - 4); line(x, a[2], x, a[2] + 4) end end end
+  for _, g in ipairs(gems) do local s = 3 + math.floor(millis() / 150) % 2; line(g.x - s, g.y, g.x, g.y - s); line(g.x, g.y - s, g.x + s, g.y); line(g.x + s, g.y, g.x, g.y + s); line(g.x, g.y + s, g.x - s, g.y) end
+  for i, p in ipairs(trail) do if i % 2 == 0 then pixel(p.x, p.y) end end
+  if st == "play" or st == "title" then
+    local yy = st == "title" and 32 + math.sin(millis() / 300) * 3 or y; sprite(21, yy - 3, "...####....|..######...|.#########.|####.##.###|.#########.|...#..#....")
+    if millis() // 40 % 2 == 0 then line(19, yy - 5, 33, yy - 5) else line(23, yy - 5, 29, yy - 5) end
+  end
+  font("small")
+  if st == "play" then local s = tostring(math.floor(d / 4) + got); color(0); box(125 - width(s), 0, 40, 8); color(1); text(127 - width(s), 1, s)
+  else color(0); box(40, 14, 82, 36, 4); color(1); frame(40, 14, 82, 36, 4); font("normal"); local s = st == "title" and "Cave" or st == "record" and "New record!" or "Crash"; text(81 - width(s) // 2, 17, s)
+    font("small"); s = st == "title" and "hold A: up" or "score " .. math.floor(d / 4) + got; text(81 - width(s) // 2, 29, s); s = "best " .. best .. "  A: go"; text(81 - width(s) // 2, 39, s) end
+end

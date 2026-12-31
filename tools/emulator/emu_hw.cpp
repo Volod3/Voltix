@@ -117,7 +117,7 @@ bool netTimeValid() { return st == NET_CONNECTED; }
 const char* netEncName(uint8_t e) { static const char* n[] = {"Open", "WEP", "WPA", "WPA2", "WPA/WPA2", "WPA2-Ent", "WPA3", "WPA2/WPA3"}; return e < 8 ? n[e] : "?"; }
 
 // ═══════════════ Інтернет: правдоподібні дані із затримкою ═════════════════════
-WeatherData inetWeather; RatesData inetRates; IpData inetIp; PingData inetPing;
+WeatherData inetWeather; RatesData inetRates; IpData inetIp; PingData inetPing; NetTest inetTest;
 static InetStatus ist[IJ_COUNT]; static uint32_t reqT[IJ_COUNT];
 static void fill(InetJob j) {
   if (j == IJ_WEATHER) {
@@ -139,6 +139,7 @@ static void fill(InetJob j) {
     PingData p; int ms[5] = {38, 41, 120, 35, 44}; for (int i = 0; i < 5; i++) p.ms[p.n++] = ms[i]; p.avg = 55; p.valid = true; inetPing = p;
   }
 }
+const char* inetDoing(InetJob j, uint32_t& ms) { ms = millis() - reqT[j]; return "Making a secure link"; }
 void inetBegin() {} uint32_t inetAgeMin(InetJob) { return 0; }
 void inetRequest(InetJob j) { ist[j] = IS_BUSY; reqT[j] = millis(); }
 volatile uint32_t inetGot = 0, inetSize = 0; volatile bool inetAbort = false;
@@ -146,6 +147,11 @@ static int emuNetErr = 0; extern "C" void emuNetError(int code) { emuNetErr = co
 volatile uint32_t inetSaved = 0; static std::string saveTo; void inetSaveTo(const char* p, bool (*)(const char*, size_t)) { saveTo = p; inetSaved = 0; }
 void netInfo(char* b, size_t n) { snprintf(b, n, "emulator"); }
 InetStatus inetStatus(InetJob j) {
+  if (j == IJ_TEST && ist[j] == IS_BUSY) {                   // кроки по 0,5 с; з помилкою — зрив на третьому
+    static const int V[5] = {-52, 24, 63, 840, 910}; const int k = (millis() - reqT[j]) / 500; NetTest& t = inetTest; t.done = false; t.code = 0;
+    for (int i = 0; i < 5; i++) { t.st[i] = i < k ? NT_OK : i == k ? NT_RUN : NT_WAIT; t.val[i] = i <= k ? V[i] : 0; }
+    if (emuNetErr && k >= 3) { t.st[2] = NT_FAIL; t.st[3] = NT_WAIT; t.code = emuNetErr; } if (k >= 5 || t.code) { t.done = true; ist[j] = IS_OK; } return ist[j];
+  }
   if (j == IJ_SHOP && ist[j] == IS_BUSY) { const uint32_t all = inetSize; inetGot = min<uint32_t>(all, (millis() - reqT[j]) * all / 900); }      // «завантаження» триває 0,9 с і росте
   if (ist[j] == IS_BUSY && millis() - reqT[j] > 900) {
     if (netState() != NET_CONNECTED || emuNetErr) { ist[j] = IS_ERROR; return ist[j]; }
@@ -163,6 +169,7 @@ const char* inetBody(InetJob j) {
     static std::string b; if (webUrl.find("arduboy.txt") == std::string::npos) return ":100000000C9434000C9446000C9446000C9446006A\n:100010000C9446000C9446000C9446000C94460048\n:100020000C9446000C9446000C9446000C94460038\n:00000001FF\n";
     if (b.empty()) if (FILE* f = fopen("../../docs/arduboy.txt", "rb")) { char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, f)) > 0) b.append(t, n); fclose(f); } return b.c_str();
   }
+  if (const size_t k = webUrl.find("/main/games/"); k != std::string::npos) { static std::string b; b.clear(); std::string f = webUrl.substr(k + 12); for (size_t i; (i = f.find("%20")) != std::string::npos;) f.replace(i, 3, " "); if (FILE* q = fopen(("../../games/" + f).c_str(), "rb")) { char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, q)) > 0) b.append(t, n); fclose(q); } return b.c_str(); }
   if (webUrl.find("wikipedia") != std::string::npos) return "{\"query\":{\"pages\":[{\"title\":\"Космос\",\"extract\":\"Ко́смос (дав.-гр. κόσμος — «упорядкованість») — відносно порожні ділянки Всесвіту, які лежать поза межами атмосфер небесних тіл.\\nУ космосі надзвичайно низька щільність речовини, переважно водню.\"}]}}";
   if (webUrl.find("mymemory") != std::string::npos) return "{\"responseData\":{\"translatedText\":\"\\u0414\\u043e\\u0431\\u0440\\u043e\\u0433\\u043e \\u0440\\u0430\\u043d\\u043a\\u0443, \\u0434\\u0440\\u0443\\u0436\\u0435!\"}}";
   if (webUrl.find("coingecko") != std::string::npos) return "{\"bitcoin\":{\"usd\":47980,\"usd_24h_change\":-1.82},\"ethereum\":{\"usd\":1537.7,\"usd_24h_change\":2.16},\"the-open-network\":{\"usd\":0.674201,\"usd_24h_change\":-4.98},\"solana\":{\"usd\":59.12,\"usd_24h_change\":-1.38},\"dogecoin\":{\"usd\":0.04590739,\"usd_24h_change\":0.4},\"monero\":{\"usd\":394.85,\"usd_24h_change\":0.9}}";

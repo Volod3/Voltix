@@ -50,7 +50,7 @@ struct VoltixSettings {
   bool    keyClick   = true;  // звук навігації (клацання)
   uint8_t toastTime  = 1;     // сповіщення: 0 коротко, 1 звичайно, 2 довго
   uint8_t startScreen = 0;    // після запуску: 0 головне меню, 1 ігри, 2 програми
-  uint8_t ssStyle    = 0;     // заставка: 0 логотип, що літає, 1 чорний екран
+  uint8_t ssStyle    = 8;     // заставка: SV_* із savers.h (8 — усі по черзі)
   bool    batPercent = true;  // відсоток батареї в рядку стану
   // ── v5.0 ──
   uint16_t batCap    = 360;   // місткість акумулятора, мА·год (Ultra уточнює сама)
@@ -77,6 +77,7 @@ struct VoltixSettings {
   bool    expDisk    = false; // минулого разу на EXP була карта пам'яті — шукати її вже при старті
   uint8_t stripOrder = 0;     // порядок кольорів: 0 GRB, 1 RGB, 2 BRG
   bool    abLogo     = false; // ігри Arduboy на чипі: показувати напис ARDUBOY при старті гри (без нього гра починається на ~2 с раніше)
+  uint8_t modPin[16] = {};    // дроти модулів на EXP (modpins.h): 0 — звичайний контакт, 1–5 — вибраний людиною
 };
 
 extern VoltixSettings vs;

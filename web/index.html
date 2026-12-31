@@ -207,7 +207,11 @@ function typing(c, ms, show) {
   c.every(ms, async () => { if (busy) return; const k = await c.get('/api/kb').catch(() => 0); if (!k || busy) return; if (k.open && !open) tx.value = k.text; show(k, open); open = k.open });
 }
 P.kb = c => {
-  c.html('<h1>Набір тексту</h1><div class="card" id="kb"><h2></h2><textarea rows="7" placeholder="Текст одразу з\'являється на приставці"></textarea><div class="row"><button class="btn pri wide">Готово</button></div></div>');
+  c.html('<h1>Набір тексту</h1><div class="card" id="kb"><h2></h2><textarea rows="7" placeholder="Текст одразу з\'являється на приставці"></textarea><div class="row"><button class="btn pri wide">Готово</button></div></div><div class="card" id="cp"><h2>Скопійоване на приставці</h2><textarea rows="5" placeholder="Поки порожньо"></textarea><div class="row"><button class="btn pri" data-a="put">На приставку</button><button class="btn" data-a="get">Скопіювати сюди</button></div><div class="old"></div></div>');
+  const cp = c.$('#cp textarea'), oldies = c.$('#cp .old');
+  const clip = async () => { const k = await c.get('/api/clip'); cp.value = k.text; oldies.replaceChildren(...k.old.map((t, i) => { const b = el('<button class="btn" style="margin:8px 8px 0 0;max-width:100%;overflow:hidden;text-overflow:ellipsis"></button>'); b.textContent = t.slice(0, 28); b.onclick = async () => { await post('/api/clip?pick=' + (i + 1)); clip() }; return b })) };
+  clip(); c.$('[data-a=put]').onclick = async () => { await post('/api/clip', cp.value); toast('На приставці: утримай A на рядку тексту, далі Paste'); clip() };
+  c.$('[data-a=get]').onclick = () => { cp.select(); toast(document.execCommand('copy') ? 'Скопійовано' : 'Не вдалося скопіювати', !cp.value) };      // без https новий буфер браузера недоступний
   typing(c, 500, (k, was) => { const o = !!k.open, t = c.$('textarea'); c.$('h2').textContent = o ? k.title || 'Текст' : 'Відкрий на приставці будь-яке поле вводу — і пиши звідси'; t.disabled = c.$('#kb button').disabled = !o; if (o && !was) t.focus() });
 };
 P.home = async c => {
@@ -327,7 +331,7 @@ P.led = async c => {
 };
 // ─── налаштування ───
 const SETS = [
-  ['Екран', [['brightness', 'Яскравість', 'range', 50, 255], ['invert', 'Інверсія', 'bool'], ['fpsCap', 'Кадри за секунду', ['30', '60', 'Без ліміту']], ['showFps', 'Показувати FPS', 'bool'], ['sleepIdx', 'Заставка через', ['Ніколи', '15 с', '30 с', '1 хв', '2 хв', '4 хв']], ['ssStyle', 'Вигляд заставки', ['Логотип', 'Чорний екран']]]],
+  ['Екран', [['brightness', 'Яскравість', 'range', 50, 255], ['invert', 'Інверсія', 'bool'], ['fpsCap', 'Кадри за секунду', ['30', '60', 'Без ліміту']], ['showFps', 'Показувати FPS', 'bool'], ['sleepIdx', 'Заставка через', ['Ніколи', '15 с', '30 с', '1 хв', '2 хв', '4 хв']], ['ssStyle', 'Вигляд заставки', ['Логотип', 'Чорний екран', 'Акваріум', 'Місто під дощем', 'Вогнище', 'Життя', 'Тунель', 'Годинник', 'Усі по черзі']]]],
   ['Вигляд і анімації', [['animSpeed', 'Анімації', ['Плавні', 'Звичайні', 'Швидкі', 'Вимкнено']], ['transStyle', 'Переходи', ['Ковзання', 'Розчинення', 'Без переходу']], ['listAnim', 'Поява пунктів списку', 'bool'], ['cursorStyle', 'Курсор', ['Заливка', 'Рамка']], ['menuStars', 'Зорі в меню', 'bool'], ['bootLogo', 'Заставка запуску', 'bool'], ['batPercent', 'Відсоток батареї', 'bool'], ['showClock', 'Годинник у меню', 'bool'], ['toastTime', 'Сповіщення', ['Коротко', 'Звичайно', 'Довго']], ['startScreen', 'Після запуску', ['Головне меню', 'Ігри', 'Програми']], ['panelTile', 'Перша кнопка панелі', ['Звук', 'Термінал', 'ШІ', 'Мої програми', 'Інверсія']]]],
   ['Звук', [['volume', 'Гучність', 'range', 0, 5], ['audioOut', 'Вихід', ['Буззер', 'AUX', 'Обидва']], ['theme', 'Тема звуків', 'theme'], ['keyClick', 'Клацання кнопок', 'bool'], ['bootSound', 'Звук запуску', 'bool']]],
   ['Ігри', [['gameSpeed', 'Швидкість ігор', ['Спокійно', 'Звичайно', 'Швидко']], ['gameSound', 'Звуки в іграх', 'bool'], ['gameLed', 'Світлодіод в іграх', 'bool'], ['vibration', 'Тактильні кліки', 'bool'], ['padMode', 'Ігри Arduboy', ['Справжній чип', 'Емулятор'], 'ultra'], ['abLogo', 'Логотип Arduboy', 'bool', 'ultra']]],

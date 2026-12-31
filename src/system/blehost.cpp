@@ -15,7 +15,7 @@ static void pushReport(const uint8_t* d, size_t len, uint8_t kind = 0, uint8_t i
   Rep& r = rq[rqHead]; r.len = len > sizeof r.d ? sizeof r.d : len; r.kind = kind; r.id = id; memcpy(r.d, d, r.len);
   rqHead = n;
 }
-static HidMap hmap; static bool hmapOk = false;          // як читати звіти підключеного пристрою
+static HidMap hmap, umap[2]; static bool hmapOk = false, umapOk[2] = {};          // як читати звіти підключеного пристрою
 
 static volatile BhState state = BH_IDLE;
 static char connName[24] = "";
@@ -97,6 +97,11 @@ void bhLoop() {
       if (hidKeys(hmap, r.id, r.d, r.len, k)) handleKeyboard(k);
       continue;
     }
+    if (r.kind & 0x10) {                                  // USB-пристрій з власним описом
+      const int n = r.kind & 1; if (!umapOk[n]) continue; const HidMap& m = umap[n]; const int o = m.hasIds ? 1 : 0; if (r.len <= o) continue; const uint8_t id = o ? r.d[0] : 0;
+      uint8_t b = prevBtns, k[8]; int dx, dy, w; if (hidMouse(m, id, r.d + o, r.len - o, b, dx, dy, w)) handleMouse(b, dx, dy, w); if (hidKeys(m, id, r.d + o, r.len - o, k)) handleKeyboard(k);
+      continue;
+    }
     uint8_t kind = r.kind ? r.kind : connKind;            // без опису — звичайні формати: клавіатура 8 (9) байтів, миша 3..7
     if (kind == 1 || (kind == 0 && r.len >= 8)) {
       if (r.len >= 9) handleKeyboard(r.d + 1); else if (r.len == 8) handleKeyboard(r.d);
@@ -121,6 +126,8 @@ void bhDrawCursor() {
 BhState bhState() { return state; }
 // USB-клавіатура / миша (Ultra) — ті самі обробники; kind: 1 — клавіатура, 2 — миша
 void hidInjectReport(const uint8_t* d, size_t len, uint8_t kind) { pushReport(d, len, kind); }
+void hidInjectMap(int n, const uint8_t* d, size_t len) { n &= 1; umapOk[n] = false; hidParseMap(d, len, umap[n]); umapOk[n] = umap[n].x.ok || umap[n].keys.ok || umap[n].bmp.ok; }
+static const char* volatile failWhy = ""; const char* bhWhy() { return failWhy; }
 const char* bhConnectedName() { return connName; }
 uint8_t bhConnectedKind() { return connKind; }
 
@@ -132,7 +139,7 @@ uint8_t bhConnectedKind() { return connKind; }
 #include <esp_coexist.h>
 
 static const NimBLEUUID HID_SVC((uint16_t)0x1812), REPORT_CHR((uint16_t)0x2A4D), MAP_CHR((uint16_t)0x2A4B), REF_DSC((uint16_t)0x2908);
-static BhDevice devs[10]; static NimBLEAddress addrs[10]; static volatile int nDevs = 0;
+static const int MAXD = 14; static BhDevice devs[MAXD]; static NimBLEAddress addrs[MAXD]; static volatile int nDevs = 0; static volatile uint16_t nOther = 0;
 static NimBLEClient* client = nullptr;
 static volatile bool stackWanted = false, connBusy = false, connAbort = false;
 static struct { uint16_t h; uint8_t id; } rids[10]; static int nRids = 0;
@@ -177,19 +184,20 @@ static void loadLast() {
 bool bhHasLast(char* name, size_t cap) { loadLast(); if (lastOk && name) strlcpy(name, lastName, cap); return lastOk; }
 
 class HostScanCb : public NimBLEAdvertisedDeviceCallbacks {
+  NimBLEAddress lastOtherA; bool lastOther = false;
   void onResult(NimBLEAdvertisedDevice* d) override {
     if (lastOk && d->getAddress() == lastAddr) lastSeen = true;  // знайомий пристрій прокинувся
     bool hid = d->isAdvertisingService(HID_SVC) || (d->getAppearance() >= 0x3C0 && d->getAppearance() <= 0x3C4);
-    if (!hid) return;
+    if (!hid && !d->haveName()) { if (!lastOther || !(d->getAddress() == lastOtherA)) { nOther = nOther + 1; lastOtherA = d->getAddress(); lastOther = true; } return; }      // без імені — телефони й датчики: лише рахуємо
     int n = nDevs;
     for (int i = 0; i < n; i++) if (addrs[i] == d->getAddress()) {
-      devs[i].rssi = d->getRSSI(); if (d->haveName()) strlcpy(devs[i].name, d->getName().c_str(), sizeof devs[0].name);
+      devs[i].rssi = d->getRSSI(); if (hid && devs[i].kind == 9) devs[i].kind = kindOf(d->getAppearance()); if (d->haveName()) strlcpy(devs[i].name, d->getName().c_str(), sizeof devs[0].name);
       return;
     }
-    if (n >= 10) return;
+    if (n >= MAXD) { if (!hid) return; n = -1; for (int i = 0; i < MAXD; i++) if (devs[i].kind == 9) n = i; if (n < 0) return; }      // місця немає — миша важливіша за чужі навушники
     strlcpy(devs[n].name, d->haveName() ? d->getName().c_str() : d->getAddress().toString().c_str(), sizeof devs[0].name);
-    devs[n].rssi = d->getRSSI(); devs[n].kind = kindOf(d->getAppearance());
-    addrs[n] = d->getAddress(); nDevs = n + 1;
+    devs[n].rssi = d->getRSSI(); devs[n].kind = hid ? kindOf(d->getAppearance()) : 9;
+    addrs[n] = d->getAddress(); if (n >= nDevs) nDevs = n + 1;
   }
 };
 static HostScanCb scanCb;
@@ -204,16 +212,18 @@ static HostClientCb clientCb;
 static void scanDoneCb(NimBLEScanResults) { if (state == BH_SCANNING) state = BH_IDLE; }
 void bhScanStart() {
   if (!NimBLEDevice::getInitialized() || connBusy) return;
-  nDevs = 0; state = BH_SCANNING; watching = false;
+  nDevs = 0; nOther = 0; state = BH_SCANNING; watching = false;
   NimBLEScan* s = NimBLEDevice::getScan();
   s->stop();
   s->setAdvertisedDeviceCallbacks(&scanCb, true);
   s->setActiveScan(true); s->setInterval(100); s->setWindow(80); s->setMaxResults(0);
-  s->start(15, scanDoneCb, false);
+  s->start(25, scanDoneCb, false);
 }
 void bhScanStop() { watching = false; if (NimBLEDevice::getInitialized()) NimBLEDevice::getScan()->stop(); if (state == BH_SCANNING) state = BH_IDLE; }
 int bhCount() { return nDevs; }
-const BhDevice* bhDevice(int i) { return i >= 0 && i < nDevs ? &devs[i] : nullptr; }
+int bhOthers() { return nOther; }
+static int ordered(int i) { const int n = nDevs; for (int pass = 0; pass < 2; pass++) for (int k = 0; k < n; k++) if ((devs[k].kind == 9) == (pass == 1) && !i--) return k; return -1; }      // миші й клавіатури — першими
+const BhDevice* bhDevice(int i) { i = i < 0 ? -1 : ordered(i); return i >= 0 ? &devs[i] : nullptr; }
 
 static void onReport(NimBLERemoteCharacteristic* c, uint8_t* d, size_t len, bool) {
   uint8_t id = 0; uint16_t h = c->getHandle(); for (int i = 0; i < nRids; i++) if (rids[i].h == h) id = rids[i].id;
@@ -225,11 +235,11 @@ static NimBLEAddress cAddr; static char cName[24]; static uint8_t cKind; static 
 static bool doConnect() {
   if (!client) { client = NimBLEDevice::createClient(); if (!client) return false; client->setClientCallbacks(&clientCb, false); }
   client->setConnectTimeout(cQuiet ? 4 : 8);
-  if (!client->connect(cAddr)) return false;
-  if (connAbort) return false;
+  failWhy = "No answer: wake it up"; if (!client->connect(cAddr)) return false;
+  if (connAbort) return false; failWhy = "It refused to pair";
   client->secureConnection();                                   // клавіатури шлють звіти лише по шифрованому каналу
   if (connAbort || !client->isConnected()) return false;
-  NimBLERemoteService* svc = client->getService(HID_SVC); if (!svc) return false;
+  failWhy = "Not a mouse or keyboard"; NimBLERemoteService* svc = client->getService(HID_SVC); if (!svc) return false;
   std::vector<NimBLERemoteCharacteristic*>* cs = svc->getCharacteristics(true); if (!cs) return false;
   hmapOk = false; nRids = 0; int subs = 0;
   for (auto* c : *cs) if (c->getUUID() == MAP_CHR) { NimBLEAttValue v = c->readValue(); if (v.length() > 8) { hidParseMap(v.data(), v.length(), hmap); hmapOk = hmap.x.ok || hmap.keys.ok || hmap.bmp.ok; } }
@@ -239,8 +249,8 @@ static bool doConnect() {
     if (NimBLERemoteDescriptor* r = c->getDescriptor(REF_DSC)) { NimBLEAttValue v = r->readValue(); if (v.length() >= 1 && nRids < 10) { rids[nRids].h = c->getHandle(); rids[nRids].id = v.data()[0]; nRids++; } }
     if (c->subscribe(true, onReport)) subs++;
   }
-  if (!subs) return false;
-  if (hmapOk && !cKind) cKind = hmap.x.ok ? 2 : 1;
+  failWhy = "Unknown device format"; if (!subs) return false;
+  if (cKind == 9) cKind = 0; if (hmapOk && !cKind) cKind = hmap.x.ok ? 2 : 1;
   strlcpy(connName, cName, sizeof connName); connKind = cKind;
   memset(prevKeys, 0, 6); prevBtns = 0;
   lastAddr = cAddr; strlcpy(lastName, cName, sizeof lastName); lastKind = cKind; lastOk = true;
@@ -265,7 +275,7 @@ static bool startConnect(const NimBLEAddress& a, const char* name, uint8_t kind,
   if (xTaskCreatePinnedToCore(connTask, "bhconn", 8192, nullptr, 2, nullptr, 0) != pdPASS) { connBusy = false; state = BH_FAILED; return false; }
   return true;
 }
-bool bhConnect(int i) { return i >= 0 && i < nDevs && startConnect(addrs[i], devs[i].name, devs[i].kind, false); }
+bool bhConnect(int i) { i = i < 0 ? -1 : ordered(i); return i >= 0 && startConnect(addrs[i], devs[i].name, devs[i].kind, false); }
 bool bhReconnectLast() { loadLast(); return lastOk && startConnect(lastAddr, lastName, lastKind, false); }
 void bhDisconnect() {
   if (connBusy) { connAbort = true; ble_gap_conn_cancel(); }
@@ -291,14 +301,15 @@ static void hostWatch() {
 #else
 // ═══════════════════════ Емулятор: уявна клавіатура ═════════════════════════
 #include <NimBLEDevice.h>
-static BhDevice devs[2] = {{"K380 Keyboard", -55, 1}, {"MX Anywhere", -70, 2}};
+static BhDevice devs[3] = {{"K380 Keyboard", -55, 1}, {"MX Anywhere", -70, 2}, {"Galaxy Buds2", -62, 9}};
 static uint32_t scanT = 0;
 void bhScanStart() { state = BH_SCANNING; scanT = millis(); }
-int bhCount() { if (state == BH_SCANNING && millis() - scanT > 1500) state = BH_IDLE; return millis() - scanT > 600 ? 2 : 0; }
-const BhDevice* bhDevice(int i) { return i >= 0 && i < 2 ? &devs[i] : nullptr; }
+int bhCount() { if (state == BH_SCANNING && millis() - scanT > 1500) state = BH_IDLE; return getenv("EMU_NOBLE") ? 0 : millis() - scanT > 600 ? 3 : 0; }
+int bhOthers() { return min<int>(6, (millis() - scanT) / 400); }
+const BhDevice* bhDevice(int i) { return i >= 0 && i < 3 ? &devs[i] : nullptr; }
 static uint32_t connT = 0;
-bool bhConnect(int i) { if (i < 0 || i > 1) return false; strlcpy(connName, devs[i].name, sizeof connName); connKind = devs[i].kind; state = BH_CONNECTING; connT = millis(); return true; }
-static void hostWatch() { if (state == BH_CONNECTING && millis() - connT > 1500) state = BH_CONNECTED; }
+bool bhConnect(int i) { if (i < 0 || i > 2) return false; strlcpy(connName, devs[i].name, sizeof connName); connKind = devs[i].kind; state = BH_CONNECTING; connT = millis(); return true; }
+static void hostWatch() { if (state == BH_CONNECTING && millis() - connT > 1500) { failWhy = "Not a mouse or keyboard"; state = connKind == 9 ? BH_FAILED : BH_CONNECTED; } }
 bool bhHasLast(char* n, size_t cap) { if (n) strlcpy(n, devs[0].name, cap); return false; }
 void bhScanStop() { if (state == BH_SCANNING) state = BH_IDLE; }
 void bleInit() {}

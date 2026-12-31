@@ -14,7 +14,8 @@
 WeatherData inetWeather;
 RatesData inetRates;
 IpData inetIp;
-PingData inetPing;
+PingData inetPing; NetTest inetTest;
+static const char* volatile doing = "";
 
 static volatile InetStatus status[IJ_COUNT];
 static char errText[IJ_COUNT][40];
@@ -28,8 +29,8 @@ static int splitUrl(const char* url, char* host, size_t n) {   // → порт; 
   memcpy(host, p, h); host[h] = 0; return h < k ? atoi(p + h + 1) : !strncmp(url, "https", 5) ? 443 : 80;
 }
 int netLink(WiFiClientSecure* tls, WiFiClient* plain, const char* host, uint16_t port, uint32_t ms, uint32_t* dnsMs, uint32_t* linkMs, int* tlsErr) {
-  uint32_t t = millis(); IPAddress ip; const bool found = WiFi.hostByName(host, ip); if (dnsMs) *dnsMs = millis() - t; if (!found) return NE_DNS;
-  t = millis(); const bool ok = tls ? tls->connect(ip, port, host, nullptr, nullptr, nullptr) : plain->connect(ip, port, ms); if (linkMs) *linkMs = millis() - t; if (ok) return 0;
+  doing = "Looking for the server"; uint32_t t = millis(); IPAddress ip; const bool found = WiFi.hostByName(host, ip); if (dnsMs) *dnsMs = millis() - t; if (!found) return NE_DNS;
+  doing = tls ? "Making a secure link" : "Connecting"; t = millis(); const bool ok = tls ? tls->connect(ip, port, host, nullptr, nullptr, nullptr) : plain->connect(ip, port, ms); if (linkMs) *linkMs = millis() - t; doing = "Waiting for the answer"; if (ok) return 0;
   char b[12]; const int e = tls ? tls->lastError(b, sizeof b) : 0; if (tlsErr) *tlsErr = e;
   return e == -0x7F00 || e == -0x0010 || e == -0x2880 ? NE_MEM : e < -1 ? NE_TLS : NE_TCP;                 // −1 — до шифрування не дійшло
 }
@@ -41,7 +42,7 @@ static int blame(int code) {
     c.print("GET /generate_204 HTTP/1.1\r\nHost: clients3.google.com\r\nConnection: close\r\n\r\n"); char b[16]; int n = 0; for (uint32_t t0 = millis(); n < 13 && millis() - t0 < 4000;) { const int v = c.read(); if (v >= 0) b[n++] = v; else if (!c.connected()) break; else delay(5); }
     b[n] = 0; if (n > 11) r = atoi(b + 9) == 204 ? 0 : NE_LOGIN;
   }
-  c.stop(); last = r; t = millis() | 1; return r ? r : code;
+  c.stop(); last = r; t = millis(); if (!t) t = 1; return r ? r : code;
 }
 
 // ── Один запит ───────────────────────────────────────────────────────────────
@@ -289,6 +290,31 @@ static void jobPing() {
   if (!p.n) setErr(IJ_PING, "No response"); else status[IJ_PING] = IS_OK;
 }
 
+// ── Перевірка зв'язку ────────────────────────────────────────────────────────
+// Кожен крок має своє число; на першому, що зірвався, зупиняємось: далі без нього й так нічого не вийде.
+static void jobTest() {
+  NetTest& t = inetTest; for (int i = 0; i < 5; i++) { t.st[i] = NT_WAIT; t.val[i] = 0; } t.code = 0; t.done = false; static const char HOST[] = "speed.cloudflare.com";
+  auto end = [&](int i, int code, int v) { t.val[i] = v; t.code = code; t.st[i] = code ? NT_FAIL : NT_OK; vTaskDelay(pdMS_TO_TICKS(250)); return code == 0; };
+  t.st[0] = NT_RUN; vTaskDelay(pdMS_TO_TICKS(350)); bool ok = end(0, WiFi.localIP()[0] ? 0 : NE_TCP, netRssi());
+  if (ok) { t.st[1] = NT_RUN; IPAddress ip; const uint32_t t0 = millis(); const bool f = WiFi.hostByName(HOST, ip) || WiFi.hostByName("clients3.google.com", ip); ok = end(1, f ? 0 : NE_DNS, millis() - t0); }
+  if (ok) {
+    t.st[2] = NT_RUN; WiFiClient c; const uint32_t t0 = millis(); int r = netLink(nullptr, &c, "clients3.google.com", 80, 5000);
+    if (!r) { c.print("GET /generate_204 HTTP/1.1\r\nHost: clients3.google.com\r\nConnection: close\r\n\r\n"); char b[16]; int n = 0; while (n < 13 && millis() - t0 < 8000) { const int v = c.read(); if (v >= 0) b[n++] = v; else if (!c.connected()) break; else delay(3); } b[n] = 0; r = n < 12 ? NE_NONET : atoi(b + 9) == 204 ? 0 : NE_LOGIN; }
+    c.stop(); ok = end(2, r, millis() - t0);
+  }
+  if (ok) if (WiFiClientSecure* s = new (std::nothrow) WiFiClientSecure()) {
+    t.st[3] = NT_RUN; s->setInsecure(); s->setHandshakeTimeout(10); s->setTimeout(8); uint32_t link = 0; ok = end(3, netLink(s, nullptr, HOST, 443, 8000, nullptr, &link), link);
+    if (ok) {                                                // швидкість: качаємо і викидаємо, у пам'яті лише один блок
+      t.st[4] = NT_RUN; const int WANT = HAS_PSRAM ? 400000 : 150000; s->printf("GET /__down?bytes=%d HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", WANT, HOST);
+      const size_t B = HAS_PSRAM ? 4096 : 1024; uint8_t* b = (uint8_t*)malloc(B); uint32_t t0 = 0, last = millis(), n = 0;
+      while (b && n < (uint32_t)WANT && millis() - last < 5000 && (!t0 || millis() - t0 < 5000)) { const int k = s->available() > 0 ? s->read(b, B) : 0; if (k > 0) { last = millis(); if (!t0) t0 = last; else { n += k; t.val[4] = n / max<uint32_t>(1, last - t0); } } else if (!s->connected()) break; else vTaskDelay(1); }
+      free(b); end(4, n > 2000 ? 0 : NE_CUT, t.val[4]);
+    }
+    s->stop(); delete s;
+  } else { t.st[3] = NT_RUN; end(3, NE_MEM, 0); }
+  t.done = true; status[IJ_TEST] = IS_OK;
+}
+
 // Довільний запит: адресу дає програма, відповідь забирає inetBody(). Канали незалежні: програма у фоні не чекає екрана
 static String fUrl[3], fBody[3], fPost[3], fType[3];
 volatile uint32_t inetSaved = 0; static char savePath[FS_PATH] = ""; static bool (*saveGood)(const char*, size_t) = nullptr;
@@ -335,6 +361,7 @@ static void worker(void* q) {
       case IJ_RATES: jobRates(); break;
       case IJ_IPINFO: if (fetchIp()) status[IJ_IPINFO] = IS_OK; break;
       case IJ_PING: jobPing(); break;
+      case IJ_TEST: jobTest(); break;
       case IJ_APP: case IJ_WEB: case IJ_SHOP: jobFetch((InetJob)j); break;
     }
   }
@@ -359,8 +386,8 @@ void inetRequest(InetJob j) {
   uint8_t b = j;
 #if HAS_PSRAM
   // Другий робітник — для власних програм і пінгу: екран не чекає, доки вони договорять зі своїм сервером
-  static QueueHandle_t side = nullptr; if ((j == IJ_APP || j == IJ_PING) && !side) { side = xQueueCreate(4, 1); if (side && xTaskCreatePinnedToCore(worker, "inet2", 12288, side, 1, nullptr, 0) != pdPASS) { vQueueDelete(side); side = nullptr; } }
-  if ((j == IJ_APP || j == IJ_PING) && side) { xQueueSend(side, &b, 0); return; }
+  static QueueHandle_t side = nullptr; if ((j == IJ_APP || j == IJ_PING || j == IJ_TEST) && !side) { side = xQueueCreate(4, 1); if (side && xTaskCreatePinnedToCore(worker, "inet2", 12288, side, 1, nullptr, 0) != pdPASS) { vQueueDelete(side); side = nullptr; } }
+  if ((j == IJ_APP || j == IJ_PING || j == IJ_TEST) && side) { xQueueSend(side, &b, 0); return; }
 #endif
   xQueueSend(jobs, &b, 0);
 }
@@ -373,4 +400,5 @@ InetStatus inetStatus(InetJob j) {
   if (status[j] == IS_BUSY && millis() - startT[j] > 40000) setErr(j, "Timed out");   // нескінченне завантаження неможливе
   return status[j];
 }
+const char* inetDoing(InetJob j, uint32_t& ms) { ms = j < IJ_COUNT ? millis() - startT[j] : 0; return doing; }
 const char* inetError(InetJob j) { return j < IJ_COUNT ? errText[j] : ""; }

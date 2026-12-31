@@ -7,19 +7,24 @@ _SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../src/apps"
 
 def _names(file, array):
     t = open(os.path.join(_SRC, file), encoding="utf-8").read()
+    if os.environ.get("BOARD") == "wroom": t = re.sub(r"^#if (?:defined\(BOARD_ULTRA\)|HAS_PSRAM)[^\n]*\n(.*?)^#endif", "", t, flags=re.S | re.M)
     return re.findall(r'^\s*\{"([^"]+)"', re.search(re.escape(array) + r"\[\] = \{(.*?)^\};", t, re.S | re.M).group(1), re.M)
 
 
 H = [("set", "home", 1), ("wait", 400)]
 
 
+def _idx(l, name):                                # на світлій платі деяких пунктів немає — тоді перший рядок
+    return l.index(name) if name in l or os.environ.get("BOARD") != "wroom" else 0
+
+
 def other(name):
-    i = _names("launcher.cpp", "APPS").index(name)
+    i = _idx(_names("launcher.cpp", "APPS"), name)
     return H + [("key", "right"), ("key", "right"), ("key", "a"), ("wait", 300)] + [("key", "down", 120)] * i + [("key", "a"), ("wait", 500)]
 
 
 def tool(name):
-    i = _names("tools_app.cpp", "TOOLS").index(name)
+    i = _idx(_names("tools_app.cpp", "TOOLS"), name)
     return other("Tools") + [("key", "down", 120)] * i + [("key", "a"), ("wait", 700)]
 
 
@@ -31,7 +36,7 @@ def web(name, prev=None):                          # список Internet па�
 
 
 def game(i):
-    i = max(0, i - (os.environ.get("BOARD") == "wroom"))          # на WROOM немає теки Arduboy
+    if i: i = i + 1 - (os.environ.get("BOARD") == "wroom")          # 0 — Arduboy (на WROOM немає), далі тека My games, і лише потім ігри
     return H + [("key", "a"), ("wait", 300)] + [("key", "down", 150)] * i + [("key", "a"), ("wait", 1200)]
 
 
@@ -82,6 +87,7 @@ SCENARIOS = [
               + [("shot", "fight2"), ("key", "b"), ("wait", 400), ("shot", "pause"), ("key", "b"), ("wait", 300)] + [("hold", "a+right", 900), ("hold", "a+left", 900)] * 8 + [("shot", "later"), ("wait", 40000), ("shot", "over")]),
   ("snake2", game(1) + [("key", "right", 60), ("shot", "mode_slide"), ("wait", 400), ("key", "right"), ("wait", 300), ("shot", "title"), ("key", "a"), ("wait", 300), ("shot", "ready"), ("wait", 900), ("key", "down"), ("wait", 40), ("shot", "turn"), ("wait", 60), ("shot", "turn2"), ("key", "b"), ("wait", 400), ("shot", "pause"), ("key", "a"), ("wait", 3000), ("shot", "dead"), ("wait", 1800), ("shot", "over"), ("key", "b"), ("wait", 500),
               ("key", "right"), ("wait", 300), ("shot", "robot"), ("key", "a"), ("wait", 1900), ("shot", "robot_play"), ("key", "down"), ("key", "left"), ("wait", 1500), ("shot", "robot_play2"), ("wait", 24000), ("shot", "robot_over"), ("key", "b"), ("wait", 400), ("key", "right"), ("wait", 300), ("key", "a"), ("wait", 1700), ("shot", "duel"), ("key", "a", 60), ("wait", 200), ("shot", "duel2"), ("hold", "a+b", 100), ("wait", 500), ("shot", "duel_pause")]),
+  ("savers", sum([[("set", "saver", k), ("set", "ss", 1), ("wait", 6000 if k == 2 else 900), ("shot", "s%d" % k), ("wait", 1500), ("shot", "s%d_b" % k), ("wait", 3300), ("shot", "s%d_c" % k)] for k in range(2, 9)], [])),
   ("saver", [("wait", 300000), ("shot", "saver"), ("wait", 700), ("shot", "saver2"), ("wait", 5000), ("shot", "saver3"), ("key", "a", 120), ("shot", "wake"), ("wait", 600), ("shot", "awake")]),
   ("apps", other("Tools") + [("shot", "tools")] + other("Internet") + [("shot", "internet")] + other("Files") + [("shot", "files")]
            + other("Wi-Fi") + [("shot", "wifi")] + other("Bluetooth") + [("shot", "bt")] + other("Calculator") + [("shot", "calc")]
@@ -92,7 +98,7 @@ SCENARIOS = [
             + tool("TV-B-Gone") + [("shot", "tv"), ("key", "a"), ("wait", 1500), ("shot", "tv_sending"), ("key", "a"), ("wait", 300), ("shot", "tv_paused")]
             + tool("RGB LED") + [("shot", "rgb"), ("key", "right", 60), ("shot", "rgb_moving"), ("wait", 500), ("shot", "rgb_next")]
             + tool("LED strip") + [("shot", "strip"), ("key", "down"), ("key", "right"), ("key", "right"), ("wait", 300), ("shot", "strip_fx"), ("key", "up"), ("hold", "right", 2500), ("shot", "strip_long")]
-            + tool("Servo") + [("shot", "servo"), ("hold", "right", 700), ("shot", "servo_right"), ("hold", "a", 700), ("wait", 900), ("shot", "servo_auto")]
+            + tool("Servo") + [("wait", 400), ("shot", "servo_wire"), ("key", "right"), ("wait", 60), ("shot", "servo_move"), ("wait", 500), ("shot", "servo_moved"), ("key", "a"), ("wait", 500), ("shot", "servo"), ("hold", "right", 700), ("shot", "servo_right"), ("hold", "a", 700), ("wait", 900), ("shot", "servo_auto")]
             + tool("GPIO") + [("wait", 500), ("shot", "gpio_in"), ("key", "down"), ("key", "a"), ("wait", 500), ("key", "a"), ("wait", 400), ("key", "a"), ("wait", 300), ("shot", "gpio_out"), ("key", "down"), ("wait", 1200), ("shot", "gpio_pwm"), ("key", "right"), ("wait", 300), ("shot", "gpio_next")]
             + tool("Wi-Fi air") + [("shot", "air_start"), ("wait", 4000), ("shot", "air"), ("key", "left"), ("key", "left"), ("key", "left"), ("wait", 300), ("shot", "air_channel")]
             + tool("Recorder") + [("shot", "recorder")]
@@ -119,8 +125,10 @@ SCENARIOS = [
                + [("key", "b"), ("wait", 300), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "battery")]
                + [("key", "down"), ("key", "a"), ("wait", 500), ("shot", "calibrate")] + H + [("key", "right"), ("key", "a"), ("wait", 500), ("key", "up"), ("wait", 300), ("shot", "last_cat"), ("key", "a"), ("wait", 500), ("shot", "system")]
                + [("hold", "b", 400), ("wait", 0), ("shot", "hold_sheet")]),
-  ("about", other("About") + [("wait", 900), ("shot", "logo"), ("key","right"), ("wait", 1400), ("shot", "model0")] + sum([[("key","right"),("wait",700),("shot","p%d"%k)] for k in range(2,8)], [])
-            + [("wait", 2500), ("shot", "credits2"), ("wait", 3000), ("shot", "credits3"), ("key", "a")] + other("About") + [("key", "right"), ("wait", 900), ("shot", "model1"), ("wait", 1100), ("shot", "model2"), ("hold", "up", 500), ("wait", 700), ("shot", "model3"), ("key", "a"), ("wait", 200), ("shot", "model4")]),
+  ("about", other("About") + [("wait", 150), ("shot", "logo_in"), ("wait", 1500), ("shot", "logo"), ("key", "a"), ("wait", 60), ("shot", "logo_wave"), ("key", "right"), ("wait", 1000), ("shot", "model0"), ("wait", 1000), ("shot", "model1"), ("hold", "up", 400), ("wait", 700), ("shot", "model2"), ("wait", 1000), ("shot", "model3"),
+             ("key", "a", 90), ("key", "a", 90), ("wait", 60), ("shot", "dizzy"), ("key", "a", 60), ("key", "a", 60), ("key", "a", 60), ("wait", 300), ("shot", "dizzy_found"), ("key", "right"), ("wait", 500), ("shot", "author"), ("wait", 420), ("shot", "author2"), ("wait", 880), ("shot", "author3"),
+             ("key", "right"), ("wait", 700), ("shot", "inside"), ("wait", 650), ("shot", "inside_turn"), ("wait", 700), ("shot", "inside2"), ("key", "right"), ("wait", 150), ("shot", "device_in"), ("wait", 1500), ("shot", "device"), ("key", "right"), ("wait", 1200), ("shot", "net"), ("key", "right"), ("wait", 700), ("shot", "keys"),
+             ("key", "right"), ("wait", 200), ("shot", "secrets_in"), ("wait", 1000), ("shot", "secrets"), ("wait", 4000), ("shot", "secrets2"), ("key", "right"), ("wait", 5000), ("shot", "credits"), ("wait", int(os.environ.get("CREDITS", "6500"))), ("shot", "credits2"), ("wait", 500), ("shot", "end"), ("wait", 500), ("shot", "end2"), ("wait", 700), ("shot", "end3")]),
   ("ai", other("AI chat") + [("shot", "empty"), ("key", "down"), ("wait", 300), ("shot", "idea"), ("key", "a"), ("wait", 200), ("shot", "sent"), ("wait", 300), ("shot", "thinking"), ("wait", 900), ("shot", "typing"),
           ("wait", 3000), ("shot", "answer"), ("key", "a"), ("wait", 400), ("shot", "keyboard"), ("key", "up"), ("key", "up"), ("wait", 200), ("shot", "kb_suggest"), ("key", "a"), ("wait", 200), ("shot", "kb_accepted"),
           ("key", "down"), ("key", "down"), ("key", "a"), ("key", "right"), ("key", "a"), ("wait", 200), ("shot", "kb_typed"), ("key", "up"), ("key", "up"), ("key", "up"), ("wait", 200), ("shot", "kb_caret"),
@@ -139,6 +147,25 @@ SCENARIOS = [
              [("file", "/ai/groq.key", "gsk_test"), ("set", "wifi", 1), ("wait", 2200)] + tool("Modules") + [("shot", "look"), ("wait", 1000), ("shot", "list"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "wiring"), ("key", "b"), ("wait", 300), ("key", "up"), ("key", "up"), ("key", "a"), ("wait", 400), ("shot", "wiring_mic"), ("key", "b"), ("key", "b")]
              + tool("Radio air") + [("wait", 3000), ("shot", "radio"), ("key", "right"), ("wait", 1200), ("shot", "radio2"), ("key", "b")] + tool("Level") + [("wait", 900), ("shot", "level"), ("key", "a"), ("wait", 300), ("shot", "level_zero"), ("key", "b")]
              + other("Notes") + [("key", "a"), ("wait", 700), ("shot", "kb"), ("key", "up"), ("key", "up"), ("key", "up"), ("hold", "a", 700), ("wait", 300), ("key", "up"), ("wait", 300), ("shot", "text_menu"), ("key", "a"), ("wait", 1500), ("shot", "voice"), ("key", "a"), ("wait", 600), ("shot", "voice_wait"), ("wait", 1500), ("shot", "voice_done")]),
+  ("wires", [] if os.environ.get("BOARD") == "wroom" else sum([tool(t) + [("wait", 700), ("shot", n), ("key", "right"), ("wait", 400), ("shot", n + "_moved"), ("key", "down"), ("wait", 300), ("shot", n + "_next"), ("key", "b"), ("wait", 400)] for t, n in (("Level", "gyro"), ("Radio air", "radio"), ("NFC tags", "nfc"))], [])
+             + [("set", "buz", 39)] + sum([tool(t) + [("wait", 700), ("shot", n + "_snd"), ("key", "left"), ("wait", 400), ("shot", n + "_snd2"), ("key", "b"), ("wait", 400)] for t, n in (("Level", "gyro"), ("Radio air", "radio"), ("Servo", "servo"))], [])
+             + tool("Modules") + [("wait", 2500), ("shot", "list"), ("key", "up"), ("wait", 400), ("shot", "list_end"), ("key", "a"), ("wait", 600), ("shot", "disk"), ("key", "b"), ("wait", 400), ("key", "down"), ("key", "a"), ("wait", 600), ("shot", "mic"), ("key", "b"), ("key", "b")]
+             + tool("IR learn") + [("wait", 500), ("shot", "ir"), ("key", "a"), ("wait", 600), ("shot", "ir_wire"), ("key", "b"), ("wait", 300), ("key", "b")]),
+  ("limits", ([("file", "/ai/google.key", "AIza_test"), ("file", "/ai/groq.key", "gsk_test")] + [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + _ask("limit demo") + [("wait", 700), ("shot", "switch"), ("wait", 4500), ("shot", "answer"), ("wait", 600)]
+             + [("key", "right"), ("wait", 400), ("shot", "menu"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "copied"), ("wait", 1500), ("key", "right"), ("wait", 300), ("key", "down"), ("key", "down"), ("wait", 300), ("shot", "menu2"), ("key", "a"), ("wait", 700), ("shot", "ask"), ("type", "Translate"), ("wait", 5500), ("shot", "asked"), ("key", "up"), ("key", "up"), ("key", "up"), ("key", "up"), ("wait", 500), ("shot", "asked_up")]
+             + [("key", "right"), ("wait", 300), ("key", "up"), ("key", "up"), ("wait", 300), ("key", "a"), ("wait", 700), ("shot", "keys"), ("key", "down"), ("wait", 400), ("shot", "keys2")]
+             + other("Notes") + [("key", "a"), ("wait", 700), ("key", "up"), ("key", "up"), ("key", "up"), ("hold", "a", 700), ("wait", 400), ("shot", "text"), ("key", "down"), ("key", "down"), ("key", "a"), ("wait", 500), ("shot", "old"), ("key", "a"), ("wait", 500), ("shot", "pasted")]
+             + other("Terminal") + [("key", "a"), ("wait", 300), ("type", "echo hey | clip"), ("wait", 300), ("key", "a"), ("wait", 300), ("type", "clip -l"), ("wait", 400), ("shot", "term")])),
+  ("nettest", [("set", "wifi", 1), ("wait", 2200)] + web("Connection test") + [("shot", "t1"), ("wait", 900), ("shot", "t2"), ("wait", 2200), ("shot", "ok"), ("set", "neterr", -24), ("key", "a"), ("wait", 2400), ("shot", "fail"), ("key", "b"), ("wait", 300)]
+             + [("key", "up", 120)] * 9 + [("key", "a"), ("wait", 1200), ("shot", "weather_old"), ("wait", 2500), ("shot", "weather_old2"), ("key", "b"), ("wait", 300)] + web("Crypto", "Weather") + [("wait", 1500), ("shot", "err"), ("key", "right"), ("wait", 2600), ("shot", "jump"), ("key", "b"), ("set", "neterr", 0)]),
+  ("hidhost", other("Bluetooth") + [("key", "up"), ("wait", 300), ("key", "a"), ("wait", 300), ("shot", "tip1"), ("wait", 200), ("wait", 1200), ("shot", "list"), ("key", "down"), ("key", "down"), ("wait", 400), ("shot", "other"), ("key", "a"), ("wait", 1900), ("shot", "why"),
+              ("wait", 2600), ("key", "down"), ("key", "down"), ("key", "down"), ("wait", 300), ("shot", "last"), ("key", "a"), ("wait", 600), ("shot", "wire"), ("key", "a"), ("wait", 400), ("shot", "ask"), ("key", "b"), ("key", "b")]),
+  ("hidnone", [("env", "EMU_NOBLE", "1")] + other("Bluetooth") + [("key", "up"), ("wait", 300), ("key", "a"), ("wait", 1500)] + sum([[("shot", "n%d" % k), ("wait", 3500)] for k in range(4)], [])),
+  ("mygames", H + [("key", "a"), ("wait", 300)] + [("key", "down", 150)] * (os.environ.get("BOARD") != "wroom") + [("shot", "row"), ("key", "a"), ("wait", 500), ("shot", "empty"), ("key", "a"), ("wait", 500), ("shot", "offline"), ("key", "b"), ("wait", 300), ("set", "wifi", 1), ("wait", 2500), ("key", "a"), ("wait", 300), ("shot", "loading"), ("wait", 1000), ("shot", "list"),
+              ("key", "a"), ("wait", 300), ("shot", "get"), ("wait", 1000), ("shot", "got"), ("key", "a"), ("wait", 800), ("shot", "play"), ("hold", "b", 1500), ("wait", 600), ("shot", "mine"), ("hold", "a", 700), ("wait", 400), ("shot", "menu"), ("key", "up"), ("key", "up"), ("wait", 300), ("shot", "menu_end"), ("key", "a"), ("wait", 600), ("shot", "moved")]),
+  ("luagames", [("file", "/games/" + os.path.basename(f), open(f, encoding="utf-8").read()) for f in sorted(__import__("glob").glob(os.path.join(_SRC, "../../games/*.vap")))]
+              + H + [("key", "a"), ("wait", 300)] + [("key", "down", 150)] * (os.environ.get("BOARD") != "wroom") + [("key", "a"), ("wait", 700), ("shot", "list")]
+              + sum([[("key", "a"), ("wait", 700), ("shot", "g%d" % k), ("key", "a"), ("wait", 1200), ("hold", "a", 300), ("hold", "right", 400), ("shot", "g%d_play" % k), ("wait", 300), ("hold", "a", 200), ("wait", 300), ("key", "a"), ("wait", 700), ("shot", "g%d_more" % k), ("wait", 9000), ("shot", "g%d_end" % k), ("key", "b"), ("wait", 500), ("key", "down"), ("wait", 300)] for k in range(7)], [])),
   ("recorder", tool("Recorder") + [("shot", "empty"), ("key", "a"), ("wait", 1500), ("shot", "recording"), ("key", "a"), ("wait", 400), ("shot", "saved"), ("wait", 1500), ("shot", "list")]),
   ("extras", other("Notes") + [("shot", "notes_empty"), ("key", "a"), ("wait", 300), ("key", "a"), ("key", "a"), ("key", "down"), ("key", "down"), ("key", "down"),
               *[("key", "right", 80)] * 5, ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "right", 80), ("key", "a"), ("wait", 600), ("shot", "notes_list"),
@@ -173,7 +200,7 @@ SCENARIOS = [
            + other("Notes") + [("key", "a"), ("wait", 700), ("shot", "keyboard"), ("key", "b"), ("wait", 400)]
            + other("Files") + [("hold", "a", 900), ("wait", 500), ("shot", "file_menu"), ("wait", 600), ("shot", "file_menu2"), ("key", "b"), ("wait", 300)] + other("Internet") + H + [("key", "right"), ("key", "a"), ("wait", 700), ("shot", "cats")] + sum([[("key", "down", 60), ("shot", "sc%d" % k), ("wait", 60)] for k in range(4)], []) + tool("Recorder") + [("shot", "rec")]
            + game(1) + [("key", "a"), ("wait", 900), ("shot", "snake")] + game(3) + [("key", "a"), ("wait", 1400), ("shot", "space")] + game(6) + [("wait", 900), ("shot", "flappy")] + game(2) + [("key", "a"), ("wait", 900), ("shot", "pong")]
-           + tool("RGB LED") + [("shot", "rgb")] + tool("Servo") + [("shot", "servo")]),
+           + tool("RGB LED") + [("shot", "rgb")] + tool("Servo") + [("key", "a"), ("wait", 500), ("shot", "servo")]),
   ("aiwait", [] if os.environ.get("BOARD") == "wroom" else [("set", "wifi", 1), ("wait", 2200)] + other("AI chat") + _ask("wait demo") + [("wait", 1500), ("shot", "w1"), ("wait", 9000), ("shot", "w2"), ("wait", 12000), ("shot", "done")]),
   ("battery2", H + [("key", "down", 60), ("wait", 60), ("shot", "sliding"), ("wait", 900), ("shot", "open"), ("key", "a", 60), ("shot", "eco_fill"), ("wait", 900), ("shot", "eco_on"), ("key", "right"), ("wait", 900), ("shot", "p1"),
               ("key", "right"), ("wait", 900), ("shot", "p2"), ("key", "right"), ("wait", 900), ("shot", "p3"), ("key", "right"), ("wait", 900), ("shot", "p4"), ("key", "up", 60), ("wait", 60), ("shot", "closing"), ("wait", 600), ("shot", "menu"),

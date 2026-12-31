@@ -4,8 +4,36 @@
 #include "disks.h"
 
 static String text_, file_; static bool move_ = false;
-void clipSetText(const char* s) { text_ = s; }
-const char* clipText() { return text_.c_str(); }
+// Скопійований текст переживає перезапуск і нестачу пам'яті: останні KEEP штук лежать у файлі (довжина, байти; найновіший — перший)
+static const char* const CLIP = "/.clip"; static const int KEEP = HAS_PSRAM ? 8 : 4; static const size_t CLIP_MAX = HAS_PSRAM ? 6000 : 800; static bool clipLoaded = false;
+static size_t utfCut(const char* s, size_t n, size_t cap) { if (n <= cap) return n; n = cap; while (n && (s[n] & 0xC0) == 0x80) n--; return n; }
+static uint16_t recLen(File& f) { uint8_t h[2]; return f.read(h, 2) == 2 ? h[0] | h[1] << 8 : 0; }
+static bool clipLoad(int i, String& o) {
+  File f = LittleFS.open(CLIP, "r"); o = ""; if (!f) return false;
+  for (uint16_t n; (n = recLen(f)); i--) { if (i) { f.seek(f.position() + n); continue; } if (n > CLIP_MAX || !o.reserve(n)) return false; char b[129]; while (n) { int k = f.read((uint8_t*)b, min<size_t>(n, 128)); if (k <= 0) break; b[k] = 0; o += b; n -= k; } return o.length(); }
+  return false;
+}
+void clipSetText(const char* s) {
+  size_t n = strlen(s); if (!n) return; const String src(s); const char* q = src.length() == n ? src.c_str() : s;      // s може вказувати на сам буфер
+  n = utfCut(q, n, CLIP_MAX); File in = LittleFS.open(CLIP, "r"), f = LittleFS.open("/.clip.new", "w");
+  if (f) {
+    const uint8_t h[2] = {(uint8_t)n, (uint8_t)(n >> 8)}; bool ok = f.write(h, 2) == 2 && f.write((const uint8_t*)q, n) == n; int kept = 1;
+    for (uint16_t k; ok && in && kept < KEEP && (k = recLen(in)); ) {
+      const size_t from = in.position(); bool same = k == n; uint8_t b[128]; for (size_t i = 0; same && i < k;) { int z = in.read(b, min<size_t>(k - i, 128)); same = z > 0 && !memcmp(b, q + i, z); i += max(z, 0); }      // той самий текст удруге не тримаємо
+      if (!same) { in.seek(from); const uint8_t hh[2] = {(uint8_t)k, (uint8_t)(k >> 8)}; ok = f.write(hh, 2) == 2; for (size_t i = 0; ok && i < k;) { int z = in.read(b, min<size_t>(k - i, 128)); ok = z > 0 && f.write(b, z) == (size_t)z; i += max(z, 0); } kept++; } in.seek(from + k);
+    }
+    f.close(); if (in) in.close(); if (ok) { LittleFS.remove(CLIP); LittleFS.rename("/.clip.new", CLIP); } else LittleFS.remove("/.clip.new");
+  }
+  text_ = src; clipLoaded = text_.length() > 0;                // не вистачило пам'яті — прочитаємо з файлу, коли знадобиться
+}
+const char* clipText() { if (!clipLoaded) { clipLoaded = clipLoad(0, text_); } return text_.c_str(); }
+int clipCount() { File f = LittleFS.open(CLIP, "r"); int n = 0; if (f) for (uint16_t k; n < KEEP && (k = recLen(f)); n++) f.seek(f.position() + k); return n; }
+bool clipPeek(int i, char* o, size_t cap) {                    // початок запису одним рядком
+  File f = LittleFS.open(CLIP, "r"); *o = 0; if (!f) return false; uint16_t n = 0; for (; (n = recLen(f)) && i; i--) f.seek(f.position() + n); if (!n) return false;
+  size_t k = f.read((uint8_t*)o, min<size_t>(n, cap - 1)); o[k] = 0; if (n > k) { while (k && (o[k - 1] & 0xC0) == 0x80) k--; if (k) k--; o[k] = 0; } for (char* c = o; *c; c++) if ((uint8_t)*c < 32) *c = ' '; return true;
+}
+void clipPick(int i) { String s; if (clipLoad(i, s)) clipSetText(s.c_str()); }
+void clipForget() { text_ = ""; LittleFS.remove(CLIP); }
 void clipSetFile(const char* p, bool m) { file_ = p; move_ = m; }
 const char* clipFile() { return file_.c_str(); }
 bool clipFileMoves() { return move_; }

@@ -11,10 +11,12 @@
 #include "../system/ai.h"
 #include "../system/net.h"
 #include "../system/board.h"
+#include "../system/clip.h"
+#include "../system/ai_limit.h"
 
 enum Scr : uint8_t { CHAT, PICK, KEYS, CHATS, PICS };
 static Scr scr = CHAT;
-static bool typing = false, editing = false;
+static bool typing = false, editing = false, withClip = false;
 static char input[400];
 static char textBuf[120]; static int editWhat = -1;
 static float scrollY = 0, scrollTarget = 0; static bool stick = true;
@@ -261,6 +263,7 @@ static int block(const char* t, int x, int y, bool draw, int* lines, int* w1, in
 }
 // Службові повідомлення для ШІ людині показуємо коротко
 static const char* view(const AiMsg& m) {
+  if (m.me) if (const char* c = strstr(m.text, "\n[copied text]\n")) { static char b[440]; const int k = min((int)(c - m.text), 400); snprintf(b, sizeof b, "%.*s\n+ copied, %u b", k, m.text, (unsigned)strlen(c + 15)); return b; }
   if (!m.tool) return m.text;
   if (!strncmp(m.text, "The console tested it", 21)) return "Test passed. Now checking how it looks.";
   if (!strncmp(m.text, "There was no code", 17)) return "No code came. Asking again.";
@@ -340,14 +343,14 @@ static void drawIdeas() {
 }
 
 // ── Кадр розмови ─────────────────────────────────────────────────────────────
-static int contentH = 0, answerTop = 0;
+static int contentH = 0, answerTop = 0, readMsg = -1;       // readMsg — відповідь, яку зараз читають: її й копіює меню
 static void drawChat() {
   const AiBot& bot = aiBot(vs.aiBot);
   uint32_t now = millis();
   bool busy = aiState() == AI_BUSY;
   if (!aiCount() && !busy) { drawIdeas(); return; }
   u8g2.setClipWindow(0, 12, 128, 64);
-  int y0 = 14 - (int)roundf(scrollY), y = y0, n = aiCount();
+  int y0 = 14 - (int)roundf(scrollY), y = y0, n = aiCount(); readMsg = -1;
   for (int i = 0; i < n; i++) {
     AiMsg m = aiMsg(i);
     bool typingNow = reveal && !busy && i == n - 1 && !m.me;
@@ -355,6 +358,7 @@ static void drawChat() {
     if (typingNow) { txt = typed(m.text); if (shownN >= strlen(m.text)) reveal = false; int l, w1; h = block(txt, 0, 0, false, &l, &w1) + 4; w = l == 1 ? min(BW, w1 + 9) : BW; }
     else { const MInfo& mf = msgInfo(i, m); h = mf.h + 4; w = mf.lines == 1 ? min((int)BW, mf.w1 + 9) : BW; }
     if (!m.me) answerTop = y - y0;
+    if (!m.me && !m.tool && (readMsg < 0 || y < 44)) readMsg = i;
     if (y + h > 12 && y < 64) {
       float a = easeOutCubic(min(1.0f, (now - m.t) / 260.0f));       // нове виїжджає збоку
       int x = m.me ? 125 - w : 1;
@@ -369,6 +373,9 @@ static void drawChat() {
       }
     }
     y += h + 4;
+    if (i == n - 1 && !m.me && !m.tool && !busy && !typingNow) {      // хто відповів і скільки ще можна питати
+      char lt[40], c[64]; if (aiLimText(m.bot, lt, sizeof lt)) { snprintf(c, sizeof c, "%s: %s", aiBot(m.bot).name, lt); u8g2.setFont(u8g2_font_4x6_tf); if (y + 3 > 17 && y < 64) uiTextFit(4, y + 3, c, 120); y += 8; }
+    }
   }
   if (busy) {
     const char* txt = typed(liveView(aiLive()));
@@ -380,9 +387,9 @@ static void drawChat() {
     } else {                                              // думає: логотип «дихає», крапки біжать хвилею
       if (y < 64) {
         const int w = aiWaitLeft(); u8g2.drawRFrame(1, y, w ? 118 : 50, 20, 6);
-        u8g2.drawXBM(6, y + 2 + (int)roundf(sinf(now / 260.0f)), 16, 16, bot.logo);
+        u8g2.drawXBM(6, y + 2 + (int)roundf(sinf(now / 260.0f)), 16, 16, aiBot(aiWho()).logo);
         if (w) {                                            // безкоштовний сервіс просить паузу: кажемо, чого чекаємо і скільки
-          char b[28]; snprintf(b, sizeof b, "Free AI: wait %d s", w); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(25, y + 9, b);
+          char b[28]; snprintf(b, sizeof b, "%s: %d s", aiBot(aiWho()).prov == AP_FREE ? "Free AI, wait" : aiBot(aiWho()).name, w); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(25, y + 9, b);
           u8g2.drawFrame(25, y + 12, 88, 4); u8g2.drawBox(25, y + 12, max(1, 88 * (aiWaitAll() - w) / max(1, aiWaitAll())), 4);
         }
         else for (int k = 0; k < 3; k++) u8g2.drawDisc(30 + k * 7, y + 10 - (int)roundf(max(0.0f, sinf(now / 170.0f - k * 0.9f)) * 3), 1);
@@ -434,7 +441,7 @@ static void drawPick() {
   u8g2.setMaxClipWindow();
   u8g2.setFont(u8g2_font_4x6_tf);
   bool ok = aiHasKey(b.prov); char s[40];
-  if (ok) strlcpy(s, aiNeedsKey(b.prov) ? "key saved, ready" : b.by, sizeof s); else snprintf(s, sizeof s, aiPaid(b.prov) ? "needs a paid %s key" : "needs a free %s key", aiProvName(b.prov));
+  char lm[40]; if (ok && pickIdx && aiLimText(pickIdx, lm, sizeof lm)) strlcpy(s, lm, sizeof s); else if (ok) strlcpy(s, aiNeedsKey(b.prov) ? "key saved, ready" : b.by, sizeof s); else snprintf(s, sizeof s, aiPaid(b.prov) ? "needs a paid %s key" : "needs a free %s key", aiProvName(b.prov));
   uiCenterStr(63, s);
 }
 
@@ -459,15 +466,15 @@ static void runPick() {
 // ═══════════════════════════ Ключі й налаштування ═══════════════════════════
 #define NK 7
 static const AiProv KEY_P[NK] = {AP_GROQ, AP_GOOGLE, AP_MISTRAL, AP_POLL, AP_OPENROUTER, AP_CLAUDE, AP_OPENAI};
-static const char* const KEY_FOR[NK] = {"GPT-OSS, Qwen, voice: free", "Gemini: free", "Mistral: free", "DeepSeek: paid", "GLM: free, 50 a day", "Claude: paid, writes best code", "ChatGPT: paid, real GPT"};
+static const char* const KEY_FOR[NK] = {"GPT-OSS, Qwen, voice: free", "Gemini: free", "Mistral: free", "DeepSeek: paid", "GLM: free", "Claude: paid, writes best code", "ChatGPT: paid, real GPT"};
+static int botOf(AiProv p) { for (int i = 0; i < aiBotCount(); i++) if (aiBot(i).prov == p && aiBot(i).model[0]) return i; return 0; }
 static void keysItem(int i, int y, bool, void*) {
   const char* name; const char* v; char b[24];
   if (i < NK) {
     name = aiProvName(KEY_P[i]);
-    if (aiHasKey(KEY_P[i])) v = "saved"; else v = "add key";
+    if (aiHasKey(KEY_P[i])) { aiLimShort(botOf(KEY_P[i]), b, sizeof b); v = b; } else v = "add key";
   } else if (i == NK) { name = "Service"; v = aiProvName((AiProv)vs.aiProvider); }
   else { name = "Model"; v = vs.aiModel[0] ? vs.aiModel : "not set"; }
-  (void)b;
   int right = uiRowValue(y, 12, v, 119) - 4;
   uiRowName(y, 12, name, right);
 }
@@ -513,12 +520,12 @@ static void runKeys() {
   else if (a) { strlcpy(textBuf, vs.aiModel, sizeof textBuf); editWhat = NK + 1; kbOpen("Model id", textBuf, sizeof vs.aiModel); editing = true; return; }
   if (keyPressed(BTN_B)) { go(PICK, -1); return; }
   u8g2.clearBuffer();
-  uiHeader("AI keys");
+  uiHeader("Keys and limits");
   uiListDraw(keysL, keysItem);
   // внизу — для кого ключ і де його взяти
   u8g2.drawHLine(0, 50, 128);
   u8g2.setFont(u8g2_font_4x6_tf);
-  if (i < NK) { uiCenterStr(57, KEY_FOR[i]); uiCenterStr(63, aiProvKeyHint(KEY_P[i])); }
+  if (i < NK) { char t[48]; uiCenterStr(57, KEY_FOR[i]); uiCenterStr(63, aiHasKey(KEY_P[i]) && aiLimText(botOf(KEY_P[i]), t, sizeof t) ? t : aiProvKeyHint(KEY_P[i])); }
   else { uiCenterStr(57, "for the Custom assistant"); uiCenterStr(63, i == NK ? "< > change" : "A: type the model id"); }
   u8g2.sendBuffer();
 }
@@ -595,10 +602,12 @@ static void runPics() {
 // ═══════════════════════════ Меню розмови ═══════════════════════════════════
 static bool runMenu() {                                   // true — екран змінився, кадр уже не потрібен
   static const char* const LEN[3] = {"Short", "Medium", "Long"};
-  enum { M_WRITE, M_PIC, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_AGENT, M_KEYS, M_CLEAR, M_N };
-  UiMenuItem it[M_N] = {{"Write", ""}, {"Picture", aiAttached()[0] ? "added" : ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Can act", HAS_PSRAM ? (vs.aiAgent ? "yes" : "no") : "Ultra"}, {"AI keys", ""}, {"Clear chat", ""}};
+  enum { M_WRITE, M_COPY, M_ABOUT, M_PIC, M_NEW, M_CHATS, M_BOT, M_RETRY, M_LEN, M_AGENT, M_KEYS, M_CLEAR, M_N };
+  UiMenuItem it[M_N] = {{"Write", ""}, {"Copy answer", ""}, {"Ask on copied", ""}, {"Picture", aiAttached()[0] ? "added" : ""}, {"New chat", ""}, {"Chats", ""}, {"Bot", aiBot(vs.aiBot).name}, {"Ask again", ""}, {"Answers", LEN[vs.aiStyle % 3]}, {"Can act", HAS_PSRAM ? (vs.aiAgent ? "yes" : "no") : "Ultra"}, {"Keys, limits", ""}, {"Clear chat", ""}};
   switch (uiMenuRun(it, M_N)) {
     case M_WRITE: uiMenuClose(); input[0] = 0; kbOpen("Message", input, sizeof input, KB_SMART); typing = true; return true;
+    case M_COPY: { uiMenuClose(); int k = readMsg; if (k < 0 || k >= aiCount() || aiMsg(k).me) for (k = aiCount() - 1; k >= 0 && (aiMsg(k).me || aiMsg(k).tool); k--) {} if (k < 0) { uiToast("No answer yet"); audioEvent(SND_ERROR); break; } clipSetText(aiMsg(k).text); uiToast("Answer copied", ICON_CHECK, 1200); audioEvent(SND_SHUTTER); break; }
+    case M_ABOUT: if (!clipText()[0]) { audioEvent(SND_ERROR); uiToast("Nothing is copied yet"); break; } uiMenuClose(); input[0] = 0; kbOpen("What to do with it?", input, sizeof input, KB_SMART); typing = withClip = true; return true;
     case M_PIC: uiMenuClose(); if (!HAS_PSRAM) { uiToast("Only on Ultra"); break; } picsScan(); go(PICS, 1); return true;
     case M_NEW: {
       uiMenuClose(); int k = -1;
@@ -719,8 +728,9 @@ void appAiRun() {
   if (scr == PICS) { runPics(); return; }
   if (typing) {
     KbResult r = kbRun();
-    if (r == KB_DONE && (input[0] || aiAttached()[0])) send(input); else if (r == KB_CANCEL) aiAttach(nullptr);
-    if (r != KB_RUNNING) { typing = false; u8g2.startTransition(-1); }
+    if (r == KB_DONE && withClip) { String q(input[0] ? input : "?"); q += "\n[copied text]\n"; q += clipText(); send(q.c_str()); }
+    else if (r == KB_DONE && (input[0] || aiAttached()[0])) send(input); else if (r == KB_CANCEL) aiAttach(nullptr);
+    if (r != KB_RUNNING) { typing = withClip = false; u8g2.startTransition(-1); }
     return;
   }
   AiState st = aiState();

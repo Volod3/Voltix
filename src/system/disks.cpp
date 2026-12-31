@@ -3,6 +3,7 @@
 #include "board.h"
 #include "disks.h"
 #include "clip.h"
+#include "modpins.h"
 
 #if HAS_PSRAM
 static bool intOn = false; static volatile ExpDisk ex = EXP_NONE; static char what[24] = "";
@@ -13,7 +14,6 @@ extern std::string simFsRoot;
 void disksBegin() { LittleFS.mkdir("/int"); intOn = true; if (getenv("EMU_SD")) { LittleFS.mkdir("/sd"); ex = EXP_OK; strcpy(what, "SD card 7.4 GB"); } }
 static void sizes(bool sd, uint32_t& t, uint32_t& u) { t = sd ? 7761920 : 896; u = sd ? 1203400 : 24; }
 void expDiskProbe() {} ExpDisk expDiskState() { return ex; } bool expDiskFormat() { return false; } void expPinTaken(uint8_t) {}
-const char* expDiskWires() { return "SCK 1, MISO 3, MOSI 4, CS 5"; }
 #else
 #include <esp_littlefs.h>
 #include <esp_partition.h>
@@ -22,7 +22,6 @@ const char* expDiskWires() { return "SCK 1, MISO 3, MOSI 4, CS 5"; }
 #include <driver/gpio.h>
 #include <soc/gpio_struct.h>
 #include "spidisk.h"
-extern uint8_t buzPin;
 static const char* const INT_AT = "/littlefs/int"; static const char* const SD_AT = "/littlefs/sd"; static const char* const INT_LABEL = "spiffs";
 
 // ── Внутрішній диск ──────────────────────────────────────────────────────────
@@ -51,13 +50,9 @@ static uint8_t IRAM_ATTR bitIo(uint8_t v) {
   for (int i = 0; i < 8; i++, v <<= 1) { *(v & 0x80 ? lMosi.set : lMosi.clr) = lMosi.m; if (s) delayMicroseconds(3); *lSck.set = lSck.m; if (s) delayMicroseconds(3); r = r << 1 | !!(*lMiso.in & lMiso.m); *lSck.clr = lSck.m; }
   return r;
 }
-static bool pickPins() {                                        // чотири піни EXP по порядку, крім тих, де звук
-  static const uint8_t E[5] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5}; int n = 0;
-  for (uint8_t p : E) if (n < 4 && !(audioOutput() != AUDIO_OUT_AUX && p == buzPin) && !(audioOutput() != AUDIO_OUT_BUZZER && p == vs.auxPin)) pins[n++] = p;
-  return n == 4;
+static bool pickPins() {                                        // звичайні чи вибрані людиною контакти, крім тих, де звук (modpins.h)
+  if (!modReady(MG_DISK)) return false; static const ModPin P[4] = {MP_DSCK, MP_DMISO, MP_DMOSI, MP_DCS}; for (int i = 0; i < 4; i++) pins[i] = modGpio(P[i]); return true;
 }
-static const char* expNo(uint8_t p) { return p == PIN_EXP1 ? "1" : p == PIN_EXP2 ? "2" : p == PIN_EXP3 ? "3" : p == PIN_EXP4 ? "4" : "5"; }
-const char* expDiskWires() { static char b[40]; if (ex != EXP_OK && !pickPins()) return "free one sound pin"; snprintf(b, sizeof b, "SCK %s, MISO %s, MOSI %s, CS %s", expNo(pins[0]), expNo(pins[1]), expNo(pins[2]), expNo(pins[3])); return b; }
 static void pinsOn() {
   lSck = line(pins[0]); lMiso = line(pins[1]); lMosi = line(pins[2]); lCs = line(pins[3]);
   for (int i : {0, 2, 3}) { digitalWrite(pins[i], i == 3); pinMode(pins[i], OUTPUT); digitalWrite(pins[i], i == 3); gpio_set_drive_capability((gpio_num_t)pins[i], GPIO_DRIVE_CAP_0); }      // знайомимось слабким струмом: там може бути зовсім не диск
@@ -83,8 +78,10 @@ static void fsDown() {
   if (drv != 0xFF) { ff_diskio_unregister(drv); drv = 0xFF; } sd.kind = SpiDisk::NONE;
 }
 static void remember(bool on) { if (vs.expDisk != on) { vs.expDisk = on; settingsSave(); } }
-static volatile bool working = false;
+static volatile bool working = false, freeOk = false; static volatile uint32_t freeK = 0; static ExpDisk before = EXP_NONE;
+static bool countFree() { DWORD n = 0; FATFS* f = nullptr; const char d[3] = {(char)('0' + drv), ':', 0}; if (f_getfree(d, &n, &f) != FR_OK) return false; freeK = (uint32_t)((uint64_t)n * f->csize * sd.secSize >> 10); return true; }
 static void probeTask(void*) {
+  freeOk = false;
   if (!pickPins()) ex = EXP_PINS;
   else {
     slow = true; gone = false; pinsOn();
@@ -96,13 +93,15 @@ static void probeTask(void*) {
       ex = fsUp() ? EXP_OK : EXP_BLANK; remember(true);
     }
   }
-  fsInvalidate(); working = false; vTaskDelete(nullptr);
+  if (ex != before) fsInvalidate();                            // нічого не змінилось — не змушуємо всіх перечитувати теки
+  if (ex == EXP_OK) freeOk = countFree();                      // на великій карті перший підрахунок — секунди, тому тут, а не в екрані
+  working = false; vTaskDelete(nullptr);
 }
 void expDiskProbe() {
   if (working || boardDiskState() != DISK_OK) return;
   if (ex == EXP_OK || ex == EXP_BLANK) { if (!gone && sd.alive()) return; fsDown(); pinsOff(); ex = EXP_NONE; fsInvalidate(); }      // витягли — двері зачиняються
   if (audioLentAny()) { ex = EXP_PINS; return; }
-  working = true; ex = EXP_BUSY; if (xTaskCreatePinnedToCore(probeTask, "expdisk", 6144, nullptr, 1, nullptr, 0) != pdPASS) { working = false; ex = EXP_NONE; }
+  before = ex; working = true; ex = EXP_BUSY; if (xTaskCreatePinnedToCore(probeTask, "expdisk", 6144, nullptr, 1, nullptr, 0) != pdPASS) { working = false; ex = EXP_NONE; }
 }
 ExpDisk expDiskState() { return ex; }
 bool expDiskFormat() {
@@ -111,6 +110,7 @@ bool expDiskFormat() {
   const bool ok = r == FR_OK && fsUp(); ex = ok ? EXP_OK : EXP_BLANK; fsInvalidate(); return ok;
 }
 void expPinTaken(uint8_t pin) {
+  if (working && ex == EXP_OK) gone = true;                     // саме рахує вільне місце — нехай кидає
   for (int i = 0; i < 100 && working; i++) delay(20);
   if (ex != EXP_OK && ex != EXP_BLANK) return; bool mine = pin == 255; for (uint8_t p : pins) mine |= p == pin; if (!mine) return;
   fsDown(); pinsOff(); ex = EXP_NONE; fsInvalidate(); uiToast("EXP disk is off now", ICON_FOLDER, 1600);
@@ -118,8 +118,8 @@ void expPinTaken(uint8_t pin) {
 static void sizes(bool isSd, uint32_t& t, uint32_t& u) {
   t = u = 0;
   if (!isSd) { size_t a = 0, b = 0; esp_littlefs_info(INT_LABEL, &a, &b); t = a / 1024; u = b / 1024; return; }
-  t = (uint32_t)((uint64_t)sd.sectors * sd.secSize >> 10); static uint32_t freeK = 0, gen = 0; if (gen != fsGen) { gen = fsGen; DWORD n = 0; FATFS* f = nullptr; char d[3] = {(char)('0' + drv), ':', 0}; if (f_getfree(d, &n, &f) == FR_OK) freeK = (uint32_t)((uint64_t)n * f->csize * sd.secSize >> 10); }
-  u = t > freeK ? t - freeK : 0;
+  t = (uint32_t)((uint64_t)sd.sectors * sd.secSize >> 10); static uint32_t gen = 0; if (freeOk && gen != fsGen) { gen = fsGen; countFree(); }      // далі FatFs сам веде лік, тож це миттєво
+  u = !freeOk ? DISK_COUNTING : t > freeK ? t - freeK : 0;
 }
 #endif
 
@@ -136,7 +136,7 @@ int disksList(DiskInfo* d, int max) {
 static int diskOf(const char* p) { return !HAS_PSRAM ? 0 : !strncmp(p, "/int", 4) && (!p[4] || p[4] == '/') ? 1 : !strncmp(p, "/sd", 3) && (!p[3] || p[3] == '/') ? 2 : 0; }
 uint32_t diskFreeFor(const char* path) {
 #if HAS_PSRAM
-  const int k = diskOf(path); if (k) { DiskInfo d[3]; int n = disksList(d, 3); for (int i = 0; i < n; i++) if (diskOf(d[i].path) == k) return min(4000000u, (unsigned)(d[i].totalK > d[i].usedK ? d[i].totalK - d[i].usedK : 0)) * 1024; return 0; }
+  const int k = diskOf(path); if (k) { DiskInfo d[3]; int n = disksList(d, 3); for (int i = 0; i < n; i++) if (diskOf(d[i].path) == k) return min(4000000u, (unsigned)(d[i].usedK == DISK_COUNTING ? d[i].totalK : d[i].totalK > d[i].usedK ? d[i].totalK - d[i].usedK : 0)) * 1024; return 0; }
 #endif
   return fsFreeCached();
 }

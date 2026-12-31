@@ -109,6 +109,12 @@ static void walk(const String& p, int depth, const char* want, bool tree) {
 }
 static void cTree() { String p = path(arg(0)); if (denied(p, false)) return; putf("%s\n", p.c_str()); walk(p, 0, nullptr, true); }
 static void cFind() { const char *a = arg(0), *b = arg(1); if (a && strcmp(a, ".") && *a != '/') { b = a; a = "."; } String w = b ? b : ""; w.replace("*", ""); String p = path(a); if (!denied(p, false)) walk(p, 0, w.length() ? w.c_str() : nullptr, false); }
+static void cClip() {                                     // clip — показати, clip текст або … | clip — скопіювати, clip -l — попередні
+  if (flag('l')) { char b[60]; for (int i = 0, n = clipCount(); i < n; i++) { clipPeek(i, b, sizeof b); putf("%d %s\n", i + 1, b); } return; }
+  if (ac > 1) { clipSetText(rest(1).c_str()); put("copied\n"); return; }
+  String t; if (in) lines(nullptr, [&](const char* s) { t += s; t += '\n'; return t.length() < 6000; }); t.trim(); if (t.length()) { clipSetText(t.c_str()); put("copied\n"); return; }
+  if (clipText()[0]) { put(clipText()); put("\n"); } else put("clip: empty\n");
+}
 static void cEcho() { bool n = ac > 1 && !strcmp(av[1], "-n"); put(rest(n ? 2 : 1).c_str()); if (!n) put("\n"); }
 static void cTouch() { if (!needArg(1)) return; String p = path(arg(0)); if (denied(p, true)) return; File f = LittleFS.open(p.c_str(), "a"); if (!f) put("touch: cannot create\n"); f.close(); fsInvalidate(); }
 static void cMkdir() { if (!needArg(1)) return; String p = path(arg(0)); if (denied(p, true)) return; for (int i = p.indexOf('/', 1); i > 0; i = p.indexOf('/', i + 1)) if (!LittleFS.exists(p.substring(0, i).c_str())) LittleFS.mkdir(p.substring(0, i).c_str());      // як mkdir -p
@@ -138,7 +144,7 @@ static void cCp() { cpmv(false); } static void cMv() { cpmv(true); }
 
 // ── Система ─────────────────────────────────────────────────────────────────
 #if HAS_PSRAM
-static void cDf() { DiskInfo d[3]; int n = disksList(d, 3); put("Disk            Size  Used  At\n"); for (int i = 0; i < n; i++) { char t[12], u[12]; const auto K = [](char* b, uint32_t k) { if (k < 10240) snprintf(b, 12, "%uK", (unsigned)k); else if (k < 10485760) snprintf(b, 12, "%uM", (unsigned)(k / 1024)); else snprintf(b, 12, "%.1fG", k / 1048576.0f); }; K(t, d[i].totalK); K(u, d[i].usedK); putf("%-14s %5s %5s  %s\n", d[i].name, t, u, d[i].path); } if (expDiskState() != EXP_OK) { expDiskProbe(); putf("EXP disk: %s\n", expDiskState() == EXP_BLANK ? "not formatted" : expDiskState() == EXP_PINS ? "pins are busy" : "none"); } }
+static void cDf() { DiskInfo d[3]; int n = disksList(d, 3); put("Disk            Size  Used  At\n"); for (int i = 0; i < n; i++) { char t[12], u[12]; const auto K = [](char* b, uint32_t k) { if (k < 10240) snprintf(b, 12, "%uK", (unsigned)k); else if (k < 10485760) snprintf(b, 12, "%uM", (unsigned)(k / 1024)); else snprintf(b, 12, "%.1fG", k / 1048576.0f); }; K(t, d[i].totalK); if (d[i].usedK == DISK_COUNTING) strcpy(u, "..."); else K(u, d[i].usedK); putf("%-14s %5s %5s  %s\n", d[i].name, t, u, d[i].path); } if (expDiskState() != EXP_OK) { expDiskProbe(); putf("EXP disk: %s\n", expDiskState() == EXP_BLANK ? "not formatted" : expDiskState() == EXP_PINS ? "pins are busy" : "none"); } }
 #else
 static void cDf() { uint32_t t = fsTotalCached() / 1024, u = fsUsedCached() / 1024; putf("Disk   %s\nSize   %uK\nUsed   %uK (%u%%)\nFree   %uK\n", boardDiskName(), (unsigned)t, (unsigned)u, (unsigned)(t ? u * 100 / t : 0), (unsigned)(t - u)); }
 #endif
@@ -233,8 +239,9 @@ static void cPing() {
 }
 static void cOpen() {
   if (!needArg(1)) return; String w = rest(1);
-  extern void luaAppOpen(const char*); { String p = path(w.c_str()); if (w.endsWith(".vap") && p.startsWith("/apps/") && LittleFS.exists(p.c_str())) { luaAppOpen(p.c_str()); return; } }
+  extern void luaAppOpen(const char*); { String p = path(w.c_str()); if (w.endsWith(".vap") && (p.startsWith("/apps/") || p.startsWith("/games/")) && LittleFS.exists(p.c_str())) { luaAppOpen(p.c_str()); return; } }
   String q = String("/apps/") + w; if (!w.endsWith(".vap")) q += ".vap"; if (LittleFS.exists(q.c_str())) { luaAppOpen(q.c_str()); return; }      // власна програма за назвою файлу
+  q.replace("/apps/", "/games/"); if (LittleFS.exists(q.c_str())) { luaAppOpen(q.c_str()); return; }
   for (int i = 0; i < MODE_COUNT; i++) if (i != MODE_JAMMER && !strcasecmp(modeName(i), w.c_str())) { navGo((GameMode)i); return; }
   extern void filesOpen(const char*); String p = path(w.c_str());                      // картинка, мелодія, текст, тека
   if (LittleFS.exists(p.c_str())) { if (denied(p, false)) return; if (p.endsWith(".ir")) { put("open: use Files to send IR\n"); return; } filesOpen(p.c_str()); return; }
@@ -295,7 +302,7 @@ static const Cmd CMDS[] = {
   {"help", cHelp, "this list; help <cmd>", true}, {"ls", cLs, "list files: ls -l -a", true}, {"cd", cCd, "change folder", true}, {"pwd", cPwd, "where am I", true}, {"cat", cCat, "show a file", true},
   {"head", cHead, "first lines: head -5 f", true}, {"tail", cTail, "last lines", true}, {"grep", cGrep, "find text: -i -v -n", true}, {"wc", cWc, "count lines, words", true}, {"find", cFind, "find files: find / vap", true}, {"tree", cTree, "folder tree", true},
   {"echo", cEcho, "print; echo hi > file", true}, {"touch", cTouch, "create a file", false}, {"mkdir", cMkdir, "create a folder", false}, {"rm", cRm, "delete: rm -r folder", false}, {"cp", cCp, "copy", false}, {"mv", cMv, "move, rename", false},
-  {"df", cDf, "disk space", true}, {"du", cDu, "folder size", true}, {"free", cFree, "memory", true}, {"ps", cPs, "tasks", true}, {"uptime", cUptime, "time, battery, mA", true}, {"uname", cUname, "system: uname -a", true}, {"whoami", cWho, "who am I", true}, {"id", cId, "user and groups", true}, {"date", cDate, "date and time", true},
+  {"df", cDf, "disk space", true}, {"clip", cClip, "copied text: clip, clip TEXT, clip -l", true}, {"du", cDu, "folder size", true}, {"free", cFree, "memory", true}, {"ps", cPs, "tasks", true}, {"uptime", cUptime, "time, battery, mA", true}, {"uname", cUname, "system: uname -a", true}, {"whoami", cWho, "who am I", true}, {"id", cId, "user and groups", true}, {"date", cDate, "date and time", true},
 #if HAS_INA226
   {"sensors", cSensors, "volts, mA, chip temp", true},
 #endif

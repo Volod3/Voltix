@@ -2,6 +2,7 @@
 #include "../voltix.h"
 #include "expmod.h"
 #include "nfc.h"
+#include "modpins.h"
 #include <Wire.h>
 void audioReclaimPins(); void audioPinsHold(bool on);
 
@@ -24,7 +25,7 @@ int radioRssi(uint32_t hz) { float k = (hz % 100000000) / 1e6f; return -98 + (in
 enum : uint8_t { BUS_NO, BUS_SCREEN, BUS_EXP };
 static uint8_t bus = BUS_NO, addr = 0x68;
 #if defined(BOARD_ULTRA)
-static const uint8_t SDA_P = PIN_EXP4, SCL_P = PIN_EXP5;
+static uint8_t SDA_P = PIN_EXP4, SCL_P = PIN_EXP5;                     // справжні номери дає modpins.h
 static inline void t2() { delayMicroseconds(2); }
 static inline void lo(uint8_t p) { digitalWrite(p, LOW); }
 static inline void hi(uint8_t p) { digitalWrite(p, HIGH); }           // відкритий колектор: HIGH лише відпускає лінію
@@ -39,6 +40,16 @@ static uint8_t i2cGet(bool more) {
   uint8_t v = 0; hi(SDA_P);
   for (int i = 0; i < 8; i++) { t2(); sclUp(); v = v << 1 | digitalRead(SDA_P); lo(SCL_P); }
   more ? lo(SDA_P) : hi(SDA_P); t2(); sclUp(); lo(SCL_P); hi(SDA_P); return v;
+}
+#endif
+#if defined(BOARD_ULTRA)
+// Узяти два контакти під I2C. Лінії, які щось тягне до нуля (буззер, замикання), — не I2C: віддаємо назад і не чіпаємо
+static void busOff() { for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); } }
+static bool busOn() {
+  if (!modReady(MG_GYRO)) return false; SDA_P = modGpio(MP_SDA); SCL_P = modGpio(MP_SCL);
+  for (uint8_t p : {SDA_P, SCL_P}) { audioLend(p, true); pinMode(p, INPUT_PULLUP); } delayMicroseconds(60);
+  if (!digitalRead(SDA_P) || !digitalRead(SCL_P)) { busOff(); return false; }
+  for (uint8_t p : {SDA_P, SCL_P}) { digitalWrite(p, HIGH); pinMode(p, OUTPUT_OPEN_DRAIN | INPUT | PULLUP); } return true;
 }
 #endif
 static bool regRead(uint8_t r, uint8_t* b, int n) {
@@ -62,18 +73,20 @@ static bool regWrite(uint8_t r, uint8_t v) {
 #endif
   return false;
 }
+// Датчик має назвати свій номер і запам'ятати записане. Самої лише відповіді на адресу мало: її дає будь-що, що тягне лінію
 static bool probe() {
-  for (uint8_t a : {0x68, 0x69}) { addr = a; if (regWrite(0x6B, 0)) { regWrite(0x1B, 0x08); regWrite(0x1C, 0); regWrite(0x1A, 3); return true; } }   // ±500°/с, ±2g, фільтр 44 Гц
+  for (uint8_t a : {0x68, 0x69}) {
+    addr = a; uint8_t id = 0, v = 0; if (!regWrite(0x6B, 0) || !regRead(0x75, &id, 1) || !id || id == 0xFF) continue;
+    bool real = true; for (uint8_t t : {0x10, 0x08}) real = real && regWrite(0x1B, t) && regRead(0x1B, &v, 1) && v == t;      // лишається ±500°/с
+    if (real) { regWrite(0x1C, 0); regWrite(0x1A, 3); return true; }                                                              // ±2g, фільтр 44 Гц
+  }
   return false;
 }
 bool imuBegin() {
   if (bus != BUS_NO) return true;
   bus = BUS_SCREEN; if (probe()) return true;
 #if defined(BOARD_ULTRA)
-  bus = BUS_EXP; for (uint8_t p : {SDA_P, SCL_P}) audioLend(p, true);
-  for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT_PULLUP); digitalWrite(p, HIGH); pinMode(p, OUTPUT_OPEN_DRAIN | INPUT | PULLUP); }
-  if (probe()) return true;
-  for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); }
+  if (busOn()) { bus = BUS_EXP; if (probe()) return true; busOff(); }
 #endif
   bus = BUS_NO; return false;
 }
@@ -81,7 +94,7 @@ void imuEnd() {
   if (bus == BUS_NO) return;
   regWrite(0x6B, 0x40);                                                // датчик теж засинає
 #if defined(BOARD_ULTRA)
-  if (bus == BUS_EXP) for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); }
+  if (bus == BUS_EXP) busOff();
 #endif
   bus = BUS_NO;
 }
@@ -94,7 +107,7 @@ bool imuRead(ImuData& d) {
 
 // ── Радіоприймачі ────────────────────────────────────────────────────────────
 #if defined(BOARD_ULTRA)
-static const uint8_t P_SCK = PIN_EXP1, P_CE = PIN_EXP2, P_MISO = PIN_EXP3, P_MOSI = PIN_EXP4, P_CSN = PIN_EXP5;
+static uint8_t P_SCK = PIN_EXP1, P_CE = PIN_EXP2, P_MISO = PIN_EXP3, P_MOSI = PIN_EXP4, P_CSN = PIN_EXP5;      // справжні номери дає modpins.h
 static RadioKind kind = RADIO_NONE;
 static uint8_t spiX(uint8_t v) {
   uint8_t r = 0;
@@ -120,7 +133,8 @@ static bool ccInit() {
   return true;
 }
 RadioKind radioBegin() {
-  audioPinsHold(true);                                                 // звук на EXP2 мовчить, доки там радіо
+  P_SCK = modGpio(MP_RSCK); P_CE = modGpio(MP_RCE); P_MISO = modGpio(MP_RMISO); P_MOSI = modGpio(MP_RMOSI); P_CSN = modGpio(MP_RCSN);
+  audioPinsHold(true);                                                 // звук мовчить, доки радіо займає і його контакт
   pinMode(P_SCK, OUTPUT); digitalWrite(P_SCK, LOW); pinMode(P_MOSI, OUTPUT); pinMode(P_CSN, OUTPUT); digitalWrite(P_CSN, HIGH);
   pinMode(P_CE, OUTPUT); digitalWrite(P_CE, LOW); pinMode(P_MISO, INPUT_PULLUP);
   if (nrfInit() || ccInit()) return kind;
@@ -186,14 +200,14 @@ static int pnCmd(const uint8_t* c, uint8_t n, uint8_t* b, int cap, uint32_t ms =
 static bool gotTag(const uint8_t* b, int n, bool& type2) { if (n < 6 || !b[0]) return false; type2 = b[4] == 0x00; return true; }   // SAK 0 — мітка без паролів
 bool nfcBegin() {
   if (bus != BUS_NO) return false;                          // ті самі піни зайняв гіроскоп
-  for (uint8_t p : {SDA_P, SCL_P}) { audioLend(p, true); pinMode(p, INPUT_PULLUP); digitalWrite(p, HIGH); pinMode(p, OUTPUT_OPEN_DRAIN | INPUT | PULLUP); }
+  if (!busOn()) return nfcOn = false;
   uint8_t b[8]; const uint8_t ver[] = {0x02}, sam[] = {0x14, 1, 0x14, 1}, retry[] = {0x32, 5, 0xFF, 1, 2}; bool ok = false;
   for (int i = 0; i < 3 && !ok; i++) { ok = pnCmd(sam, 4, b, 8) >= 0 && pnCmd(ver, 1, b, 8) >= 4 && b[0] == 0x32; if (!ok) delay(5); }   // перша команда після сну може загубитись
   if (ok) pnCmd(retry, 5, b, 8);                            // не чекати мітку вічно
-  if (!ok) for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); }
+  if (!ok) busOff();
   asked = false; nfcT = 0; return nfcOn = ok;
 }
-void nfcEnd() { if (!nfcOn) return; const uint8_t sleep[] = {0x16, 0x20}; uint8_t b[4]; pnCmd(sleep, 2, b, 4, 20); for (uint8_t p : {SDA_P, SCL_P}) { pinMode(p, INPUT); audioLend(p, false); } nfcOn = asked = false; }
+void nfcEnd() { if (!nfcOn) return; const uint8_t sleep[] = {0x16, 0x20}; uint8_t b[4]; pnCmd(sleep, 2, b, 4, 20); busOff(); nfcOn = asked = false; }
 static const uint8_t FIND[] = {0x4A, 1, 0};
 static bool pollStep(bool& has, bool& type2) {              // запитали — і малюємо далі, відповідь заберемо потім
   if (!asked) { if (millis() - nfcT < 200) return false; nfcT = millis(); if (!pnSend(FIND, 3)) { has = false; return true; } asked = true; return false; }

@@ -13,6 +13,8 @@
 // вмикається AUX + буззер, потім усе повертається назад.
 #include "../voltix.h"
 #include "../system/voice.h"
+#include "../system/disks.h"
+#include "../system/modpins.h"
 
 static const int RATE = 8000;
 static volatile uint8_t* ring = nullptr; static volatile uint16_t rHead = 0; static uint16_t rTail = 0;
@@ -92,7 +94,7 @@ bool micPresent() {
   const char* e = getenv("EMU_MOD"); return !e || strstr(e, "mic");
 #elif defined(BOARD_ULTRA)
   if (recOn) return true;
-  { extern bool expDiskOn(); if (expDiskOn()) return false; }             // EXP1 зайнятий картою пам'яті
+  if (expDiskOn() || modSoundAt(1)) return false;                          // EXP1 зайнятий картою пам'яті або звуком
   audioLend(PIN_MIC_DEFAULT, true); analogRead(PIN_MIC_DEFAULT); gpio_pulldown_en((gpio_num_t)PIN_MIC_DEFAULT); delay(4);
   int lo = 4095, sum = 0; for (int i = 0; i < 16; i++) { int v = analogRead(PIN_MIC_DEFAULT); lo = min(lo, v); sum += v; delayMicroseconds(200); }
   gpio_pulldown_dis((gpio_num_t)PIN_MIC_DEFAULT); audioLend(PIN_MIC_DEFAULT, false);
@@ -138,6 +140,9 @@ static bool startPlay(int i) {
 
 // ── Запис ────────────────────────────────────────────────────────────────────
 static void startRec() {
+#if defined(BOARD_ULTRA)
+  if (modSoundAt(1)) { uiToast("EXP1 is taken by sound\nMove it: Settings, Sound", ICON_MIC, 2600); audioEvent(SND_ERROR); return; }
+#endif
   if (!micPresent()) { uiToast("No microphone on EXP1", ICON_MIC, 1800); audioEvent(SND_ERROR); return; }
   if (!ring) ring = (volatile uint8_t*)malloc(4096); if (!ring) { uiToast("Not enough memory"); return; }
   if (fsFreeCached() < 64 * 1024) { uiToast("Storage full", ICON_MIC); audioEvent(SND_ERROR); return; }

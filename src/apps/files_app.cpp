@@ -5,6 +5,7 @@
 #include "../system/board.h"
 #include "../system/clip.h"
 #include "../system/disks.h"
+#include "wiring.h"
 
 bool viewerCanOpen(const char* p);
 bool viewerIsImage(const char* p);
@@ -100,7 +101,7 @@ static void openEntry(const Entry& e) {
     return;
   }
   if (ext(e.name, ".vap")) {                              // власна програма: запускаємо, а якщо лежить деінде — спершу переносимо в /apps
-    extern void luaAppOpen(const char* path); char to[FS_PATH]; snprintf(to, sizeof to, "/apps/%s", e.name);
+    extern void luaAppOpen(const char* path); char to[FS_PATH]; snprintf(to, sizeof to, "/apps/%s", e.name); if (!strncmp(p, "/games/", 7) && !strchr(p + 7, '/')) { audioEvent(SND_SELECT); luaAppOpen(p); return; }
     if (strcmp(p, to)) { if (!uiConfirm("Install app", e.name, "Move it to /apps?")) return; LittleFS.mkdir("/apps"); if (LittleFS.exists(to) || !fileMove(p, to)) { uiToast("Already installed"); return; } fsInvalidate(); }
     audioEvent(SND_SELECT); luaAppOpen(to); return;
   }
@@ -133,31 +134,32 @@ static void item(int i, int y, bool sel, void*) {
 #if HAS_PSRAM
 // ── Диски ────────────────────────────────────────────────────────────────────
 // Усі диски з місцем на них. ← у корені файлів або «Disks» у меню
-static bool inDisks = false; static UiList dl; static DiskInfo dk[3]; static int nDk = 0; static float dBar[3]; static uint32_t dT = 0; static bool dHelp = false;
-static void disksOpen() { inDisks = true; dHelp = false; dl = UiList(); memset(dBar, 0, sizeof dBar); dT = 0; expDiskProbe(); u8g2.startTransition(-1); audioEvent(SND_SELECT); }
+static bool inDisks = false; static UiList dl; static DiskInfo dk[3]; static int nDk = 0; static float dBar[3]; static uint32_t dT = 0; static bool dHelp = false, dAsked = false;
+static ExpDisk dSt = EXP_BUSY;                              // що показуємо: тихий повторний пошук стану не міняє, інакше рядок мигав би
+static void disksAsk() { dAsked = true; dT = uiStamp(); expDiskProbe(); }
+static void disksOpen() { inDisks = true; dHelp = false; dl = UiList(); memset(dBar, 0, sizeof dBar); dSt = EXP_BUSY; nDk = 0; disksAsk(); u8g2.startTransition(-1); audioEvent(SND_SELECT); }
 static void kb(uint32_t k, char* b, size_t n) { if (k < 1000) snprintf(b, n, "%uK", (unsigned)k); else if (k < 1024000) snprintf(b, n, k < 102400 ? "%.1fM" : "%.0fM", k / 1024.0f); else snprintf(b, n, "%.1fG", k / 1048576.0f); }
 static void diskItem(int i, int y, bool sel, void*) {
   static const uint8_t* const IC[3] = {ICON_DISK, ICON_CHIP, ICON_SDCARD}; const bool has = i < nDk; int kind = i; if (has) kind = !strcmp(dk[i].path, "/") ? 0 : !strcmp(dk[i].path, "/int") ? 1 : 2; else kind = 2;
   uiIconLive(3, y, IC[kind], sel); u8g2.setFont(u8g2_font_5x7_tf);
   if (!has) {
-    const ExpDisk s = expDiskState(); u8g2.drawStr(24, y + 8, s == EXP_BLANK ? expDiskWhat() : "Memory card"); u8g2.setFont(u8g2_font_4x6_tf);
-    u8g2.drawStr(24, y + 14, s == EXP_BUSY ? "looking..." : s == EXP_BLANK ? "A: format it" : s == EXP_PINS ? "EXP pins are busy" : "none, A: how to connect"); return;
+    const ExpDisk s = dSt; u8g2.drawStr(24, y + 8, s == EXP_BLANK ? expDiskWhat() : "Memory card"); u8g2.setFont(u8g2_font_4x6_tf);
+    u8g2.drawStr(24, y + 14, s == EXP_BUSY ? "looking..." : s == EXP_BLANK ? "A: format it" : s == EXP_PINS ? "pins are busy, A: wiring" : "none, A: how to connect"); if (s == EXP_BUSY) uiSpinner(116, y + 8, 4); return;
   }
-  char a[12], b[12], t[28]; kb(dk[i].usedK, a, sizeof a); kb(dk[i].totalK, b, sizeof b); uiTextFit(24, y + 8, kind == 2 ? (strncmp(dk[i].name, "SD", 2) ? "Flash chip" : "SD card") : kind ? "Internal" : isdigit((uint8_t)*dk[i].name) ? "External" : dk[i].name, 60); u8g2.setFont(u8g2_font_4x6_tf); snprintf(t, sizeof t, "%s/%s", a, b); u8g2.drawStr(124 - u8g2.getStrWidth(t), y + 8, t);
-  animTo(dBar[i], dk[i].totalK ? (float)dk[i].usedK / dk[i].totalK : 0, 0.12f); uiBar(24, y + 10, 99, 5, dBar[i]);
+  const bool cnt = dk[i].usedK == DISK_COUNTING; char a[12], b[12], t[28]; if (cnt) strcpy(a, "..."); else kb(dk[i].usedK, a, sizeof a); kb(dk[i].totalK, b, sizeof b); uiTextFit(24, y + 8, kind == 2 ? (strncmp(dk[i].name, "SD", 2) ? "Flash chip" : "SD card") : kind ? "Internal" : isdigit((uint8_t)*dk[i].name) ? "External" : dk[i].name, 60); u8g2.setFont(u8g2_font_4x6_tf); snprintf(t, sizeof t, "%s/%s", a, b); u8g2.drawStr(124 - u8g2.getStrWidth(t), y + 8, t);
+  animTo(dBar[i], dk[i].totalK && !cnt ? (float)dk[i].usedK / dk[i].totalK : 0, 0.12f); uiBar(24, y + 10, 99, 5, dBar[i]);
 }
 static void disksRun() {
-  if (!dT || millis() - dT > 1500) { dT = uiStamp(); if (expDiskState() != EXP_BUSY) expDiskProbe(); nDk = disksList(dk, 3); }
-  const bool sdRow = expDiskState() != EXP_OK; dl.count = nDk + sdRow; dl.top = 13; dl.rowH = 17; dl.visible = 3;
-  if (dHelp) {
-    if (keyPressed(BTN_B) || keyPressed(BTN_A)) { dHelp = false; audioEvent(SND_BACK); }
-    u8g2.clearBuffer(); uiHeader("Memory card", ICON_SDCARD); u8g2.setFont(u8g2_font_5x7_tf); u8g2.drawStr(2, 21, "SD module or W25Q chip"); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(2, 30, "Wires to the EXP pins:"); uiXorBox(0, 33, 128, 10, 2); u8g2.setDrawColor(2); uiCenterStr(40, expDiskWires()); u8g2.setDrawColor(1);
-    u8g2.drawStr(2, 51, "plus 3.3V and GND. It is found"); u8g2.drawStr(2, 58, "by itself."); u8g2.sendBuffer(); return;
-  }
+  static uint32_t listT = 0; const ExpDisk now = expDiskState(); bool fresh = !nDk || millis() - listT > 1000;
+  if (now != EXP_BUSY) { if (now != dSt) { dSt = now; fresh = true; } dAsked = false; } else if (dAsked) dSt = EXP_BUSY;
+  if (!dHelp && now != EXP_BUSY && millis() - dT > 4000) { dT = uiStamp(); expDiskProbe(); }      // чи не вставили або не витягли карту
+  if (fresh && now != EXP_BUSY) { listT = millis(); nDk = disksList(dk, 3); } else if (!nDk) nDk = disksList(dk, 3);
+  const bool sdRow = dSt != EXP_OK; dl.count = nDk + sdRow; dl.top = 13; dl.rowH = 17; dl.visible = 3;
+  if (dHelp) { if (const int r = modWiring(MG_DISK, "A: check again")) { dHelp = false; if (r > 0) disksAsk(); keyConsumeAll(); u8g2.startTransition(-1); } return; }
   uiListInput(dl);
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
     if (dl.idx < nDk) { strlcpy(cwd, dk[dl.idx].path, sizeof cwd); fl.idx = 0; fl.cur = 0; fl.scroll = 0; scan(); inDisks = false; keyConsume(BTN_A); u8g2.startTransition(1); audioEvent(SND_SELECT); return; }
-    if (expDiskState() == EXP_BLANK) { if (uiConfirm("Format card?", expDiskWhat(), "Everything on it is erased")) { u8g2.clearBuffer(); uiCenterFit(64, 34, "Formatting...", 120); u8g2.sendBuffer(); const bool ok = expDiskFormat(); uiToast(ok ? "Card is ready" : "Can't format", ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR); dT = 0; } keyConsumeAll(); }
+    if (dSt == EXP_BLANK) { if (uiConfirm("Format card?", expDiskWhat(), "Everything on it is erased")) { u8g2.clearBuffer(); uiCenterFit(64, 34, "Formatting...", 120); u8g2.sendBuffer(); const bool ok = expDiskFormat(); uiToast(ok ? "Card is ready" : "Can't format", ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR); dT = 0; } keyConsumeAll(); }
     else { dHelp = true; audioEvent(SND_SELECT); }
   }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { inDisks = false; audioEvent(SND_BACK); scan(); u8g2.startTransition(1); return; }
@@ -166,7 +168,7 @@ static void disksRun() {
 #endif
 
 static bool runMenu() {                                   // true — відкрився інший екран
-  enum { F_OPEN, F_EDIT, F_COPY, F_MOVE, F_RENAME, F_DELETE, F_FILE, F_DIR,
+  enum { F_OPEN, F_EDIT, F_COPY, F_MOVE, F_RENAME, F_DELETE, F_SEND, F_FILE, F_DIR,
 #if HAS_PSRAM
     F_DISKS,
 #endif
@@ -178,7 +180,7 @@ static bool runMenu() {                                   // true — відкр
   }
 #endif
   char sz[12] = ""; const Entry& e = ents[fl.idx]; if (!e.dir && e.size != NO_SIZE) fmtSize(e.size, sz, sizeof sz);
-  UiMenuItem it[F_N] = {{"Open", sz}, {"Edit", ""}, {"Copy", ""}, {"Move", ""}, {"Rename", ""}, {"Delete", ""}, {"New file", ""}, {"New folder", ""},
+  UiMenuItem it[F_N] = {{"Open", sz}, {"Edit", ""}, {"Copy", ""}, {"Move", ""}, {"Rename", ""}, {"Delete", ""}, {"Send", ""}, {"New file", ""}, {"New folder", ""},
 #if HAS_PSRAM
     {"Disks", ""},
 #endif
@@ -197,6 +199,7 @@ static bool runMenu() {                                   // true — відкр
 #if HAS_PSRAM
     case F_DISKS: disksOpen(); return true;
 #endif
+    case F_SEND: if (e.dir) { uiToast("One file at a time", ICON_FOLDER); audioEvent(SND_ERROR); return false; } { extern void friendsSend(const char* path); friendsSend(p); } return true;
     case F_PASTE: if (clipPasteFile(cwd)) scan(); return false;
     case F_RENAME: strlcpy(renameBuf, e.name, sizeof renameBuf); kbOpen("New name", renameBuf, sizeof renameBuf); renaming = true; newKind = 0; return true;
     case F_DELETE:
@@ -289,12 +292,12 @@ void appFilesRun() {
     // скільки пам'яті зайнято — підписана смужка
     uint32_t tot = fsTotalCached() / 1024, use = fsUsedCached() / 1024;
 #if HAS_PSRAM
-    if (!strncmp(cwd, "/int", 4) || !strncmp(cwd, "/sd", 3)) { static uint32_t t = 0; if (!t || millis() - t > 1500) { t = uiStamp(); nDk = disksList(dk, 3); } for (int i = 1; i < nDk; i++) if (!strncmp(cwd, dk[i].path, strlen(dk[i].path))) { tot = dk[i].totalK; use = dk[i].usedK; } }
+    if (!strncmp(cwd, "/int", 4) || !strncmp(cwd, "/sd", 3)) { static uint32_t t = 0; if (!t || millis() - t > 1500) { t = uiStamp(); nDk = disksList(dk, 3); } for (int i = 1; i < nDk; i++) if (!strncmp(cwd, dk[i].path, strlen(dk[i].path))) { tot = dk[i].totalK; use = dk[i].usedK == DISK_COUNTING ? 0 : dk[i].usedK; } }
 #endif
     char b[32]; snprintf(b, sizeof b, "%uK of %uK used", (unsigned)use, (unsigned)tot);
     uiCenterStr(54, b);
     uiBar(24, 57, 80, 5, (float)use / max((uint32_t)1, tot));
   } else uiListDraw(fl, item);
-  if (nEnts && runMenu()) return;
+  if (nEnts) { if (runMenu()) return; } else if (uiMenuActive()) uiMenuCancel();      // видалили останнє — меню більше немає для чого
   u8g2.sendBuffer();
 }

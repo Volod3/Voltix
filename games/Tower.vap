@@ -1,0 +1,67 @@
+--[[ GameOS app
+name = Tower
+type = game
+about = drop blocks exactly
+icon =
+................
+...########.....
+...########.....
+................
+.....######.....
+.....######.....
+................
+....########....
+....########....
+................
+...#########....
+...#########....
+................
+..############..
+..############..
+................
+]]
+local best = tonumber(load_data() or "0") or 0
+local tower, cur, cam, st, n, perfect, falls, t
+
+local function newBlock() local top = tower[#tower]; cur = {w = top.w, dir = n % 2 == 0 and 1 or -1, x = n % 2 == 0 and -top.w or 128, v = math.min(120, 42 + n * 2.6)} end
+local function reset() tower = {{x = 34, w = 60}}; n, perfect, cam, falls = 0, 0, 0, {}; newBlock() end
+function init() t = 0; reset(); st = "title" end
+
+function update(dt)
+  t = t + dt; if pressed("b") then exit() end
+  cam = lerp(cam, math.max(0, #tower - 5) * 7, math.min(1, dt * 7))
+  for i = #falls, 1, -1 do local f = falls[i]; f.v = f.v + 160 * dt; f.y = f.y + f.v * dt; if f.y > 80 then table.remove(falls, i) end end
+  if st ~= "play" then if pressed("a") then reset(); st = "play"; tone(600, 50) end; return end
+  cur.x = cur.x + cur.v * cur.dir * dt
+  if cur.x > 128 - cur.w * 0.3 and cur.dir > 0 then cur.dir = -1 elseif cur.x < -cur.w * 0.7 and cur.dir < 0 then cur.dir = 1 end
+  if not (pressed("a") or pressed("down")) then return end
+  local top = tower[#tower]; local d = cur.x - top.x; local y = 57 - (#tower) * 7 + cam
+  if math.abs(d) < 2.2 then
+    d = 0; cur.x = top.x; perfect = perfect + 1; pop(top.x + top.w / 2, y - 8, perfect > 1 and "x" .. perfect or "perfect"); burst(top.x, y + 3, 8, 50); burst(top.x + top.w, y + 3, 8, 50)
+    tone(500 + math.min(perfect, 12) * 80, 90); if perfect % 3 == 0 then cur.w = math.min(60, cur.w + 6); cur.x = cur.x - 3 end
+  else perfect = 0; tone(300, 50) end
+  local w = cur.w - math.abs(d)
+  if w <= 0 then
+    falls[#falls + 1] = {x = cur.x, w = cur.w, y = y, v = 0}; st = "over"; shake(5); tone(100, 400)
+    if n > best then best = n; save(tostring(best)); st = "record" end; return
+  end
+  if d ~= 0 then falls[#falls + 1] = {x = d > 0 and top.x + top.w or cur.x, w = math.abs(d), y = y, v = 10} end
+  n = n + 1; tower[#tower + 1] = {x = d > 0 and cur.x or (d < 0 and top.x or cur.x), w = d == 0 and cur.w or w}; if #tower > 40 then table.remove(tower, 1); cam = cam - 7 end
+  newBlock()
+end
+
+local function brick(x, y, w, k)
+  color(0); box(x - 1, y - 1, w + 2, 8); color(1); frame(x, y, w, 7)
+  if k % 3 == 0 then box(x, y, w, 7) elseif k % 3 == 1 then for i = 3, w - 3, 4 do pixel(x + i, y + 2); pixel(x + i + 1, y + 4) end else line(x + 2, y + 3, x + w - 3, y + 3) end
+end
+function draw()
+  for i = 0, 11 do local x = (i * 37 + 11) % 128; local y = (i * 23 + cam * (0.2 + i % 3 * 0.15)) % 64; if i % 4 == 0 then line(x, y, x + 5, y); line(x + 2, y - 1, x + 6, y - 1) else pixel(x, y) end end
+  local base = #tower + n - #tower
+  for i, b in ipairs(tower) do local y = 57 - (i - 1) * 7 + cam; if y < 66 and y > -8 then brick(b.x, y, b.w, n - #tower + i) end end
+  for _, f in ipairs(falls) do frame(f.x, f.y, math.max(1, f.w), 7) end
+  if st == "play" then brick(cur.x, 57 - #tower * 7 + cam, cur.w, n + 1); font("big"); color(2); text(4, 2, tostring(n)); color(1)
+  else
+    color(0); box(20, 14, 88, 34, 4); color(1); frame(20, 14, 88, 34, 4); center(17, st == "title" and "Tower" or st == "record" and "New record!" or "It fell")
+    font("small"); center(29, st == "title" and "A: drop a block" or n .. " floors"); center(38, "best " .. best .. "   A: go")
+  end
+end

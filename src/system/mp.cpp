@@ -1,7 +1,7 @@
 // GameOS — мультиплеєр ESP-NOW (див. mp.h)
 #include "../voltix.h"
 #include "mp.h"
-#include "net.h"
+#include "now.h"
 
 // Пакет: 'G' 'O' гра тип [дані]
 enum : uint8_t { PK_BEACON = 1, PK_JOIN = 2, PK_ACCEPT = 3, PK_DATA = 4, PK_PING = 5, PK_PONG = 6, PK_BYE = 7 };
@@ -17,7 +17,7 @@ struct Pkt { uint8_t mac[6]; uint8_t type, len; uint8_t d[200]; };
 static Pkt q[4]; static volatile uint8_t qh = 0, qt = 0;
 
 static void onPacket(const uint8_t* mac, const uint8_t* data, int len) {
-  if (len < 4 || data[0] != 'G' || data[1] != 'O' || data[2] != gameId) return;
+  if (!gameId || data[2] != gameId) return;
   uint8_t n = (qh + 1) & 3;
   if (n == qt) qt = (qt + 1) & 3;                 // повна — викидаємо найстаріший
   Pkt& p = q[qh];
@@ -26,45 +26,11 @@ static void onPacket(const uint8_t* mac, const uint8_t* data, int len) {
 }
 static bool popPkt(Pkt& out) { if (qt == qh) return false; out = q[qt]; qt = (qt + 1) & 3; return true; }
 
-#if !defined(GAMEOS_EMU)
-#include <WiFi.h>
-#include <esp_now.h>
-#include <esp_wifi.h>
-static bool nowOn = false;
-static const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-
-static void addPeer(const uint8_t* mac) {
-  if (esp_now_is_peer_exist(mac)) return;
-  esp_now_peer_info_t pi = {}; memcpy(pi.peer_addr, mac, 6); pi.channel = 0; pi.encrypt = false;
-  esp_now_add_peer(&pi);
-}
-static void rxCb(const uint8_t* mac, const uint8_t* data, int len) { onPacket(mac, data, len); }
-static bool nowBegin() {
-  if (nowOn) return true;
-  netHold(true);                                                // ESP-NOW шле через інтерфейс STA
-  if (esp_now_init() != ESP_OK) { netHold(false); return false; }
-  esp_now_register_recv_cb(rxCb);
-  addPeer(BCAST);
-  nowOn = true; return true;
-}
+static bool nowBegin() { nowOnRx(false, onPacket); return nowOpen(NOW_GAME); }
 static void raw(const uint8_t* to, uint8_t type, const void* d, uint8_t len) {
-  uint8_t b[204] = {'G', 'O', gameId, type};
-  if (len) memcpy(b + 4, d, min<uint8_t>(len, 200));
-  esp_now_send(to, b, 4 + min<uint8_t>(len, 200));
+  if (nowPretend()) { lastRx = millis(); return; }               // емулятор: суперник «уявний» — лобі одразу з'єднується, пакети нікуди не йдуть
+  uint8_t b[204] = {'G', 'O', gameId, type}; len = min<uint8_t>(len, 200); if (len) memcpy(b + 4, d, len); nowSend(to, b, 4 + len);
 }
-static bool canHop() { return WiFi.status() != WL_CONNECTED; }   // з'єднані з роутером — канал не міняємо
-static void setChannel(uint8_t ch) { esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE); }
-static void nowEnd() { if (nowOn) { esp_now_deinit(); nowOn = false; netHold(false); } }
-#else
-// Емулятор: суперник «уявний» — лобі одразу з'єднується, пакети нікуди не йдуть
-static bool nowBegin() { return true; }
-static void addPeer(const uint8_t*) {}
-static void raw(const uint8_t*, uint8_t, const void*, uint8_t) { lastRx = millis(); }
-static bool canHop() { return false; }
-static void setChannel(uint8_t) {}
-static void nowEnd() {}
-static const uint8_t BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-#endif
 
 void mpSend(const void* d, uint8_t len) {
   if (!havePeer) return;
@@ -73,7 +39,7 @@ void mpSend(const void* d, uint8_t len) {
 }
 
 int mpRecv(void* buf, int maxLen) {
-  Pkt p; int got = 0;
+  Pkt p; int got = 0; nowPoll();
   while (popPkt(p)) {
     if (havePeer && memcmp(p.mac, peer, 6)) continue;
     lastRx = millis();
@@ -86,18 +52,14 @@ int mpRecv(void* buf, int maxLen) {
 }
 
 bool mpLinked() {
-#if defined(GAMEOS_EMU)
-  return havePeer;
-#else
-  return havePeer && millis() - lastRx < 3000;
-#endif
+  return havePeer && (nowPretend() || millis() - lastRx < 3000);
 }
 uint32_t mpPingMs() { return pingMs; }
 
 void mpEnd() {
   if (havePeer) raw(peer, PK_BYE, nullptr, 0);
   havePeer = false; gameId = 0;
-  nowEnd();
+  nowClose(NOW_GAME);
 }
 
 // ── Лобі (викликати щокадру) ──────────────────────────────────────────────────
@@ -120,17 +82,15 @@ MpLobbyResult mpLobbyRun(const char* title, bool& isHost) {
     if (keyPressed(BTN_A)) { lbHost = lbSel == 0; lbStage = 1; lbT0 = now; audioEvent(SND_SELECT); }
   } else {
     if (keyPressed(BTN_B)) { mpEnd(); lbStage = -1; keyConsumeAll(); audioEvent(SND_BACK); return MP_CANCEL; }
-    if (lbHost) { if (now - lbBeaconT > 150) { lbBeaconT = now; raw(BCAST, PK_BEACON, &lbId, 2); } }
-    else if (canHop() && now - lbHopT > 220) { lbHopT = now; lbCh = lbCh % 13 + 1; setChannel(lbCh); }
-    Pkt p;
+    if (lbHost) { if (now - lbBeaconT > 150) { lbBeaconT = now; raw(nullptr, PK_BEACON, &lbId, 2); } }
+    else if (nowCanHop() && now - lbHopT > 220) { lbHopT = now; lbCh = lbCh % 13 + 1; nowChannel(lbCh); }
+    Pkt p; nowPoll();
     while (popPkt(p)) {
-      if (lbHost && p.type == PK_JOIN) { memcpy(peer, p.mac, 6); addPeer(peer); raw(peer, PK_ACCEPT, &lbId, 2); havePeer = true; lastRx = now; }
-      else if (!lbHost && p.type == PK_BEACON) { memcpy(peer, p.mac, 6); addPeer(peer); raw(peer, PK_JOIN, &lbId, 2); }
+      if (lbHost && p.type == PK_JOIN) { memcpy(peer, p.mac, 6); raw(peer, PK_ACCEPT, &lbId, 2); havePeer = true; lastRx = now; }
+      else if (!lbHost && p.type == PK_BEACON) { memcpy(peer, p.mac, 6); raw(peer, PK_JOIN, &lbId, 2); }
       else if (!lbHost && p.type == PK_ACCEPT && !memcmp(p.mac, peer, 6)) { havePeer = true; lastRx = now; }
     }
-#if defined(GAMEOS_EMU)
-    if (now - lbT0 > 1200) { memset(peer, 0x42, 6); havePeer = true; }
-#endif
+    if (nowPretend() && now - lbT0 > 1200) { memset(peer, 0x42, 6); havePeer = true; }
     if (havePeer) {
       isHost = lbHost; lbStage = -1;
       audioEvent(SND_SUCCESS); uiToast(lbHost ? "Player joined!" : "Connected to host!", nullptr, 1400);
@@ -161,7 +121,7 @@ MpLobbyResult mpLobbyRun(const char* title, bool& isHost) {
     uiCenterStr(47, lbHost ? "Waiting for player..." : "Searching for host...");
     u8g2.setFont(u8g2_font_4x6_tf);
     char b[32];
-    if (!lbHost && canHop()) snprintf(b, sizeof b, "channel %d   B: cancel", lbCh); else strcpy(b, "B: cancel");
+    if (!lbHost && nowCanHop()) snprintf(b, sizeof b, "channel %d   B: cancel", lbCh); else strcpy(b, "B: cancel");
     uiCenterStr(60, b);
   }
   u8g2.sendBuffer();

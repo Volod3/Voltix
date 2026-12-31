@@ -2,9 +2,9 @@
 #include "../voltix.h"
 #include "../system/nfc.h"
 #include "../system/clip.h"
+#include "wiring.h"
 #if defined(BOARD_ULTRA)
 void uiQr(const char* data, int x0, int y0, int maxPx, float reveal); int uiQrSize(const char* data, int maxPx);
-void modWiring(int w, const char* hint);                       // схема з екрана Modules
 
 static bool ready = false, typing = false, wantLink = true, armed = false, qr = false; static NfcTag tag{}; static uint32_t seenT = 0, inT = 0, armT = 0, lost = 0;
 static char text[121] = "", what[16] = ""; static float qrA = 0, slide = 0; static const char** tp = nullptr; static int nt = 0; static bool pick = false;
@@ -23,9 +23,8 @@ static void waves(int cx, int cy) { float t = millis() / 900.0f; for (int k = 0;
 bool nfcRun() {
   if (typing) { KbResult r = kbRun(); if (r == KB_RUNNING) return true; typing = false; if (r == KB_DONE && text[0]) { if (wantLink && !strstr(text, ":")) { String s = String("https://") + text; strlcpy(text, s.c_str(), sizeof text); } arm(wantLink ? "your link" : "your text"); } keyConsumeAll(); return true; }
   if (!ready) {
-    if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); return false; }
-    if (keyPressed(BTN_A)) { ready = nfcBegin(); audioEvent(ready ? SND_SUCCESS : SND_ERROR); if (!ready) uiToast("No PN532 found\nSwitches: 1 ON, 2 OFF", ICON_NFC, 2600); }
-    modWiring(4, "A: try again"); return true;
+    const int r = modWiring(MG_NFC, "A: check again"); if (r > 0) { ready = nfcBegin(); audioEvent(ready ? SND_SUCCESS : SND_ERROR); if (!ready) uiToast("No PN532 found\nSwitches: 1 ON, 2 OFF", ICON_NFC, 2600); }
+    return r >= 0;
   }
   NfcTag n; if (nfcPoll(n)) {
     if (n.kind) { lost = 0; if (!tag.kind || strcmp(tag.data, n.data)) { seenT = millis(); audioEvent(SND_NAV); } tag = n; }

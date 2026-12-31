@@ -13,15 +13,22 @@
 static usb_host_client_handle_t client = nullptr;
 static usb_device_handle_t dev = nullptr;
 static volatile uint8_t newAddr = 0; static volatile bool gone = false;
-static usb_transfer_t* inX[2] = {}; static int nIn = 0;
-static bool usbOn = false;
+static usb_transfer_t* inX[2] = {}; static int nIn = 0; static uint8_t ifs[2];
+static bool usbOn = false; static char devName[24] = "";
 
 static void inCb(usb_transfer_t* t) {
   if (t->status == USB_TRANSFER_STATUS_COMPLETED && t->actual_num_bytes)
     hidInjectReport(t->data_buffer, t->actual_num_bytes, (uint8_t)(uintptr_t)t->context);
-  if (dev && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) usb_host_transfer_submit(t);
+  if (dev && !gone && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) usb_host_transfer_submit(t);
 }
 static void ctrlCb(usb_transfer_t* t) { usb_host_transfer_free(t); }
+
+static void mapCb(usb_transfer_t* t) { if (t->status == USB_TRANSFER_STATUS_COMPLETED && t->actual_num_bytes > 16) hidInjectMap((int)(uintptr_t)t->context, t->data_buffer + 8, t->actual_num_bytes - 8); usb_host_transfer_free(t); }
+static void readMap(uint8_t ifn, int n, uint16_t len) {      // GET_DESCRIPTOR(report): 81 06 00 22 ifn 0 len — пристрій сам каже, де в його звіті рух і кнопки
+  usb_transfer_t* t; len = min<uint16_t>(len ? len : 256, 1016); const size_t room = (8 + len + 63) & ~63; if (usb_host_transfer_alloc(room, 0, &t) != ESP_OK) return; uint8_t* s = t->data_buffer;
+  s[0] = 0x81; s[1] = 6; s[2] = 0; s[3] = 0x22; s[4] = ifn; s[5] = 0; s[6] = len; s[7] = len >> 8; t->num_bytes = 8 + len; t->device_handle = dev; t->bEndpointAddress = 0; t->callback = mapCb; t->context = (void*)(uintptr_t)n;
+  if (usb_host_transfer_submit_control(client, t) != ESP_OK) usb_host_transfer_free(t);
+}
 
 static void clientEv(const usb_host_client_event_msg_t* m, void*) {
   if (m->event == USB_HOST_CLIENT_EVENT_NEW_DEV) newAddr = m->new_dev.address;
@@ -42,27 +49,29 @@ static void openDev(uint8_t addr) {
   const usb_config_desc_t* cfg;
   if (usb_host_get_active_config_descriptor(dev, &cfg) != ESP_OK) return;
   const uint8_t* p = (const uint8_t*)cfg; int total = cfg->wTotalLength;
-  int ifn = -1; uint8_t kind = 0; bool hid = false;
+  int ifn = -1; uint8_t kind = 0; bool hid = false, boot = false, mouse = false, keys = false; uint16_t mapLen = 0; devName[0] = 0;
+  usb_device_info_t inf; if (usb_host_device_info(dev, &inf) == ESP_OK && inf.str_desc_product) { const usb_str_desc_t* q = inf.str_desc_product; int k = 0; for (int i = 0; i < (q->bLength - 2) / 2 && k < (int)sizeof devName - 1; i++) if (q->wData[i] >= 32 && q->wData[i] < 127) devName[k++] = q->wData[i]; devName[k] = 0; }
   for (int i = 0; i + 1 < total && p[i]; i += p[i]) {
     uint8_t type = p[i + 1];
-    if (type == 4) { ifn = p[i + 2]; hid = p[i + 5] == 3 && p[i + 6] == 1; kind = p[i + 7] == 1 ? 1 : p[i + 7] == 2 ? 2 : 0; }
+    if (type == 4) { ifn = p[i + 2]; hid = p[i + 5] == 3 && !p[i + 3]; boot = p[i + 6] == 1; kind = p[i + 7] == 1 ? 1 : p[i + 7] == 2 ? 2 : 0; mapLen = 0; }
+    else if (type == 0x21 && hid && p[i] >= 9) mapLen = p[i + 7] | p[i + 8] << 8;
     else if (type == 5 && hid && nIn < 2 && (p[i + 2] & 0x80) && (p[i + 3] & 3) == 3) {
       if (usb_host_interface_claim(client, dev, ifn, 0) != ESP_OK) continue;
-      setBootProtocol(ifn);
+      const int slot = nIn; if (boot && kind) setBootProtocol(ifn); else { kind = 0x10 | slot; readMap(ifn, slot, mapLen); }      // простий формат або власний, за описом
       uint16_t mps = p[i + 4] | (p[i + 5] << 8);
       usb_transfer_t* t;
-      if (usb_host_transfer_alloc(mps, 0, &t) != ESP_OK) continue;
+      if (usb_host_transfer_alloc(mps, 0, &t) != ESP_OK) { usb_host_interface_release(client, dev, ifn); continue; }
       t->device_handle = dev; t->bEndpointAddress = p[i + 2]; t->callback = inCb;
       t->context = (void*)(uintptr_t)kind; t->num_bytes = mps;
-      inX[nIn++] = t; usb_host_transfer_submit(t);
+      ifs[nIn] = ifn; inX[nIn++] = t; usb_host_transfer_submit(t); mouse = mouse || kind == 2; keys = keys || kind == 1;
       hid = false;
     }
   }
-  if (nIn) uiToast(kind == 2 ? "USB mouse connected" : "USB keyboard connected", ICON_KEYBOARD);
+  uiToast(!nIn ? "USB: not a mouse or keyboard" : mouse && !keys ? "USB mouse connected" : keys && !mouse ? "USB keyboard connected" : "USB device connected", mouse && !keys ? ICON_MOUSE : ICON_KEYBOARD);
 }
 
 static void closeDev() {
-  for (int i = 0; i < nIn; i++) { usb_host_transfer_free(inX[i]); inX[i] = nullptr; }
+  for (int i = 0; i < nIn; i++) { usb_host_transfer_free(inX[i]); inX[i] = nullptr; if (dev) usb_host_interface_release(client, dev, ifs[i]); }      // без цього другий раз пристрій уже не відкриється
   nIn = 0;
   if (dev) { usb_host_device_close(client, dev); dev = nullptr; }
   uiToast("USB device removed", ICON_KEYBOARD);
@@ -89,7 +98,9 @@ void usbHostBegin() {
   usbOn = true;
 }
 bool usbHostActive() { return usbOn; }
+UsbHostState usbHostState(char* b, size_t n) { if (b) strlcpy(b, devName, n); return !usbOn ? UH_OFF : !dev ? UH_WAIT : nIn ? UH_READY : UH_STRANGE; }
 #else
 void usbHostBegin() {}
 bool usbHostActive() { return false; }
+UsbHostState usbHostState(char* b, size_t n) { if (b && n) *b = 0; return vs.usbHost ? UH_WAIT : UH_OFF; }
 #endif

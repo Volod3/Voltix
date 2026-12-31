@@ -14,6 +14,8 @@ Games, multiplayer, a real Arduboy chip, your own apps, AI chat, Wi-Fi, Bluetoot
 - **Games:** Snake (5 modes), Pong, Invaders with bosses, a 20-level Arkanoid, Flappy, Tanks, Hopper. Speed is the same at any frame rate.
 - **Two consoles:** Pong, Flappy and Tanks over ESP-NOW, no router needed.
 - **Arduboy:** `.hex` games run on a real ATmega32U4 and can be paused, left and resumed (Ultra only).
+- **Friends:** two consoles send each other messages, games and files without the internet.
+- **My games:** a racer, a minesweeper, a moon lander and more, downloaded straight to the console; write your own and send it to a friend.
 - **Your own apps:** one `.vap` file in Lua with a name, icon and permissions. Write it in the phone's browser and run it over Wi-Fi.
 - **Terminal:** 50+ Linux-like commands with pipes and `sudo`, on the console itself and over USB.
 - **AI chat:** on Ultra it can also write an app for the console and run commands, after you confirm.

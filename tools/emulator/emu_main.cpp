@@ -248,7 +248,10 @@ uint32_t emu_frame(uint8_t* out) { memcpy(out, u8g2.lastFrame(), 1024); return u
 void emu_type(const char* s) { kbInputText(s); }              // текст у відкриту клавіатуру
 void emu_set(const char* what, int v) {
   if (!strcmp(what, "battery")) battery = v;
+  if (!strcmp(what, "buz")) { extern uint8_t buzPin; extern void audioSetPins(uint8_t, uint8_t); buzPin = v; audioSetPins(v, vs.auxPin); }      // буззер на іншому контакті
   else if (!strcmp(what, "enter")) kbInputEnter();
+  else if (!strcmp(what, "saver")) vs.ssStyle = v;
+  else if (!strcmp(what, "ss")) { extern uint8_t ssTimeoutSec; ssTimeoutSec = v; }      // заставка через v с, 0 — ніколи
   else if (!strcmp(what, "fps")) { extern int emuFrameUs; emuFrameUs = v ? 1000000 / v : 0; }
   else if (!strcmp(what, "cap")) vs.fpsCap = v;                                  // 0 — 30, 1 — 60, 2 — 120 кадрів
   else if (!strcmp(what, "showfps")) vs.showFps = v;

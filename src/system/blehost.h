@@ -6,7 +6,7 @@
 #pragma once
 #include <Arduino.h>
 
-struct BhDevice { char name[24]; int8_t rssi; uint8_t kind; };   // kind: 0 — інше, 1 — клавіатура, 2 — миша
+struct BhDevice { char name[24]; int8_t rssi; uint8_t kind; };   // kind: 0 — невідомо яке з двох, 1 — клавіатура, 2 — миша, 9 — щось інше з іменем
 enum BhState : uint8_t { BH_IDLE, BH_SCANNING, BH_CONNECTING, BH_CONNECTED, BH_FAILED };
 
 void bhScanStart();
@@ -18,6 +18,8 @@ bool bhHasLast(char* name, size_t cap);   // чи є збережений при
 void bhDisconnect();             // також скасовує з'єднання, що триває
 void bhScanStop();
 BhState bhState();
+int bhOthers();                  // скільки ще пристроїв поруч (без імені, не миші)
+const char* bhWhy();             // чому не з'єдналось
 const char* bhConnectedName();
 uint8_t bhConnectedKind();
 bool bleStackUp();               // NimBLE запущено або саме запускається (Wi-Fi тоді не можна без енергозбереження)
@@ -26,4 +28,7 @@ void bleShutdown();              // вимкнути: Ultra — усе зупи�
 void bleCoexSync();              // підігнати режим живлення Wi-Fi під стан Bluetooth
 void bhLoop();                   // у loop(): переводить натискання в кнопки приставки
 void bhDrawCursor();             // курсор миші поверх екрана (з uiOverlay)
-void hidInjectReport(const uint8_t* d, size_t len, uint8_t kind);   // для USB-хоста (Ultra)
+void hidInjectReport(const uint8_t* d, size_t len, uint8_t kind);   // для USB-хоста (Ultra); kind 0x10|n — за описом n
+void hidInjectMap(int n, const uint8_t* map, size_t len);           // опис звітів USB-пристрою (n = 0, 1)
+enum UsbHostState : uint8_t { UH_OFF, UH_WAIT, UH_READY, UH_STRANGE };   // вимкнено · чекаємо пристрій · працює · пристрій є, та він не миша й не клавіатура
+UsbHostState usbHostState(char* name, size_t n);

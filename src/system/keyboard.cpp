@@ -241,24 +241,25 @@ static KbResult phoneRun() {
 
 // ══ Меню тексту: буфер обміну і заготовки ═════════════════════════════════════
 static void menuRun() {                                   // малюється поверх клавіатури, перед sendBuffer()
-  static const char** tp; static int nt = 0; static const char* const CTL[5] = {"Copy all", "Paste", "Templates", "Clear", "Dictate"};
+  static const char** tp; static int nt = 0; static char (*old)[30] = nullptr; enum { T_COPY, T_PASTE, T_OLD, T_TPL, T_CLEAR, T_MIC, T_N }; static const char* const CTL[T_N] = {"Copy all", "Paste", "Copied before", "Templates", "Clear", "Dictate"};
   int r;
   if (kb.menu == 1) {
-    bool pass = kb.flags & KB_PASS; UiMenuItem m[5]; for (int i = 0; i < 5; i++) m[i] = {CTL[i], ""}; if (!clipText()[0]) m[1].value = "empty"; if (pass) m[0].value = "hidden";
-    r = uiMenuRun(m, kb.mic ? 5 : 4);
-    if (r == 0) { if (pass || !kb.buf[0]) audioEvent(SND_ERROR); else { clipSetText(kb.buf); uiToast("Copied", ICON_CHECK, 900); } }
-    if (r == 1) { if (clipText()[0]) { insertN(clipText(), strlen(clipText())); setPage(); } else audioEvent(SND_ERROR); }
-    if (r == 2) { nt = clipTemplates(&tp); if (nt) { kb.menu = 2; uiMenuCancel(); uiMenuOpen(0, "Templates"); return; } }
-    if (r == 3) { kb.cur = strlen(kb.buf); eraseTo(0); setPage(); }
+    const bool pass = kb.flags & KB_PASS; UiMenuItem m[T_N]; for (int i = 0; i < T_N; i++) m[i] = {CTL[i], ""}; static char pv[10]; strlcpy(pv, "empty", sizeof pv); if (clipText()[0]) { strlcpy(pv, clipText(), 8); int k = strlen(pv); while (k && ((uint8_t)pv[k - 1] & 0xC0) == 0x80) k--; if (k && (uint8_t)pv[k - 1] >= 0xC0) k--; pv[k] = 0; for (char* c = pv; *c; c++) if ((uint8_t)*c < 32) *c = ' '; } m[T_PASTE].value = pv; if (pass) m[T_COPY].value = "hidden";
+    r = uiMenuRun(m, kb.mic ? T_N : T_MIC);
+    if (r == T_COPY) { if (pass || !kb.buf[0]) audioEvent(SND_ERROR); else { clipSetText(kb.buf); uiToast("Copied", ICON_CHECK, 900); } }
+    if (r == T_PASTE) { if (clipText()[0]) { insertN(clipText(), strlen(clipText())); setPage(); } else { audioEvent(SND_ERROR); uiToast("Nothing is copied yet", ICON_TEXT, 1400); } }
+    if (r == T_OLD) { nt = clipCount(); if (nt && (old || (old = (char(*)[30])calloc(8, 30)))) { nt = min(nt, 8); for (int i = 0; i < nt; i++) clipPeek(i, old[i], 30); kb.menu = 3; uiMenuCancel(); uiMenuOpen(0, "Copied"); return; } audioEvent(SND_ERROR); uiToast("Nothing is copied yet", ICON_TEXT, 1400); }
+    if (r == T_TPL) { nt = clipTemplates(&tp); if (nt) { kb.menu = 2; uiMenuCancel(); uiMenuOpen(0, "Templates"); return; } }
+    if (r == T_CLEAR) { kb.cur = strlen(kb.buf); eraseTo(0); setPage(); }
 #if HAS_PSRAM
-    if (r == 4) voiceOpen(kb.ua);
+    if (r == T_MIC) voiceOpen(kb.ua);
 #endif
   } else {
-    UiMenuItem m[16]; for (int i = 0; i < nt; i++) m[i] = {tp[i], nullptr}; r = uiMenuRun(m, nt);
-    if (r >= 0) { insertN(tp[r], strlen(tp[r])); setPage(); }
+    UiMenuItem m[16]; const bool his = kb.menu == 3; for (int i = 0; i < nt; i++) m[i] = {his ? old[i] : tp[i], nullptr}; r = uiMenuRun(m, nt);
+    if (r >= 0) { if (his) { clipPick(r); insertN(clipText(), strlen(clipText())); } else insertN(tp[r], strlen(tp[r])); setPage(); }
   }
   if (r != -1) uiMenuClose();
-  if (!uiMenuActive()) { if (kb.menu == 2) clipTemplatesFree(); kb.menu = 0; keyConsumeAll(); }
+  if (!uiMenuActive()) { if (kb.menu == 2) clipTemplatesFree(); if (kb.menu == 3) { free(old); old = nullptr; } kb.menu = 0; keyConsumeAll(); }
 }
 void kbCtrl(char c) {                                     // Ctrl+C / X / V / A справжньої клавіатури
   if (!kb.active) return; bool pass = kb.flags & KB_PASS;
@@ -338,7 +339,7 @@ static const uint8_t PH[7] = {0x1f, 0x11, 0x11, 0x11, 0x11, 0x1f, 0x1b};      //
 static uint32_t kbT = 0;
 bool kbShown() { return kbT && millis() - kbT < 60; }
 KbResult kbRun() {
-  kbT = millis() | 1;
+  kbT = uiStamp();
   if (!kb.active) return KB_CANCEL;
   if (enterPending) { enterPending = false; return finish(KB_DONE); }
   if (kb.phone) return phoneRun();

@@ -46,6 +46,7 @@ bool aiContinue(const char* result, const uint8_t* shots = nullptr);   // shots 
 const char* aiTrace();                 // коди й тривалість спроб останнього запиту
 int  aiWaitAll();                      // скільки було від початку
 int  aiWaitLeft();                     // скільки секунд безкоштовний сервіс просить зачекати
+int  aiWho();                          // хто відповідає (номер): Assistant вибирає сам, а коли в когось ліміт — питання йде іншому
 bool aiSees();                         // поточний асистент розуміє картинки
 void aiRetry();                        // ще раз спитати про останнє повідомлення
 void aiCancel();                       // зупинити відповідь; написане лишається

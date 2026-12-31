@@ -43,6 +43,7 @@ x = C(); x.send(b"POST /api/fs/upload?path=/t%20est/&name=%D0%B9%D1%86%D1%83.bin
 r = one("/api/fs/upload?path=/&name=../../etc/x", "POST", b"1"); ok("назва зі скісною", r[0] in (200, 400), r[2].decode()[:60]); r = one("/api/fs/get?path=/../../../../etc/passwd"); ok("вихід за межі диска", r[0] == 404)
 r = one("/api/settings", "POST", b'{"keyClick":true,"toastTime":2}'); ok("налаштування", r[0] == 200 and J(one("/api/settings"))["toastTime"] == 2); r = one("/api/settings", "POST", b"{bad"); ok("зіпсований JSON", r[0] == 400)
 r = one("/api/settings", "POST", b"{}", head="Origin: http://evil.example\r\n"); ok("чужий сайт не керує", r[0] == 403); r = one("/api/settings", "POST", b"{}", head="Origin: http://x\r\n"); ok("а своя сторінка — так", r[0] == 200)
+r = one("/api/clip", "POST", "Привіт із телефона".encode()); c1 = J(one("/api/clip")); one("/api/clip", "POST", b"second"); c2 = J(one("/api/clip")); one("/api/clip?pick=1", "POST", b""); c3 = J(one("/api/clip")); one("/api/clip", "POST", b""); c4 = J(one("/api/clip")); ok("спільне копіювання", r[0] == 200 and c1["text"] == "Привіт із телефона" and c2["text"] == "second" and "Привіт" in str(c2["old"]) and c3["text"] == "Привіт із телефона" and c4["text"] != c3["text"], str(c4)[:60])
 r = one("/api/settings", "POST", b" " * 40000); ok("завелике тіло", r[0] == 413)
 # меню, відкрити, музика
 r = one("/api/menu"); m = J(r); ok("усе меню приставки", len(m) > 20 and all(len(x["i"]) == 64 and x["n"] for x in m), f"{len(m)} пунктів, {len(r[2])} Б"); seen = set()

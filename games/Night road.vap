@@ -1,0 +1,91 @@
+--[[ GameOS app
+name = Night road
+type = game
+about = 3D race, dodge cars
+icon =
+................
+.......##.......
+.......##.......
+......#..#......
+.....#....#.....
+.....#.##.#.....
+....#..##..#....
+....#......#....
+...#...##...#...
+...#...##...#...
+..#....##....#..
+..#..........#..
+.#.....##.....#.
+.#.....##.....#.
+#......##......#
+................
+]]
+-- Дорога в перспективі: кожен рядок екрана — своя відстань z = 60 / (y - 24)
+local best = tonumber(load_data() or "0") or 0
+local x, speed, dist, curve, want, cars, lives, st, blink, nextCar, stars
+
+local function reset() x, speed, dist, curve, want, cars, lives, blink, nextCar = 0, 40, 0, 0, 0, {}, 3, 0, 1 end
+function init()
+  reset(); st = "title"; stars = {}
+  for i = 1, 14 do stars[i] = {math.random(0, 127), math.random(1, 20)} end
+end
+local function road(y) local z = 60 / (y - 24); return 64 + curve * z * z * 1.6 - x * (y - 24) / 40, (y - 24) * 1.35, z end
+
+function update(dt)
+  if pressed("b") then exit() end
+  blink = math.max(0, blink - dt)
+  if st ~= "play" then
+    dist = dist + 30 * dt; curve = math.sin(millis() / 1900) * 2
+    if pressed("a") then reset(); st = "play"; tone(700, 60) end
+    return
+  end
+  speed = clamp(speed + (key("a") and 26 or key("down") and -60 or 9) * dt, 25, 70 + dist / 60)
+  dist = dist + speed * dt
+  if math.random() < dt * 0.5 then want = math.random(-30, 30) / 10 end
+  curve = lerp(curve, want, dt * 0.8)
+  local turn = (key("right") and 1 or 0) - (key("left") and 1 or 0)
+  x = clamp(x + (turn * 62 - curve * speed * 0.22) * dt, -46, 46)
+  if math.abs(x) > 34 then speed = math.max(25, speed - 70 * dt); shake(1) end
+  nextCar = nextCar - dt
+  if nextCar <= 0 then nextCar = math.max(0.55, 1.7 - dist / 2500); cars[#cars + 1] = {z = 12, lane = math.random(-1, 1) * 24, v = math.random(8, 20)} end
+  for i = #cars, 1, -1 do
+    local c = cars[i]; c.z = c.z - (speed - c.v) * dt * 0.12
+    if c.z < 1.55 and c.z > 1.2 and math.abs(c.lane - x) < 17 and blink == 0 then
+      lives = lives - 1; blink = 1.6; speed = 25; shake(6); burst(64, 54, 30, 70); tone(110, 300); table.remove(cars, i)
+      if lives == 0 then st = "over"; if dist > best then best = math.floor(dist); save(tostring(best)); st = "record" end end
+    elseif c.z < 1.1 then table.remove(cars, i); if blink == 0 then pop(64 + (c.lane - x) * 1.4, 44, "+10"); dist = dist + 10; tone(900, 25) end end
+  end
+end
+
+local function car(cx, y, s, mine)
+  local w, h = 16 * s, 8 * s
+  color(0); box(cx - w / 2 - 1, y - h - 1, w + 2, h + 2); color(1)
+  box(cx - w / 2, y - h * 0.6, w, h * 0.6); frame(cx - w * 0.32, y - h, w * 0.64, h * 0.5)
+  if s > 0.4 then color(0); box(cx - w * 0.38, y - h * 0.4, w * 0.16, math.max(1, h * 0.18)); box(cx + w * 0.22, y - h * 0.4, w * 0.16, math.max(1, h * 0.18)); color(1) end
+  if mine and key("a") and st == "play" and millis() // 60 % 2 == 0 then box(cx - 2, y + 1, 4, 2) end
+end
+
+function draw()
+  for i, s in ipairs(stars) do if (millis() // 300 + i) % 9 > 0 then pixel((s[1] - curve * 6) % 128, s[2]) end end
+  circle(98 - curve * 5, 15, 5, true); color(0); circle(96 - curve * 5, 14, 4, true); color(1)
+  line(0, 24, 127, 24)
+  for y = 26, 63 do
+    local c, w, z = road(y); local strip = math.floor(z * 3 + dist * 0.35) % 2 == 0
+    if strip then line(c - w - 2 - w * 0.08, y, c - w, y); line(c + w, y, c + w + 2 + w * 0.08, y); pixel(c - w / 3, y); pixel(c + w / 3, y)
+    else pixel(c - w, y); pixel(c + w, y) end
+    if not strip and y % 2 == 0 then for k = 1, 4 do pixel(c - w - 8 - k * 13, y); pixel(c + w + 8 + k * 13, y) end end
+  end
+  table.sort(cars, function(a, b) return a.z > b.z end)
+  for _, c in ipairs(cars) do
+    local y = 24 + 60 / math.max(1.1, c.z); local m, w = road(math.min(63, y)); car(m + c.lane * w / 40, y, clamp(1.6 / c.z, 0.12, 1.4))
+  end
+  if st == "play" then
+    if blink == 0 or millis() // 80 % 2 == 0 then car(64, 61, 1.25, true) end
+    font("small"); text(1, 1, math.floor(dist) .. " m"); local s = math.floor(speed * 2.4) .. " km/h"; color(0); box(125 - width(s), 0, 3 + width(s), 8); color(1); text(127 - width(s), 1, s)
+    for i = 1, lives do box(54 + i * 5, 2, 3, 3) end
+  else
+    color(0); box(14, 12, 100, 40, 4); color(1); frame(14, 12, 100, 40, 4)
+    center(16, st == "title" and "Night road" or st == "record" and "New record!" or "Crash!")
+    font("small"); center(29, st == "title" and "left, right, A: gas" or math.floor(dist) .. " m"); center(36, "best " .. best .. " m"); center(44, "A: go   B: exit")
+  end
+end

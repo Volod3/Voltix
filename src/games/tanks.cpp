@@ -22,13 +22,13 @@ struct Net { int16_t x[2], y[2]; uint8_t dir[2], cell[W * H / 4]; struct { int16
 struct NetIn { uint8_t dir, fire, round; };
 static Tank tk[2]; static Shell sh[NB]; static uint8_t cell[H][W]; static int wins[2], mapN; static uint8_t mode = NORMAL, ev, roundN, fireN, fireSeen, inDir = 4; static bool host = true; static float roundT, endT, track;
 enum St : uint8_t { TITLE, LOBBY, PLAY, OVER } static st = TITLE;
-static uint8_t botDir = 4; static float botT; static bool botFire;
+static uint8_t botDir = 4; static float botT, botSees; static bool botFire;      // botSees — скільки секунд ціль уже на прицільній лінії
 
 static int me() { return mode == ONLINE && !host ? 1 : 0; }
 static uint8_t at(int cx, int cy) { return cx < 0 || cy < 0 || cx >= W || cy >= H ? 3 : cell[cy][cx]; }      // 0 порожньо, 1 тріснута цегла, 2 ціла, 3 сталь
 static void loadMap() { for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { char c = MAP[mapN % 5][y][x]; cell[y][x] = c == 'b' ? 2 : c == '#' ? 3 : 0; } }
 static void startRound() {
-  loadMap(); for (Shell& s : sh) s.on = false; tk[0] = {0, (H - 1) * 8.0f, 0.6f, 0, 1, false}; tk[1] = {(W - 1) * 8.0f, 0, 0.6f, 0, 3, false}; roundT = endT = 0; botDir = 4; botT = 0; roundN++;
+  loadMap(); for (Shell& s : sh) s.on = false; tk[0] = {0, (H - 1) * 8.0f, 0.6f, 0, 1, false}; tk[1] = {(W - 1) * 8.0f, 0, 0.6f, 0, 3, false}; roundT = endT = botSees = 0; botDir = 4; botT = 0.35f + random(35) / 100.0f; roundN++;
   for (int i = 0; i < 2; i++) cell[(int)tk[i].y / 8][(int)tk[i].x / 8] = 0; gFxClear();
 }
 static void newGame() { wins[0] = wins[1] = 0; mapN = random(5); startRound(); st = PLAY; sndSpaceStart(); }
@@ -64,21 +64,23 @@ static void shells(float dt) {
 }
 static void boom(int k) { gBurst(tk[k].x + 3, tk[k].y + 3 + Y0, 26, 60, 0.8f); gShake(5); vibroGame(160); ledFlash(255, 60, 0, 700); sndSpaceHit(); }
 
-// Бот: шлях у клітинах (через цеглу — дорожче, бо треба прострілити); на одній лінії з ціллю — вогонь
+// Бот: шлях у клітинах (через цеглу — дорожче, бо треба прострілити); на одній лінії з ціллю — вогонь.
+// Помічає ціль не миттєво, а легкий інколи вагається чи пізно ухиляється: програє, бо не встиг, а не тому, що стояв і чекав
 static void bot(float dt) {
   Tank &t = tk[1], &o = tk[0]; botT -= dt; if (t.dead) return;
-  int cx = (int)(t.x + 3) >> 3, cy = (int)(t.y + 3) >> 3, ox = (int)(o.x + 3) >> 3, oy = (int)(o.y + 3) >> 3;
+  int cx = (int)(t.x + 3) >> 3, cy = (int)(t.y + 3) >> 3, ox = (int)(o.x + 3) >> 3, oy = (int)(o.y + 3) >> 3; botSees = cx == ox || cy == oy ? botSees + dt : 0;
   if (botT <= 0) {
     botT = mode == EASY ? 0.5f : mode == NORMAL ? 0.28f : 0.14f; botFire = false; botDir = 4;
     int aim = -1; if (cx == ox && cy != oy) aim = oy < cy ? 0 : 2; else if (cy == oy && cx != ox) aim = ox > cx ? 1 : 3;
     if (aim >= 0) for (int x = cx + DX[aim], y = cy + DY[aim]; x != ox || y != oy; x += DX[aim], y += DY[aim]) if (at(x, y) == 3) { aim = -1; break; }
-    int dodge = -1; if (mode != EASY) for (Shell& s : sh) if (s.on && s.who == 0) {                                     // снаряд летить у нас — убік (легкий бот не вміє)
+    int dodge = -1; for (Shell& s : sh) if (s.on && s.who == 0) {                                                         // снаряд летить у нас — убік (легкий бот помічає це рідко)
       bool hor = DX[s.dir]; float off = hor ? s.y - (t.y + 3) : s.x - (t.x + 3), dist = hor ? (t.x + 3 - s.x) * DX[s.dir] : (t.y + 3 - s.y) * DY[s.dir];
-      if (fabsf(off) < 5 && dist > 0 && dist < 60 && random(100) < (mode == HARD ? 85 : 45)) { int a = hor ? 0 : 1, b = hor ? 2 : 3; dodge = !at(cx + DX[a], cy + DY[a]) ? a : !at(cx + DX[b], cy + DY[b]) ? b : -1; }
+      if (fabsf(off) < 5 && dist > 0 && dist < 60 && random(100) < (mode == HARD ? 85 : mode == NORMAL ? 45 : 18)) { int a = hor ? 0 : 1, b = hor ? 2 : 3; dodge = !at(cx + DX[a], cy + DY[a]) ? a : !at(cx + DX[b], cy + DY[b]) ? b : -1; }
     }
     if (dodge >= 0) botDir = dodge;
-    else if (aim >= 0 && random(100) < (mode == EASY ? 45 : mode == NORMAL ? 75 : 95)) { botDir = aim; botFire = true; }
-    else if (random(100) < (mode == EASY ? 30 : 6)) botDir = random(4);
+    else if (aim >= 0 && botSees < (mode == EASY ? 0.42f : mode == NORMAL ? 0.24f : 0.10f)) botT = 0.08f;                    // щойно помітив — мить на реакцію
+    else if (aim >= 0 && random(100) < (mode == EASY ? 55 : mode == NORMAL ? 78 : 95)) { botDir = aim; botFire = true; }
+    else if (random(100) < (mode == EASY ? 24 : 6)) { botDir = t.dir; if (at(cx + DX[botDir], cy + DY[botDir])) for (int i = 0, d = random(4); i < 4; i++, d = (d + 1) & 3) if (!at(cx + DX[d], cy + DY[d])) { botDir = d; break; } }      // задумався: їде, куди їхав, чи звертає у вільний бік
     else {
       static uint8_t cost[H][W]; memset(cost, 255, sizeof cost); cost[oy][ox] = 0;
       for (int pass = 0; pass < 24; pass++) { bool ch = false; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { uint8_t c = at(x, y); if (c == 3) continue; int best = 255; for (int d = 0; d < 4; d++) { int ax = x + DX[d], ay = y + DY[d]; if (ax >= 0 && ay >= 0 && ax < W && ay < H) best = min(best, (int)cost[ay][ax]); } int v = best + 1 + c * 2; if (v < cost[y][x] && v < 255) { cost[y][x] = v; ch = true; } } if (!ch) break; }

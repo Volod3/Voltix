@@ -1,0 +1,7 @@
+Cave.vap|Cave|fly a drone, hold A|4034
+Echo.vap|Echo|repeat the melody|2655
+Jumper.vap|Jumper|jump up to the stars|3852
+Mines.vap|Mines|find mines, think|4087
+Moon lander.vap|Moon lander|land softly, save fuel|3939
+Night road.vap|Night road|3D race, dodge cars|4532
+Tower.vap|Tower|drop blocks exactly|3560

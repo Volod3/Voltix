@@ -2,8 +2,12 @@
 #pragma once
 #include <Arduino.h>
 
-void clipSetText(const char* s);
+void clipSetText(const char* s);                               // пам'ятає останні кілька текстів, і після перезапуску теж
 const char* clipText();                                        // "" — порожньо
+int  clipCount();                                              // скільки текстів у пам'яті буфера; 0 — найновіший
+bool clipPeek(int i, char* out, size_t n);                     // початок тексту для списку
+void clipPick(int i);                                          // зробити його найновішим
+void clipForget();
 void clipSetFile(const char* path, bool move);
 const char* clipFile();                                        // повний шлях або ""
 bool clipFileMoves();
