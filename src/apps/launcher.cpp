@@ -413,7 +413,7 @@ static const ListItem GAMES[] = {
   {"Arduboy", ICON_FOLDER, MODE_ARDUBOY, "folder"},          // тека з іграми Arduboy (.hex)
 #endif
   {"My games", ICON_MYGAMES, MODE_MYGAMES, "get, share"},     // тека /games: ігри для самої ESP32
-  {"Snake", ICON_SNAKE, MODE_SNAKE, "5 modes"},
+  {"Snake", ICON_SNAKE, MODE_SNAKE, "6 modes, online"},
   {"Pong", ICON_PONG, MODE_PONG, "bot, online"},
   {"Invaders", ICON_INVADER, MODE_SPACE, "shooter"},
   {"Arkanoid", ICON_ARKANOID, MODE_ARKANOID, "20 levels"},

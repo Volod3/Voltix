@@ -11,6 +11,7 @@ static uint8_t gameId = 0;
 static uint8_t peer[6]; static bool havePeer = false;
 static volatile uint32_t lastRx = 0;
 static uint32_t pingMs = 0, pingSent = 0;
+static uint16_t lbId = 0;                                             // номер лобі: приходить у маяку й у згоді
 
 // черга вхідних пакетів (з колбеку Wi-Fi → у loop)
 struct Pkt { uint8_t mac[6]; uint8_t type, len; uint8_t d[200]; };
@@ -45,6 +46,7 @@ int mpRecv(void* buf, int maxLen) {
     lastRx = millis();
     if (p.type == PK_PING) raw(peer, PK_PONG, nullptr, 0);
     else if (p.type == PK_PONG) pingMs = millis() - pingSent;
+    else if (p.type == PK_JOIN) raw(peer, PK_ACCEPT, &lbId, 2);      // згода загубилась дорогою, і друг досі проситься: кажемо ще раз
     else if (p.type == PK_BYE) { lastRx = 0; havePeer = false; }
     else if (p.type == PK_DATA) { got = min((int)p.len, maxLen); memcpy(buf, p.d, got); }   // лишаємо найсвіжіший
   }
@@ -65,11 +67,11 @@ void mpEnd() {
 // ── Лобі (викликати щокадру) ──────────────────────────────────────────────────
 static int lbStage = -1, lbSel = 0;            // -1 — не відкрите, 0 — вибір ролі, 1 — очікування
 static bool lbHost = true;
-static uint32_t lbT0 = 0, lbBeaconT = 0, lbHopT = 0; static uint8_t lbCh = 1; static uint16_t lbId = 0;
+static uint32_t lbT0 = 0, lbBeaconT = 0, lbHopT = 0; static uint8_t lbCh = 1; static uint32_t lbSeenT = 0, lbJoinT = 0;      // коли чули господаря і коли востаннє просились
 
 void mpLobbyOpen(uint8_t gid) {
   gameId = gid; havePeer = false; qh = qt = 0;
-  lbStage = nowBegin() ? 0 : -2; lbSel = 0; lbId = esp_random();
+  lbStage = nowBegin() ? 0 : -2; lbSel = 0; lbSeenT = 0; lbId = esp_random();
   keyConsumeAll();
 }
 
@@ -83,12 +85,13 @@ MpLobbyResult mpLobbyRun(const char* title, bool& isHost) {
   } else {
     if (keyPressed(BTN_B)) { mpEnd(); lbStage = -1; keyConsumeAll(); audioEvent(SND_BACK); return MP_CANCEL; }
     if (lbHost) { if (now - lbBeaconT > 150) { lbBeaconT = now; raw(nullptr, PK_BEACON, &lbId, 2); } }
+    else if (lbSeenT && now - lbSeenT < 1500) { if (now - lbJoinT > 60) { lbJoinT = now; raw(peer, PK_JOIN, &lbId, 2); } }      // господаря чули: лишаємось на його каналі й просимось, доки відповість
     else if (nowCanHop() && now - lbHopT > 220) { lbHopT = now; lbCh = lbCh % 13 + 1; nowChannel(lbCh); }
     Pkt p; nowPoll();
     while (popPkt(p)) {
       if (lbHost && p.type == PK_JOIN) { memcpy(peer, p.mac, 6); raw(peer, PK_ACCEPT, &lbId, 2); havePeer = true; lastRx = now; }
-      else if (!lbHost && p.type == PK_BEACON) { memcpy(peer, p.mac, 6); raw(peer, PK_JOIN, &lbId, 2); }
-      else if (!lbHost && p.type == PK_ACCEPT && !memcmp(p.mac, peer, 6)) { havePeer = true; lastRx = now; }
+      else if (!lbHost && p.type == PK_BEACON) { if (!lbSeenT || now - lbSeenT > 1500) memcpy(peer, p.mac, 6); if (!memcmp(peer, p.mac, 6)) { lbSeenT = now; if (!lbSeenT) lbSeenT = 1; } }
+      else if (!lbHost && lbSeenT && (p.type == PK_ACCEPT || p.type == PK_DATA) && !memcmp(p.mac, peer, 6)) { havePeer = true; lastRx = now; }
     }
     if (nowPretend() && now - lbT0 > 1200) { memset(peer, 0x42, 6); havePeer = true; }
     if (havePeer) {
