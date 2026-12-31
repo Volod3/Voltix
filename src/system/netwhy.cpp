@@ -9,6 +9,6 @@ void netNote(const char* host, int code, uint32_t dns, uint32_t link, uint32_t a
 }
 const char* netWhy(int c, char* b, size_t n) {
   const char* t = c == NE_DNS ? "Can't find the server (DNS)" : c == NE_TCP || c == -1 ? "Server doesn't answer" : c == NE_TLS ? "Secure link failed" : c == NE_MEM || c == -8 ? "Not enough memory" : c == NE_NONET ? "This Wi-Fi has no internet" : c == NE_LOGIN ? "Wi-Fi asks to log in" :
-    c == NE_FILE ? "File is damaged" : c == NE_DISK ? "Disk is full" : c == NE_BIG ? "Answer is too big" : c == NE_URL ? "Bad address" : c == -11 ? "Server is too slow" : c < 0 ? "Connection was lost" : c == 404 || c == 410 ? "Not there any more" : c == 401 || c == 403 || c == 451 ? "Server refused" : c == 429 ? "Too many requests" : c >= 500 ? "Server is down" : "Server error";
+    c >= 300 && c < 400 ? "Moved, going there" : c == NE_FILE ? "File is damaged" : c == NE_DISK ? "Disk is full" : c == NE_BIG ? "Answer is too big" : c == NE_URL ? "Bad address" : c == -11 ? "Server is too slow" : c < 0 ? "Connection was lost" : c == 404 || c == 410 ? "Not there any more" : c == 401 || c == 403 || c == 451 ? "Server refused" : c == 429 ? "Too many requests" : c >= 500 ? "Server is down" : "Server error";
   if (c >= 300) snprintf(b, n, "%s (%d)", t, c); else strlcpy(b, t, n); return b;
 }

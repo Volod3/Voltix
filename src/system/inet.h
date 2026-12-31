@@ -52,6 +52,7 @@ extern volatile uint32_t inetGot, inetSize;      // скільки байтів 
 extern volatile bool inetAbort;        // кинути поточне завантаження цим каналом
 // Наступний запит каналом IJ_SHOP — одразу у файл: на диск пише та сама фонова задача, екран не чекає. good — чи файл цілий
 void inetSaveTo(const char* path, bool (*good)(const char*, size_t));      // пише в тимчасовий файл поруч і лише цілий ставить на місце
+bool inetStore();                      // відповідь уже в пам'яті (качали наперед) — лише записати її туди, куди скаже inetSaveTo(); false — канал зайнятий
 extern volatile uint32_t inetSaved;    // скільки байтів уже на диску
 String urlEncode(const char* s);
 

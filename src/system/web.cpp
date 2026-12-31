@@ -244,7 +244,7 @@ static const WebSet WSETS[] = {
   {"showClock", 0, &vs.showClock, 0, 1}, {"bootLogo", 0, &vs.bootLogo, 0, 1}, {"toastTime", 1, &vs.toastTime, 0, 2},
   {"startScreen", 1, &vs.startScreen, 0, 2}, {"keyClick", 0, &vs.keyClick, 0, 1}, {"gameSpeed", 1, &vs.gameSpeed, 0, 2},
   {"gameSound", 0, &vs.gameSound, 0, 1}, {"gameLed", 0, &vs.gameLed, 0, 1}, {"clock24", 0, &vs.clock24, 0, 1},
-  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 10}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"abLogo", 0, &vs.abLogo, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
+  {"lowBatWarn", 0, &vs.lowBatWarn, 0, 1}, {"aiBot", 1, &vs.aiBot, 0, 10}, {"aiStyle", 1, &vs.aiStyle, 0, 2}, {"kbdHints", 0, &vs.kbdHints, 0, 1}, {"padMode", 1, &vs.padMode, 0, 1}, {"abLogo", 0, &vs.abLogo, 0, 1}, {"abView", 1, &vs.abView, 0, 1}, {"usbHost", 0, &vs.usbHost, 0, 1},
   {"panelTile", 1, &vs.panelTile, 0, 4}, {"powerSave", 1, &vs.powerSave, 0, 2}, {"autoOff", 1, &vs.autoOff, 0, 4}, {"hogWarn", 0, &vs.hogWarn, 0, 1},
 };
 

@@ -13,7 +13,7 @@
 #include "../system/board.h"
 #include "../system/promicro.h"
 #include "../system/pics.h"
-#include "../system/downloads.h"
+#include "../system/library.h"
 #if HAS_ARDUBOY
 #pragma GCC optimize("O2")             // гарячий цикл інтерпретатора — найшвидший код
 // У IRAM лежить лише runCycles (зібраний з -Os, ~7 КБ) — без промахів кешу флешу. Якщо лінкер скаже
@@ -257,30 +257,11 @@ static void cpuReset() {
 }
 
 // ═══════════════════════════ Застосунок ═════════════════════════════════════
-#if HAS_PSRAM
-#define AB_FILES 60
-#else
-#define AB_FILES 20
-#endif
-struct GameFile { char name[FS_NAME]; bool save; };           // save — поруч лежить збереження (.eep)
-static GameFile* files = nullptr; static int nFiles = 0;
-static UiList listL;
 static bool running = false, paused = false; static volatile bool emuLive = false;      // emuLive — гра вже щось намалювала
 static char gamePath[FS_PATH], eepPath[FS_PATH], pendingPath[FS_PATH] = "";
 static bool chip = false, chipLive = false; static uint32_t chipT = 0, chipFrameT = 0; static float chipBar = 0;   // гра на справжньому Pro Micro; chipLive — її перший кадр уже на екрані
 static uint32_t lastT = 0, abHold = 0, sndT = 0;
-static bool renaming = false; static char newName[FS_NAME];
-void shopOpen(); void shopClose(); bool shopRun(); bool shopSample(char* out, size_t n); const char* shopPlay(); static bool shopping = false;      // shop_app.cpp — ігри з інтернету
-
-static void scanFiles() {
-  nFiles = 0;
-  if (!files) files = (GameFile*)bigCalloc(sizeof(GameFile) * AB_FILES);
-  LittleFS.mkdir("/arduboy");
-  if (!files) return;
-  fsList("/arduboy", [](const char* n, bool, void*) { size_t l = strlen(n); if (l > 4 && l < sizeof files[0].name && !strcasecmp(n + l - 4, ".hex")) { strcpy(files[nFiles].name, n); files[nFiles].save = false; nFiles++; } return nFiles < AB_FILES; });
-  for (int i = 1; i < nFiles; i++) for (int j = i; j > 0 && strcasecmp(files[j].name, files[j - 1].name) < 0; j--) std::swap(files[j], files[j - 1]);
-  for (int i = 0; i < nFiles; i++) { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[i].name); strcpy(p + strlen(p) - 4, ".eep"); files[i].save = LittleFS.exists(p); }
-}
+static uint32_t libOut = 0;                                // бібліотеку закрили (вийшли з екрана): коли звільнити її пам'ять
 
 static void saveEep() {
   if (!eepDirty) return;
@@ -698,7 +679,7 @@ static uint8_t chipFb[1024];                              // останній к
 static bool chipWake = false;                             // «Resume» вибрано: чекаємо, доки меню заїде, а кнопки відпустять
 static void chipLeave(const char* msg) {                  // зберегти прогрес і вимкнути чип
   u8g2.clearBuffer(); uiHeader("Arduboy"); u8g2.setFont(UI_FONT); uiCenterStr(38, msg); u8g2.sendBuffer();
-  pmStop(); chip = false; chipWake = false; uiMenuClose(); keyConsumeAll(); scanFiles(); u8g2.startTransition(-1);
+  pmStop(); chip = false; chipWake = false; uiMenuClose(); keyConsumeAll(); u8g2.startTransition(-1);
 }
 static void chipPauseMenu() { chipWake = false; uiMenuOpen(0, "Paused"); }
 
@@ -749,7 +730,7 @@ static void runChip() {
     int r = uiMenuRun(M, 5);
     if (!chipWake) switch (r) {
       case 0: case -2: chipWake = true; uiMenuClose(); break;
-      case 1: uiMenuClose(); chip = false; keyConsumeAll(); scanFiles(); u8g2.startTransition(-1); uiToast("Asleep: open to go on"); return;
+      case 1: uiMenuClose(); chip = false; keyConsumeAll(); u8g2.startTransition(-1); uiToast("Asleep: open to go on"); return;
       case 2: { char n[FS_NAME]; baseName(n, sizeof n); uiScreenshot(n, chipFb); break; }
       case 3: uiMenuClose(); pmRestart(); chipFrameT = 0; chipLive = false; coverLoad(); keyConsumeAll(); return;
       case 4: chipLeave("Saving progress..."); return;
@@ -768,7 +749,7 @@ static void runChip() {
     u8g2.sendBuffer();
     return;
   }
-  chip = false; keyConsumeAll(); scanFiles();
+  chip = false; keyConsumeAll();
 }
 #endif
 
@@ -777,6 +758,7 @@ void arduboyOpen(const char* path) { strlcpy(pendingPath, path, sizeof pendingPa
 // Екран Arduboy покинули посеред гри (будильник, веб-меню): гра не має малювати поверх іншого екрана
 void arduboyService() {
   if (currentMode == MODE_ARDUBOY) return;
+  if (!libOut) libOut = uiStamp(); else if (libOut != 1 && millis() - libOut > 3000) { libOut = 1; libClose(); }      // вийшли — каталог із пам'яті геть, але не одразу: буває, що за мить повертаються
   if (running && !paused) { emuStop(); audioHold(0); saveEep(); paused = true; }
 #if HAS_PROMICRO
   if (chip && !pmPause() && pmState() != PM_PAUSED) { pmStop(); chip = false; }     // повернуться — побачать меню паузи
@@ -785,20 +767,13 @@ void arduboyService() {
 
 static char emuInfo[8];
 void appArduboyRun() {
-  if (navJustEntered()) {
-    scanFiles(); listL = UiList(); if (nFiles) listL.idx = 1, listL.cur = 1; renaming = false; if (shopping) { shopping = false; shopClose(); }
-  }
+  libOut = 0; if (navJustEntered()) libOpen();
   if (pendingPath[0]) {                                    // гру просять запустити з файлів, веб-меню чи консолі — і тоді, коли цей екран уже відкритий
     bool busy = false;
 #if HAS_PROMICRO
     if ((busy = pmState() == PM_BUSY)) pmStop();           // попередня ще пишеться в чип: скасувати й дочекатись
 #endif
-    if (!busy) {
-      char p[FS_PATH]; strcpy(p, pendingPath); pendingPath[0] = 0;
-      if (running) freeAll(); if (shopping) { shopping = false; shopClose(); } renaming = false; if (uiMenuActive()) uiMenuClose();
-      scanFiles(); for (int i = 0; i < nFiles; i++) if (!strncmp(p, "/arduboy/", 9) && !strcasecmp(files[i].name, p + 9)) listL.idx = i + 1, listL.cur = i + 1;
-      startPath(p); return;
-    }
+    if (!busy) { char p[FS_PATH]; strcpy(p, pendingPath); pendingPath[0] = 0; if (running) freeAll(); if (uiMenuActive()) uiMenuClose(); libOpen(p); startPath(p); return; }
   }
 #if HAS_PROMICRO
   if (chip) { runChip(); return; }
@@ -822,60 +797,8 @@ void appArduboyRun() {
     u8g2.sendBuffer();
     return;
   }
-  if (renaming) {
-    KbResult r = kbRun();
-    if (r == KB_DONE && newName[0]) {
-      // перейменувати .hex і збереження .eep разом
-      char from[FS_PATH], to[FS_PATH]; snprintf(from, sizeof from, "/arduboy/%s", files[max(0, listL.idx - 1)].name);
-      for (char* c = newName; *c; c++) if (*c == '/' || *c == '\\') *c = '_';
-      snprintf(to, sizeof to, "/arduboy/%s.hex", newName);
-#if HAS_PROMICRO
-      if (pmHolds(from)) pmStop();                        // спершу зберегти прогрес під старою назвою
-#endif
-      if (LittleFS.rename(from, to)) {
-        strcpy(from + strlen(from) - 4, ".eep"); strcpy(to + strlen(to) - 4, ".eep");
-        if (LittleFS.exists(from)) LittleFS.rename(from, to);
-        fsInvalidate(); uiToast("Renamed");
-      } else uiToast("Rename failed");
-      scanFiles();
-    }
-    if (r != KB_RUNNING) renaming = false;
-    return;
-  }
-  if (shopping) {
-    const bool on = shopRun(); const char* p = shopPlay(); if (on && !p[0]) return;
-    shopping = false; shopClose(); scanFiles(); listL.count = nFiles; keyConsumeAll();
-    if (p[0]) { for (int i = 0; i < nFiles; i++) if (!strcasecmp(files[i].name, p + 9)) { listL.idx = i + 1; listL.cur = i + 1; } startPath(p); return; } u8g2.startTransition(-1);
-  }
   u8g2.setInvert(invertColors);                            // після гри, що інвертувала екран, — як у налаштуваннях
-  { static uint32_t gen = 0; if (gen != dlGen) { gen = dlGen; char was[FS_NAME] = ""; if (listL.idx > 0 && listL.idx <= nFiles) strcpy(was, files[listL.idx - 1].name); scanFiles(); for (int i = 0; i < nFiles; i++) if (!strcmp(files[i].name, was)) listL.idx = i + 1; } }      // доїхала гра з фонового завантаження
-  listL.count = nFiles + 1; listL.top = 13; listL.rowH = 12; listL.visible = 4; listL.wrap = true; listL.w = 62;      // перший рядок — «Get games», праворуч — картинка вибраної гри
-  uiListInput(listL);
-  const int at = listL.idx - 1; bool fired = false; float h = at >= 0 ? uiHold(BTN_A, 700, fired) : 0;
-  if (h > 0.25f) uiHoldShow(h, "Hold A: Rename");
-  if (fired) { strlcpy(newName, files[at].name, sizeof newName); if (char* d = strrchr(newName, '.')) *d = 0; kbOpen("Game name", newName, sizeof newName); renaming = true; return; }
-  if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); navBack(); return; }
-  if ((keyTapped(BTN_A, 650) || keyPressed(BTN_RIGHT))) { audioEvent(SND_SELECT); keyConsumeAll(); if (at < 0) { shopping = true; shopOpen(); u8g2.startTransition(1); return; } { char p[FS_PATH]; snprintf(p, sizeof p, "/arduboy/%s", files[at].name); startPath(p); } return; }
-  u8g2.clearBuffer(); char name[FS_NAME] = "Arduboy", line[24]; if (at >= 0) { strcpy(name, files[at].name); name[strlen(name) - 4] = 0; } uiHeader(name);
-  uiListDraw(listL, [](int i, int y, bool sel, void*) {
-    u8g2.setFont(UI_FONT); if (!i) { uiTextRow(3, y + 9, "Get games", 51, sel); return; } i--; char n[FS_NAME], full[FS_PATH]; strcpy(n, files[i].name); n[strlen(n) - 4] = 0; bool zz = false; snprintf(full, sizeof full, "/arduboy/%s", files[i].name);
-#if HAS_PROMICRO
-    zz = pmHolds(full);
-#endif
-    uiTextRow(3, y + 9, n, zz ? 40 : 51, sel); if (zz) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(45, y + 8, "zz"); }
-  });
-  u8g2.setFont(u8g2_font_4x6_tf);
-  if (at >= 0) {                                          // картинка, а під нею — що буде, коли натиснути
-    bool asleep = false; char full[FS_PATH]; snprintf(full, sizeof full, "/arduboy/%s", files[at].name);
-#if HAS_PROMICRO
-    asleep = pmHolds(full);
-#endif
-    picLive(name, 64, 14); u8g2.drawStr(64, 54, asleep ? "asleep on chip" : files[at].save ? "has a save" : "A: play"); snprintf(line, sizeof line, asleep ? "A: go on" : "game %d of %d", at + 1, nFiles); u8g2.drawStr(64, 62, line);
-  } else {                                                // «Get games» — вітрина: випадкові картинки з каталогу
-    static char pick[48] = ""; static uint32_t t = 0; if (!pick[0] || millis() - t > 2500) { t = millis(); shopSample(pick, sizeof pick); }
-    picLive(pick, 64, 14); if (dlCount()) snprintf(line, sizeof line, "loading: %d", dlCount()); else strcpy(line, "300+ free"); u8g2.drawStr(64, 54, line); u8g2.drawStr(64, 62, nFiles ? "from internet" : "try some!");
-  }
-  u8g2.sendBuffer();
+  char p[FS_PATH]; const LibDo r = libRun(p); if (r == LIB_PLAY) { keyConsumeAll(); startPath(p); } else if (r == LIB_LEAVE) navBack();
 }
 bool arduboyRunning() {
 #if HAS_PROMICRO

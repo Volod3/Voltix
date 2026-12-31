@@ -8,6 +8,7 @@
 enum DlState : uint8_t { DL_NONE, DL_WAIT, DL_LOAD, DL_SAVE, DL_FAIL };
 #if HAS_ARDUBOY
 bool    dlAdd(const char* name, const char* url, const char* path, uint32_t size);   // false — черга повна
+void    dlPeek(const char* url, const char* path);    // сторінку гри відкрито: качаємо її наперед у пам'ять. Натиснуть «Download» — вона вже тут, підуть далі — забудемо
 DlState dlState(const char* path);                    // що з цим файлом зараз
 bool    dlItem(int i, char* name, size_t n, DlState& st);   // i-та в черзі; false — далі немає
 const char* dlItemWhy(int i);

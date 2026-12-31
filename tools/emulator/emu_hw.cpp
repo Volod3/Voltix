@@ -155,7 +155,7 @@ InetStatus inetStatus(InetJob j) {
   if (j == IJ_SHOP && ist[j] == IS_BUSY) { const uint32_t all = inetSize; inetGot = min<uint32_t>(all, (millis() - reqT[j]) * all / 900); }      // «завантаження» триває 0,9 с і росте
   if (ist[j] == IS_BUSY && millis() - reqT[j] > 900) {
     if (netState() != NET_CONNECTED || emuNetErr) { ist[j] = IS_ERROR; return ist[j]; }
-    if (j == IJ_SHOP && saveTo.size()) { File f = LittleFS.open(saveTo.c_str(), "w"); const char* b = inetBody(j); if (f) { f.write((const uint8_t*)b, strlen(b)); f.close(); } inetSaved = strlen(b); saveTo.clear(); }
+    if (j == IJ_SHOP && saveTo.size()) { File f = LittleFS.open(saveTo.c_str(), "w"); const char* b = inetBody(j); if (f) { f.write((const uint8_t*)b, strlen(b)); f.close(); } inetSaved = strlen(b); saveTo.clear(); fsInvalidate(); }
     fill(j); ist[j] = IS_OK;
   }
   return ist[j];
@@ -163,6 +163,10 @@ InetStatus inetStatus(InetJob j) {
 static std::string webUrl; void inetFree(InetJob) {}
 String urlEncode(const char* s) { return String(s); }
 bool inetFetch(const char* u, InetJob j, const char*, size_t, const char*) { if (j != IJ_APP) webUrl = u; if (j == IJ_SHOP) { inetGot = 0; inetSize = 30000; } inetRequest(j); return true; }
+#if defined(BOARD_ULTRA)
+extern "C" int busWrite(int, uint8_t, const uint8_t*, size_t, const uint8_t*, size_t) { return 0; }      // своя шина I2C (i2cbus.c): в емуляторі заліза немає
+#endif
+bool inetStore() { inetGot = inetSize = 1; inetRequest(IJ_SHOP); reqT[IJ_SHOP] = millis() - 700; return true; }
 const char* inetBody(InetJob j) {
   if (j == IJ_APP) return "{\"demo\": 1}";
   if (j == IJ_SHOP) {

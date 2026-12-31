@@ -171,10 +171,18 @@ static const char* lPad(int v) { return v ? "emulator" : "real chip"; }
 static int gAbLogo() { return vs.abLogo; }
 static void sAbLogo(int v) { vs.abLogo = v; saveAll(); }
 #endif
+#if HAS_ARDUBOY
+static int gAbV() { return vs.abView; }
+static void sAbV(int v) { vs.abView = v; saveAll(); }
+static const char* lAbV(int v) { return v ? "list" : "slides"; }
+#endif
 static const Item GAME_ITEMS[] = {
   {"Game speed", T_CHOICE, gGSpeed, sGSpeed, 0, 2, 1, lGSpeed, nullptr},
   {"Game sounds", T_TOGGLE, gGSnd, sGSnd, 0, 1, 1, nullptr, nullptr},
   {"LED effects", T_TOGGLE, gGLed, sGLed, 0, 1, 1, nullptr, nullptr},
+#if HAS_ARDUBOY
+  {"Arduboy menu", T_CHOICE, gAbV, sAbV, 0, 1, 1, lAbV, nullptr},
+#endif
 #if HAS_PROMICRO
   {"Arduboy games", T_CHOICE, gPad, sPad, 0, 1, 1, lPad, nullptr},
   {"Arduboy logo", T_TOGGLE, gAbLogo, sAbLogo, 0, 1, 1, nullptr, nullptr},

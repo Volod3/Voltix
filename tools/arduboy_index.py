@@ -5,7 +5,9 @@
   python3 -I tools/arduboy_index.py /tmp/ac docs/arduboy.txt
 
 Самих ігор у нашому репозиторії немає: лише назви, автори, описи й шлях у збірці, звідки приставка їх і качає.
-Рядок: назва|автор|опис|ліцензія|шлях|КБ;  «*Arcade» — розділ;  «!…» — звідки качати;  «#20261231» — дата списку: приставка бере новіший із двох.
+Першим іде розділ TEAM a.r.g. (tools/teamarg.txt, ті самі рядки): його ігри лежать не у збірці, а в музеї команди
+(github.com/Team-ARG-Museum), тож замість шляху там повна адреса архіву.
+Рядок: назва|автор|опис|ліцензія|шлях або адреса|КБ;  «*Arcade» — розділ;  «!…» — звідки качати;  «#20261231» — дата списку: приставка бере новіший із двох.
 """
 import os, re, sys, time, unicodedata
 src, out = sys.argv[1], sys.argv[2]
@@ -40,9 +42,12 @@ for places in same.values():
     for k, (c, i) in enumerate(places):
         g = cats[c][i]; first = cats[places[0][0]][places[0][1]][0]
         cats[c][i] = (f"{g[0]} ({who[k]})" if by_author else g[0] if not k else f"{first} {k + 1}",) + g[1:]
+arg = [l for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "teamarg.txt"), encoding="utf-8") if l.strip()]; mine = {key(l.split("|")[0]) for l in arg}
+for c in cats: cats[c] = [g for g in cats[c] if key(g[0]) not in mine]                # одна назва — одна гра
 with open(out, "w", encoding="utf-8") as f:
     f.write(time.strftime("!https://raw.githubusercontent.com/eried/ArduboyCollection/master/\n#%Y%m%d\n"))
+    f.write("*TEAM a.r.g.\n" + "".join(arg))
     for c in sorted(cats, key=lambda c: -len(cats[c])):
         f.write(f"*{c}\n")
         for g in sorted(cats[c], key=lambda g: g[0].lower()): f.write("|".join(map(str, g)) + "\n")
-print(sum(map(len, cats.values())), "ігор,", os.path.getsize(out), "байтів;", {c: len(v) for c, v in cats.items()})
+print(len(arg) + sum(map(len, cats.values())), "ігор,", os.path.getsize(out), "байтів;", {c: len(v) for c, v in cats.items()})

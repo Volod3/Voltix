@@ -53,7 +53,7 @@ volatile uint32_t inetGot = 0, inetSize = 0, inetGotT = 0; volatile bool inetAbo
 static const size_t SHOP_MAX = 128 * 1024;
 #if HAS_PSRAM
 // З'єднання, що не закриваються одразу: рукостискання TLS триває близько секунди, а наступний запит до того самого сервера обходиться без нього.
-static const int CONNS = 3; static const uint32_t CONN_IDLE = 25000;
+static const int CONNS = 3; static const uint32_t CONN_IDLE = 60000;
 static Conn* conns[CONNS]; static SemaphoreHandle_t connMx = nullptr;
 static String hostKey(const char* url) { const char* p = strstr(url, "://"); if (!p) return ""; const char* e = p + 3; e += strcspn(e, "/?#"); String k; k.concat(url, e - url); return k; }
 static Conn* connGet(const char* url, bool& warm) {
@@ -73,13 +73,30 @@ static bool connSweep() {                                    // закрити �
 struct CountStr : StreamString { size_t write(const uint8_t* b, size_t n) override { inetGot = inetGot + n; return StreamString::write(b, n); } size_t write(uint8_t c) override { return write(&c, 1); } };      // рахує, скільки вже приїхало
 // Ігри й список приїжджають стиснутими (gzip): 30 КБ замість 78, а розпаковує їх готова функція з пам'яті самого чипа.
 #include "esp32s3/rom/miniz.h"
-static bool gunzip(String& s, size_t limit) {               // true — розпаковано (або й не було стиснуто)
-  const uint8_t* p = (const uint8_t*)s.c_str(); const size_t n = s.length(); if (n < 18 || p[0] != 0x1F || p[1] != 0x8B || p[2] != 8) return true;
-  size_t a = 10; const uint8_t f = p[3]; if (f & 4) a += 2 + (p[a] | p[a + 1] << 8); for (uint8_t bit : {8, 16}) if (f & bit) { while (a < n && p[a]) a++; a++; } if (f & 2) a += 2;
-  const uint32_t size = p[n - 4] | p[n - 3] << 8 | p[n - 2] << 16 | (uint32_t)p[n - 1] << 24; if (a + 8 >= n || !size || size > limit) return false;
+static bool inflate(String& s, const uint8_t* from, size_t n, size_t size) {      // from лежить у самому s; розпаковане стає на його місце
   tinfl_decompressor* d = (tinfl_decompressor*)malloc(sizeof(tinfl_decompressor)); uint8_t* o = (uint8_t*)bigAlloc(size); bool ok = false;      // 11 КБ стану — у купі, а не на стеку задачі
-  if (d && o) { tinfl_init(d); size_t in = n - 8 - a, out = size; ok = tinfl_decompress(d, p + a, &in, o, o, &out, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) == TINFL_STATUS_DONE && out == size; }
+  if (d && o) { tinfl_init(d); size_t in = n, out = size; ok = tinfl_decompress(d, from, &in, o, o, &out, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) == TINFL_STATUS_DONE && out == size; }
   free(d); if (ok) { s = String(); ok = s.concat((const char*)o, size); } free(o); return ok;
+}
+static uint32_t le(const uint8_t* p, int n) { uint32_t v = 0; while (n--) v = v << 8 | p[n]; return v; }
+// Архів .zip (ігри TEAM a.r.g. лежать у музеї саме так): беремо перший .hex із його змісту, решту — ліцензію — лишаємо
+static bool unzip(String& s, size_t limit) {
+  const uint8_t* p = (const uint8_t*)s.c_str(); const size_t n = s.length(); if (n < 100) return false;
+  size_t e = n - 22; while (e && le(p + e, 4) != 0x06054B50) e--; if (!e) return false; size_t at = le(p + e + 16, 4);
+  for (int k = le(p + e + 10, 2); k > 0 && at + 46 < n && le(p + at, 4) == 0x02014B50; k--) {
+    const uint32_t how = le(p + at + 10, 2), in = le(p + at + 20, 4), out = le(p + at + 24, 4), name = le(p + at + 28, 2), head = le(p + at + 42, 4); const char* f = (const char*)p + at + 46;
+    if (at + 46 + name <= n && name > 4 && !strncasecmp(f + name - 4, ".hex", 4) && *f != '_' && head + 30 < n) {
+      const size_t from = head + 30 + le(p + head + 26, 2) + le(p + head + 28, 2); if (from + in > n || !out || out > limit) return false;
+      if (how == 8) return inflate(s, p + from, in, out); if (how) return false; String t; if (!t.concat((const char*)p + from, in)) return false; s = std::move(t); return true;
+    }
+    at += 46 + name + le(p + at + 30, 2) + le(p + at + 32, 2);
+  }
+  return false;
+}
+static bool unpack(String& s, size_t limit) {               // true — розпаковано (або й не було стиснуто)
+  const uint8_t* p = (const uint8_t*)s.c_str(); const size_t n = s.length(); if (n > 4 && le(p, 4) == 0x04034B50) return unzip(s, limit); if (n < 18 || p[0] != 0x1F || p[1] != 0x8B || p[2] != 8) return true;
+  size_t a = 10; const uint8_t f = p[3]; if (f & 4) a += 2 + (p[a] | p[a + 1] << 8); for (uint8_t bit : {8, 16}) if (f & bit) { while (a < n && p[a]) a++; a++; } if (f & 2) a += 2;
+  const uint32_t size = le(p + n - 4, 4); return a + 8 < n && size && size <= limit && inflate(s, p + a, n - 8 - a, size);
 }
 #else
 static Conn* connGet(const char*, bool& warm) { warm = false; return new (std::nothrow) Conn(); }      // WROOM: пам'яті на відкриті з'єднання немає — після відповіді все звільняємо
@@ -95,17 +112,17 @@ static bool readAll(HTTPClient& h, String& out, bool count, uint32_t timeoutMs) 
   }
   free(b); return out.length() == n;
 }
-// limit — найбільша відповідь у байтах
-static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String* post, const char* type, size_t limit, const char* agent) {
+// limit — найбільша відповідь у байтах; to — сюди лягає нова адреса, якщо сервер каже шукати деінде
+static int httpOnce(const char* url, String& out, uint32_t timeoutMs, const String* post, const char* type, size_t limit, const char* agent, String& to) {
   const bool https = !strncmp(url, "https", 5), shop = limit == SHOP_MAX, sends = post && post->length(); int code = -1; char host[64]; const int port = splitUrl(url, host, sizeof host); if (!port) return NE_URL;
   for (int go = 0; go < 2 && !(shop && inetAbort); go++) {
     bool warm; Conn* c = connGet(url, warm); if (!c) { code = NE_MEM; vTaskDelay(pdMS_TO_TICKS(100)); continue; } out = String();
     uint32_t t0 = millis(), dns = 0, link = 0; int tls = 0; warm = warm && (https ? c->tls.connected() : c->plain.connected()); code = 0;
     if (!warm) { if (https) { c->tls.setInsecure(); c->tls.setHandshakeTimeout(timeoutMs / 1000 + 2); c->tls.setTimeout((timeoutMs + 500) / 1000); } code = netLink(https ? &c->tls : nullptr, &c->plain, host, port, timeoutMs, &dns, &link, &tls); }
-    bool got = false;
+    bool got = false, moved = false;
     if (!code) {
       HTTPClient& h = c->http; h.setReuse(HAS_PSRAM); if (!(https ? h.begin(c->tls, url) : h.begin(c->plain, url))) { connPut(c, false); return NE_URL; }
-      h.setTimeout(timeoutMs); h.setConnectTimeout(timeoutMs); h.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); h.setUserAgent(agent); if (sends) h.addHeader("Content-Type", type);
+      h.setTimeout(timeoutMs); h.setConnectTimeout(timeoutMs); h.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS); h.setUserAgent(agent); if (sends) h.addHeader("Content-Type", type);
 #if HAS_PSRAM
       if (shop) h.addHeader("Accept-Encoding", "gzip");
 #endif
@@ -116,16 +133,26 @@ static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String
         if (h.getSize() > 0) { if (!readAll(h, out, shop, timeoutMs)) { out = String(); code = NE_CUT; got = shop && inetAbort; } }
 #if HAS_PSRAM
         else if (shop) { CountStr s; inetGot = 0; h.writeToStream(&s); out = std::move(static_cast<String&>(s)); }
-        if (shop && code > 0 && !gunzip(out, limit)) { out = String(); code = NE_CUT; }
+        if (shop && code > 0 && !unpack(out, limit)) { out = String(); code = NE_CUT; }
 #endif
         if (code > 0 && h.getSize() <= 0 && !shop) out = h.getString();
         if (out.length() > limit) { out = String(); code = NE_BIG; }
       }
-      if (code == 200) h.end();
+      moved = code == 301 || code == 302 || code == 303 || code == 307 || code == 308; if (moved && (!sends || code > 303)) to = h.getLocation();
+      if (code == 200 || moved) h.end();
     }
-    const uint32_t all = millis() - t0; netNote(host, code, dns, link, all, out.length(), tls, warm); connPut(c, code == 200); if (got || netState() != NET_CONNECTED) return code;
+    const uint32_t all = millis() - t0; netNote(host, code, dns, link, all, out.length(), tls, warm); connPut(c, code == 200 || moved); if (got || netState() != NET_CONNECTED) return code;
     if (sends && !(warm && all < 1500)) return code;         // надсилання повторюємо лише тоді, коли сервер сам закрив старе з'єднання
     if (!warm) vTaskDelay(pdMS_TO_TICKS(300));               // DNS/TLS іноді з другої спроби
+  }
+  return code;
+}
+// Переадресація — окремий запит зі своїм з'єднанням: обидва сервери (GitHub і його сховище) лишаються на зв'язку, і наступна гра приїжджає вдвічі швидше
+static int httpDo(const char* url, String& out, uint32_t timeoutMs, const String* post, const char* type, size_t limit, const char* agent) {
+  String at = url, to; int code = 0;
+  for (int hop = 0; hop < 5; hop++) {
+    to = String(); code = httpOnce(at.c_str(), out, timeoutMs, post, type, limit, agent, to); if (!to.length()) break;
+    if (to[0] == '/') { const int host = at.indexOf('/', 8); at = (host < 0 ? at : at.substring(0, host)) + to; } else at = to;
   }
   return code;
 }
@@ -330,7 +357,7 @@ static int saveBody(const String& b) {                      // 200 або NE_…
 #endif
 static void jobFetch(InetJob j) {
   String& body = fBody[j - IJ_APP]; const String& url = fUrl[j - IJ_APP]; String& post = fPost[j - IJ_APP]; const bool sends = post.length(), shop = j == IJ_SHOP;
-  int code = httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), shop ? SHOP_MAX : 48 * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String();      // Вікіпедія відмовляє безіменним клієнтам
+  int code = !url.length() ? 200 : httpDo(url.c_str(), body, 8000, sends ? &post : nullptr, fType[j - IJ_APP].c_str(), shop ? SHOP_MAX : 48 * 1024, "GameOS/" VOLTIX_VERSION " (ESP32 handheld console; HTTPClient)"); post = String();      // Вікіпедія відмовляє безіменним клієнтам
 #if HAS_PSRAM
   if (shop && !inetAbort && (code < 0 || code >= 403) && code != 404 && code != NE_BIG && !strncmp(url.c_str(), "https://raw.githubusercontent.com/", 34)) {      // GitHub мовчить — той самий файл є в jsDelivr: /хто/що/гілка/шлях → gh/хто/що@гілка/шлях
     const char* p = url.c_str() + 34; const char* a = strchr(p, '/'); const char* b = a ? strchr(a + 1, '/') : nullptr;
@@ -343,6 +370,7 @@ static void jobFetch(InetJob j) {
   if (code == 200 || (sends && code > 200 && code < 300)) status[j] = IS_OK; else setWhy(j, code);
 }
 bool inetFetch(const char* url, InetJob j, const char* post, size_t n, const char* type) { if (j < IJ_APP || status[j] == IS_BUSY || strlen(url) > 1000) return false; fUrl[j - IJ_APP] = url; String& p = fPost[j - IJ_APP]; p = String(); if (post) { p.concat(post, n); fType[j - IJ_APP] = type ? type : "text/plain"; } inetRequest(j); return true; }
+bool inetStore() { if (status[IJ_SHOP] == IS_BUSY) return false; fUrl[IJ_SHOP - IJ_APP] = String(); fPost[IJ_SHOP - IJ_APP] = String(); inetRequest(IJ_SHOP); return true; }
 const char* inetBody(InetJob j) { return fBody[j - IJ_APP].c_str(); }
 size_t inetBodyLen(InetJob j) { return fBody[j - IJ_APP].length(); }
 void inetFree(InetJob j) { if (status[j] != IS_BUSY) fBody[j - IJ_APP] = String(); }

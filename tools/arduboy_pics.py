@@ -7,10 +7,13 @@
   python3 -I tools/arduboy_pics.py /tmp/ac                 # → docs/arduboy.pic, близько двох хвилин
   python3 -I tools/arduboy_pics.py /tmp/ac --sheet аркуш   # ще й аркуші, щоб переглянути очима
 
+Ігри TEAM a.r.g. у списку мають повну адресу архіву: поклади ці .zip у ту саму теку, поруч зі збіркою. Файлу гри в теці немає —
+картинка лишається тою, що вже є в docs/arduboy.pic, тож додати кілька ігор можна й без усієї збірки.
+
 Жодної чужої картинки тут немає: кожну гру запускає емулятор прошивки і знімає два її справжні кадри —
 заставку і саму гру. Файл читає src/system/pics.cpp, там же описано формат.
 """
-import ctypes, math, os, re, shutil, subprocess, sys, tempfile
+import ctypes, math, os, re, shutil, subprocess, sys, tempfile, zipfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 SO = os.environ.get("SO") or os.path.join(HERE, "emulator", "build", "libgameos_ultra.so"); INDEX = os.path.join(ROOT, "docs", "arduboy.txt"); OUT = os.path.join(ROOT, "docs", "arduboy.pic")
@@ -25,10 +28,19 @@ FIX.update({f"Lode Runner (Level {x})": "=Lode Runner (Level 1 to 40)" for x in 
 FIX.update(dict.fromkeys(("Joustish", "Orbs", "Picovaders", "Tackle Box", "Jet Pac", "The Quest for Truth", "The Quest for Truth 2", "Space Knife", "CosmicPods", "TiMiNoo", "Sudoku-NBP", "Magic 8 Arduball",
        "Epic Mini Games!", "ArduSaver", "Oh, You're Gunna Die"), "rich"))
 
+# Ігри TEAM a.r.g. починаються кнопкою B, тож до самої гри в них ідемо іншими кнопками; тоді й кадри — за секундами
+PLAY = dict.fromkeys(("Begemmed", "Bubble Pop", "Dice of Fate", "Dungeons 2", "Epic Crates of Mass Destruction", "Escaper Droid", "Fantasy Rampage", "Helmets & Hordes", "Mystic Balloon", "Outpost Defense",
+       "Pico Racers", "Pinball", "Reverse Mermaid Hockey", "Shadow Runner", "Sirene", "Star Flight", "Sunfire", "Tanked", "Trolly Fish", "Virus LQP-79"), "b1500 b1500 b1500 r1200 b1500 a1500 b1500 R1200 b1200 u900 b900")
+PLAY["Arduventure"] = "b1200 b1200 b300 b300 b300 u400 b1500 b1200 b1200 b1200 b1200 b1200 b1200 b1200 R1500 D1500 b1000 L1500 U1500"
+PLAY["Blob Attack"] = "b1500 b1500 d600 d600 r300 d600 d600 l300 l300 d600 d800 r300 r300 d800 d800 l300 d800 d800 d900 r200 r200 d900"
+FIX.update({"Arduventure": (10.9, 20.4), "Begemmed": (10.0, 14.0), "Blob Attack": (10.0, 23.5), "Bubble Pop": (10.0, 24.4), "Dice of Fate": (10.0, 11.6), "Dungeons 2": (10.0, 22.0), "Epic Crates of Mass Destruction": (10.0, 15.6),
+       "Escaper Droid": (10.0, 22.8), "Fantasy Rampage": (10.0, 20.4), "Helmets & Hordes": (10.0, 14.0), "Mystic Balloon": (10.0, 23.6), "Outpost Defense": (10.0, 14.0), "Pico Racers": (10.0, 11.6), "Pinball": (10.0, 20.4),
+       "Reverse Mermaid Hockey": (10.0, 14.8), "Shadow Runner": (10.8, 13.2), "Sirene": (10.0, 17.2), "Star Flight": (10.0, 24.4), "Sunfire": (10.0, 14.0), "Tanked": (10.0, 11.6), "Trolly Fish": (10.0, 14.0), "Virus LQP-79": (10.0, 25.2)})
+
 # ── Знімання: один процес — одна гра ─────────────────────────────────────────
 STEP, IDLE = 50, 11000                                # знімок кожні 50 мс; стільки мс гру не чіпаємо — вийде заставка
 KEYS = [(4, 1500), (4, 1500), (3, 1500), (4, 1500), (4, 1100), (1, 1100), (4, 1100), (3, 1100), (4, 1100), (5, 1100)]      # далі тиснемо: A, A, вправо, A…
-def one(hexf, out):
+def one(hexf, out, keys=""):
     L = ctypes.CDLL(SO); L.emu_start.argtypes = [ctypes.c_char_p, ctypes.c_int]; L.emu_frame.argtypes = [ctypes.c_char_p]; L.emu_set.argtypes = [ctypes.c_char_p, ctypes.c_int]; L.emu_pc.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
     data = tempfile.mkdtemp(prefix="abpic"); os.makedirs(data + "/fs/arduboy"); shutil.copy(hexf, data + "/fs/arduboy/g.hex")
     def tap(k, ms): L.emu_key(k, 1, 1); L.emu_key(k, 0, ms)
@@ -41,7 +53,14 @@ def one(hexf, out):
             if fr and fr[-1][2] == f and fr[-1][0] == phase: fr[-1][1] += 1
             else: fr.append([phase, 1, f])
     run(IDLE, 0)
-    for i, (k, ms) in enumerate(KEYS): tap(k, 140); run(ms, i + 1)
+    if keys:                                          # своя послідовність: «b1500 r300 …» — кнопка (u d l r a b, . — нічого) і скільки мс після неї; великою — тримати весь цей час
+        for i, w in enumerate(keys.split()):
+            k, ms = "udlrab".find(w[0].lower()), int(w[1:]); hold = w[0].isupper()
+            if k < 0: run(ms, i + 1)
+            elif hold: L.emu_key(k, 1, 1); run(ms, i + 1); L.emu_key(k, 0, 1)
+            else: tap(k, 140); run(ms, i + 1)
+    else:
+        for i, (k, ms) in enumerate(KEYS): tap(k, 140); run(ms, i + 1)
     with open(out, "wb") as o:
         for ph, c, f in fr: o.write(bytes([ph]) + c.to_bytes(2, "little") + f)
     shutil.rmtree(data, ignore_errors=True); os._exit(0)            # без деструкторів: потоки прошивки ще живі
@@ -115,6 +134,20 @@ def encode(cx, prob):
         v = (x1 + (1 << (32 - 8 * n)) - 1) >> (32 - 8 * n) << (32 - 8 * n)
         if v <= x2: return bytes(o[:-4]) + v.to_bytes(4, "big")[:n]
     return bytes(o)
+def decode(job):                                      # так само, як picGet() у прошивці
+    prob, d = job; d = d + bytes(8); x1, x2, x, i = 0, 0xFFFFFFFF, int.from_bytes(d[:4], "big"), 4; r = [[0] * 136 for _ in range(66)]; out = bytearray(1024)
+    for y in range(64):
+        c, u, v = r[y + 2], r[y + 1], r[y]
+        for k in range(128):
+            j = k + 4; mid = x1 + ((x2 - x1) >> 8) * prob[c[j-1] | c[j-2] << 1 | c[j-3] << 2 | c[j-4] << 3 | u[j-2] << 4 | u[j-1] << 5 | u[j] << 6 | u[j+1] << 7 | u[j+2] << 8 | v[j-1] << 9 | v[j] << 10 | v[j+1] << 11]
+            if x <= mid: x2 = mid; c[j] = 1; out[(y >> 3) * 128 + k] |= 1 << (y & 7)
+            else: x1 = mid + 1
+            while not (x1 ^ x2) & 0xFF000000: x1 = x1 << 8 & 0xFFFFFFFF; x2 = (x2 << 8 & 0xFFFFFFFF) | 255; x = (x << 8 & 0xFFFFFFFF) | (d[i] if i < len(d) else 0); i += 1
+    return bytes(out)
+def old_pics(ex):                                     # {хеш назви: (заставка, гра)} — те, що вже є
+    if not os.path.exists(OUT): return {}
+    b = open(OUT, "rb").read(); n = int.from_bytes(b[4:6], "little"); prob = b[8:4104]; h = [int.from_bytes(b[4104 + i * 8:4108 + i * 8], "little") for i in range(n)]; o = 4104 + n * 8; off = [int.from_bytes(b[o + i * 3:o + i * 3 + 3], "little") for i in range(2 * n + 1)]; o += len(off) * 3
+    f = list(ex.map(decode, [(prob, b[o + x:o + y]) if y > x else (prob, b"") for x, y in zip(off, off[1:])], chunksize=8)); return {h[i]: tuple(f[2 * i + k] if off[2 * i + k + 1] > off[2 * i + k] else None for k in (0, 1)) for i in range(n)}
 def name_hash(s):
     h = 2166136261
     for ch in s.lower():
@@ -126,21 +159,34 @@ def main():
     src = sys.argv[1]; games = []
     for l in open(INDEX, encoding="utf-8"):
         if l.strip() and l[0] not in "!*#": f = l.rstrip("\n").split("|"); games.append((f[0], f[4]))
-    work = os.environ.get("KEEP") or tempfile.mkdtemp(prefix="abpics"); os.makedirs(work, exist_ok=True); path = lambda i: os.path.join(work, f"{i:03d}.bin")
+    work = os.environ.get("KEEP") or tempfile.mkdtemp(prefix="abpics"); os.makedirs(work, exist_ok=True); path = lambda i: os.path.join(work, f"{name_hash(games[i][0]):08x}.bin")
+    def hexof(i):                                       # файл гри в теці; архів розпаковуємо
+        p = games[i][1]; f = os.path.join(src, os.path.basename(p) if "://" in p else p)
+        if not os.path.exists(f): return None
+        if not f.lower().endswith(".zip"): return f
+        with zipfile.ZipFile(f) as z:
+            for n in z.namelist():
+                if n.lower().endswith(".hex"):
+                    with open(path(i) + ".hex", "wb") as o: o.write(z.read(n))
+                    return path(i) + ".hex"
     def shoot(i):
         if os.path.exists(path(i)): return
-        try: r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--one", os.path.join(src, games[i][1]), path(i)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+        f = hexof(i)
+        if not f: return
+        try: r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--one", f, path(i), PLAY.get(games[i][0], "")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
         except subprocess.TimeoutExpired: print("не запустилась:", games[i][0])
     jobs = int(os.environ.get("JOBS", 6))
     with ThreadPoolExecutor(jobs) as ex: list(ex.map(shoot, range(len(games))))
+    new = [i for i in range(len(games)) if os.path.exists(path(i))]; print("знято:", len(new))
     with ProcessPoolExecutor(jobs) as ex:
         count = {}
-        for k in ex.map(kinds, [path(i) for i in range(len(games))], chunksize=8):
+        for k in ex.map(kinds, [path(i) for i in new], chunksize=8):
             for h in k: count[h] = count.get(h, 0) + 1
         common = {h for h, n in count.items() if n >= 3}              # однакове в кількох іграх — логотип студії чи бібліотеки, а не гра
-        pics = list(ex.map(choose, [(path(i), FIX.get(games[i][0]), common) for i in range(len(games))], chunksize=8)); at_name = {g[0]: i for i, g in enumerate(games)}
-    for i, g in enumerate(games):
-        f = FIX.get(g[0], "")
+        have = old_pics(ex) if len(new) < len(games) else {}; pics = [have.get(name_hash(g[0]), (None, None)) for g in games]; at_name = {g[0]: i for i, g in enumerate(games)}
+        for i, p in zip(new, ex.map(choose, [(path(i), FIX.get(games[i][0]), common) for i in new], chunksize=8)): pics[i] = p
+    for i in new:
+        g = games[i]; f = FIX.get(g[0], "")
         if f[:1] == "=": pics[i] = (pics[at_name[f[1:]]][0], pics[i][1] or pics[at_name[f[1:]]][1])
     flat = [f for p in pics for f in p]
     with ProcessPoolExecutor(jobs) as ex: cx = list(ex.map(contexts, [f for f in flat if f], chunksize=16))
@@ -157,7 +203,7 @@ def main():
         for v in off: o.write(v.to_bytes(3, "little"))
         o.write(data)
     print(len(games), "ігор,", sum(1 for f in flat if f), "кадрів,", os.path.getsize(OUT), "байтів")
-    if "--sheet" in sys.argv: sheets(games, pics, sys.argv[sys.argv.index("--sheet") + 1])
+    if "--sheet" in sys.argv: pick = new or range(len(games)); sheets([games[i] for i in pick], [pics[i] for i in pick], sys.argv[sys.argv.index("--sheet") + 1])
     if not os.environ.get("KEEP"): shutil.rmtree(work)
 
 def sheets(games, pics, out, per=66):
@@ -173,5 +219,5 @@ def sheets(games, pics, out, per=66):
         sh.save(f"{out}{k // per}.png")
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--one": one(sys.argv[2], sys.argv[3])
+    if sys.argv[1] == "--one": one(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "")
     main()

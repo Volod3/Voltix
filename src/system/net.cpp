@@ -6,6 +6,8 @@
 #include <WiFi.h>
 #include <Preferences.h>
 #include <esp_netif.h>
+#include <esp_netif_net_stack.h>
+#include <lwip/netif.h>
 #include "httpd.h"
 #include <ESPmDNS.h>
 #include <esp_wifi.h>
@@ -156,7 +158,9 @@ static void lookDone(int n) {             // що видно → до кого �
 static void joined() {                    // запам'ятати точку для швидкого старту; запасні DNS — телефонна точка доступу іноді не відповідає на запити імен
   LastAp l = {}, was = {}; l.id = hashOf(curSsid); l.ch = WiFi.channel(); if (const uint8_t* m = WiFi.BSSID()) memcpy(l.mac, m, 6);
   Preferences pr; pr.begin("lastap", false); pr.getBytes("ap", &was, sizeof was); if (memcmp(&l, &was, sizeof l)) pr.putBytes("ap", &l, sizeof l); pr.end();
-  if (esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF")) { esp_netif_dns_info_t d = {}; d.ip.type = ESP_IPADDR_TYPE_V4; d.ip.u_addr.ip4.addr = (uint32_t)IPAddress(1, 1, 1, 1); esp_netif_set_dns_info(nif, ESP_NETIF_DNS_BACKUP, &d); d.ip.u_addr.ip4.addr = (uint32_t)IPAddress(8, 8, 8, 8); esp_netif_set_dns_info(nif, ESP_NETIF_DNS_FALLBACK, &d); }
+  if (esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF")) { esp_netif_dns_info_t d = {}; d.ip.type = ESP_IPADDR_TYPE_V4; d.ip.u_addr.ip4.addr = (uint32_t)IPAddress(1, 1, 1, 1); esp_netif_set_dns_info(nif, ESP_NETIF_DNS_BACKUP, &d); d.ip.u_addr.ip4.addr = (uint32_t)IPAddress(8, 8, 8, 8); esp_netif_set_dns_info(nif, ESP_NETIF_DNS_FALLBACK, &d);
+    // Мобільна мережа часто не пропускає повних пакетів (стандарт 3GPP радить 1358 байтів, а телефон дописує своє) — «інтернет є, а нічого не вантажиться». Просимо менші: на швидкості це не позначається
+    if (netif* n = (netif*)esp_netif_get_netif_impl(nif)) n->mtu = 1320; }
 }
 void netBegin() {
   WiFi.persistent(false);                 // свої паролі тримаємо в NVS самі
