@@ -13,7 +13,7 @@ def console(idx, board, data, log, pipe):
         c = pipe.recv()
         if c[0] == "run": L.emu_run(c[1])
         elif c[0] == "steps": shoot.run(L, "d", c[1], data)
-        elif c[0] == "game": shoot.run(L, "d", scenarios.game("Shahed") + [("wait", 700), ("key", "left"), ("key", "a"), ("wait", 500)], data)
+        elif c[0] == "game": shoot.run(L, "d", scenarios.game("Shahed") + ([("key", "a"), ("wait", 900)] if board == "wroom" else []) + [("wait", 700), ("key", "left"), ("key", "a"), ("wait", 500)], data)
         elif c[0] == "shot": L.emu_frame(buf); pipe.send(buf.raw); continue
         else: os._exit(0)
         pipe.send(1)

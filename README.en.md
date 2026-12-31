@@ -12,7 +12,7 @@ Games, multiplayer, a real Arduboy chip, your own apps, AI chat, Wi-Fi, Bluetoot
 <p align="center"><img src="docs/img/tour.gif" width="384" alt="Menu, About, space station"> <img src="docs/img/games.gif" width="384" alt="Snake, Invaders, Arkanoid, Tanks"></p>
 <p align="center"><img src="docs/img/library.gif" width="384" alt="Arduboy game library"> <img src="docs/img/about.gif" width="384" alt="About pages"></p>
 
-- **Games:** Snake (6 modes), Pong, Invaders with bosses, a 20-level Arkanoid, Flappy, Tanks, Hopper, Blocks, 2048, and two 3D games: **Bunker**, a DOOM-style shooter, and **Nova**, a space flight. With a gyroscope there is also **Marble**. Speed is the same at any frame rate.
+- **Games:** Snake (6 modes), Pong, Invaders with bosses, a 20-level Arkanoid, Flappy, Tanks, Hopper, Blocks, 2048, and two 3D games: **Bunker**, a DOOM-style shooter, and **Shahed**, a comic arcade game: shoot drones down from a pickup truck or fly a hacked one back to its sender, with a duel for two consoles. With a gyroscope there is also **Marble**. Speed is the same at any frame rate.
 - **Two consoles:** Snake, Pong, Flappy and Tanks over ESP-NOW, no router needed.
 - **Arduboy (Ultra):** 300+ free games with covers and descriptions, downloaded on the console, with a separate TEAM a.r.g. section. They run on a real ATmega32U4 and can be paused, left and resumed.
 - **Friends:** two consoles send each other messages, games and files without the internet.

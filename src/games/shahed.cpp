@@ -15,7 +15,7 @@ static const int ND = 12, NB = 26, NF = 84, NO = 44, NS = 64, FR = ND - 1; stati
 enum Kind : uint8_t { STD, JET, DECOY, TYRES, DOLL, FLOWER };
 struct Type { int16_t hp, pts; float sp, s; uint8_t scrap; };
 static const Type TY[] = {{4, 100, 11, 1.6f, 8}, {3, 150, 18, 1.4f, 10}, {2, 30, 9, 1.6f, 3}, {11, 200, 8.5f, 1.8f, 15}, {46, 500, 6.5f, 3.3f, 20}, {150, 1500, 5.5f, 4.2f, 90}};
-enum Life : uint8_t { OFF, FLYING, FALLING, WRECK, TOWED };
+enum Life : uint8_t { OFF, FLYING, DROPPING, WRECK, TOWED };
 struct Dr { V3 p, v; float hd, yaw, roll, pit, t, lit, hit, s, sp, wob, wide, gy, puff; int16_t hp, full; uint8_t k, st, gen, petals; };      // hd — курс, gy — бажана висота
 struct Shot { V3 p, v; float t; bool on; };
 enum Puff : uint8_t { SMOKE, FIRE, SPARK, CHIP, FEATHER, JUICE };
@@ -74,7 +74,7 @@ static void rim(float cx, float cz, int kind) {                // чорний �
 }
 
 // ── Частинки ─────────────────────────────────────────────────────────────────
-static void bit(uint8_t k, const V3& p, const V3& v, float life, float r) { Bit* b = m->f; for (auto& q : m->f) { if (q.t >= q.life) { b = &q; break; } if (q.life - q.t < b->life - b->t) b = &q; } *b = {p, v, 0, life, r, k}; }
+static void mote(uint8_t k, const V3& p, const V3& v, float life, float r) { Bit* b = m->f; for (auto& q : m->f) { if (q.t >= q.life) { b = &q; break; } if (q.life - q.t < b->life - b->t) b = &q; } *b = {p, v, 0, life, r, k}; }
 static void bitsRun(float dt) {
   for (auto& q : m->f) if (q.t < q.life) { q.t += dt; if (q.k == SMOKE) { q.v = q.v * (1 - ease(dt, 1.4f)); q.v.y += 1.6f * dt; } else if (q.k == FEATHER) { q.v = q.v * (1 - ease(dt, 2.5f)); q.v.y -= 2.4f * dt; q.p.x += gSin(q.t * 6 + q.r * 90) * dt * 1.6f; } else if (q.k != FIRE) q.v.y -= 15 * dt; q.p = q.p + q.v * dt; if (q.p.y < .08f) { q.p.y = .08f; q.v = {q.v.x * .5f, fabsf(q.v.y) * .35f, q.v.z * .5f}; } }
 }
@@ -84,8 +84,8 @@ static void bitsDraw() {
     case CHIP: { const float a = q.t * 11 + q.r * 40, r = q.r; const V3 e = {gSin(a) * r, gCos(a) * r, gSin(a * .7f) * r}; r3::tri(q.p - e, q.p + e, q.p + V3{e.y, -e.x, r * .6f}, L5, 7, false); break; } case FEATHER: { const float a = gSin(q.t * 6 + q.r * 90); r3::line(q.p - V3{q.r, a * q.r, 0}, q.p + V3{q.r, a * q.r, 0}, L5); break; } } }
 }
 static void boom(const V3& p, float k) {
-  for (int i = 0; i < 6; i++) bit(FIRE, p + any(.8f * k), any(3 * k), rnd(.25f, .5f), rnd(.9f, 1.8f) * k); for (int i = 0; i < 6; i++) bit(SMOKE, p + any(k), any(3.5f * k) + V3{0, 1.5f, 0}, rnd(.8f, 1.7f), rnd(.8f, 1.5f) * k);
-  for (int i = 0; i < 11; i++) { V3 v = any(13); v.y = fabsf(v.y) + 2; bit(SPARK, p, v, rnd(.4f, .9f), .1f); } for (int i = 0; i < 8; i++) { V3 v = any(9); v.y = fabsf(v.y) * 1.3f; bit(CHIP, p, v, rnd(.9f, 1.8f), rnd(.18f, .4f) * k); }
+  for (int i = 0; i < 6; i++) mote(FIRE, p + any(.8f * k), any(3 * k), rnd(.25f, .5f), rnd(.9f, 1.8f) * k); for (int i = 0; i < 6; i++) mote(SMOKE, p + any(k), any(3.5f * k) + V3{0, 1.5f, 0}, rnd(.8f, 1.7f), rnd(.8f, 1.5f) * k);
+  for (int i = 0; i < 11; i++) { V3 v = any(13); v.y = fabsf(v.y) + 2; mote(SPARK, p, v, rnd(.4f, .9f), .1f); } for (int i = 0; i < 8; i++) { V3 v = any(9); v.y = fabsf(v.y) * 1.3f; mote(CHIP, p, v, rnd(.9f, 1.8f), rnd(.18f, .4f) * k); }
   const float d = len(p - cam); jolt = max(jolt, min(1.0f, 14 * k / (d + 6))); audioTone(210, 25); audioTone(120, 45); audioTone(70, 70); ledFlash(255, 130, 0, 130);
 }
 
@@ -183,7 +183,7 @@ static void actors() {                                        // усе, що р
 }
 static void sideRun(float dt) {
   if (stork.on) { stork.p = stork.p + stork.v * dt; stork.p.y += gSin(T * 1.7f) * dt; if ((stork.t -= dt) < 0) stork.on = false; } if (geese.on) { geese.p = geese.p + geese.v * dt; if ((geese.t -= dt) < 0) geese.on = false; if (fmodf(geese.t, .5f) < dt && geese.t > 1.4f) { audioTone(640, 25, 150); audioTone(480, 35, 150); } }
-  if (vasyl.on) { vasyl.p = vasyl.p + vasyl.v * dt; vasyl.p.y = fabsf(gSin(T * 13)) * .07f; if ((vasyl.t -= dt) < 0) vasyl.on = false; if (fmodf(T, .22f) < dt) bit(SMOKE, vasyl.p + V3{vasyl.v.x > 0 ? -1.3f : 1.3f, .5f, 0}, {0, .5f, 0}, .7f, .35f); } armT += dt;
+  if (vasyl.on) { vasyl.p = vasyl.p + vasyl.v * dt; vasyl.p.y = fabsf(gSin(T * 13)) * .07f; if ((vasyl.t -= dt) < 0) vasyl.on = false; if (fmodf(T, .22f) < dt) mote(SMOKE, vasyl.p + V3{vasyl.v.x > 0 ? -1.3f : 1.3f, .5f, 0}, {0, .5f, 0}, .7f, .35f); } armT += dt;
 }
 
 // ── Оборона: дрони, кулі, хвилі ──────────────────────────────────────────────
@@ -203,15 +203,15 @@ static void pop(int n, const V3& p) {
 }
 static void addScore(int n, const V3& p) { if (n < 0 && score < (uint32_t)-n) score = 0; else score += n; pop(n, p); }
 static void down(Dr& q, bool byJar) {                          // збито
-  if (online) { myPts++; pop(1, q.p); q.st = FALLING; q.t = 0; q.v = q.v * .85f; q.v.y = 2.5f; q.wob = 1; q.hit = 0; boom(q.p, .8f); return; }
+  if (online) { myPts++; pop(1, q.p); q.st = DROPPING; q.t = 0; q.v = q.v * .85f; q.v.y = 2.5f; q.wob = 1; q.hit = 0; boom(q.p, .8f); return; }
   const Type& y = TY[q.k]; chain = min(chain + 1, 5); combo = 5; s.downed++; addScore(y.pts / (q.gen ? q.gen * 2 : 1) * chain, q.p); s.scrap += y.scrap >> q.gen; jarN += 11 + 7 * up(GRANNY);
-  if (q.k == DOLL) { bossLeft--; for (int i = 0; i < 12; i++) bit(CHIP, q.p, any(11), rnd(.6f, 1.4f), .5f); boom(q.p, .8f + q.s * .2f); const Dr o = q; q.st = OFF; if (o.gen < 2) for (int e = -1; e <= 1; e += 2) if (Dr* c = launch(DOLL, 0, 50, 10, 0, o.gy + e * 1.5f)) { const V3 l = {gCos(o.hd), 0, -gSin(o.hd)}; c->p = o.p + l * (e * 3.5f); c->hd = c->yaw = o.hd; c->gen = o.gen + 1; c->s = o.s * .66f; c->sp = o.sp * 1.12f; c->hp = c->full = max(4, (int)(o.full * .42f)); c->wob = o.wob + e; c->lit = 1; } if (o.gen == 0) talk("There is another one inside!"); else if (!bossLeft) talk("And the last one is empty"); return; }
+  if (q.k == DOLL) { bossLeft--; for (int i = 0; i < 12; i++) mote(CHIP, q.p, any(11), rnd(.6f, 1.4f), .5f); boom(q.p, .8f + q.s * .2f); const Dr o = q; q.st = OFF; if (o.gen < 2) for (int e = -1; e <= 1; e += 2) if (Dr* c = launch(DOLL, 0, 50, 10, 0, o.gy + e * 1.5f)) { const V3 l = {gCos(o.hd), 0, -gSin(o.hd)}; c->p = o.p + l * (e * 3.5f); c->hd = c->yaw = o.hd; c->gen = o.gen + 1; c->s = o.s * .66f; c->sp = o.sp * 1.12f; c->hp = c->full = max(4, (int)(o.full * .42f)); c->wob = o.wob + e; c->lit = 1; } if (o.gen == 0) talk("There is another one inside!"); else if (!bossLeft) talk("And the last one is empty"); return; }
   if (q.k == FLOWER) { bossLeft = 0; for (int i = 0; i < 4; i++) boom(q.p + any(5), 1.5f); talk("The geranium has wilted", 4); }
-  q.st = FALLING; q.t = 0; q.v = q.v * .85f; q.v.y = 2.5f; q.wob = dice(2) ? 1 : -1; q.hit = 0; boom(q.p, q.s * .5f); if (byJar) for (int i = 0; i < 16; i++) bit(JUICE, q.p, any(8), rnd(.6f, 1.3f), rnd(.2f, .5f));
+  q.st = DROPPING; q.t = 0; q.v = q.v * .85f; q.v.y = 2.5f; q.wob = dice(2) ? 1 : -1; q.hit = 0; boom(q.p, q.s * .5f); if (byJar) for (int i = 0; i < 16; i++) mote(JUICE, q.p, any(8), rnd(.6f, 1.3f), rnd(.2f, .5f));
   if (q.k == DECOY && !byJar) talk("It was a cardboard one"); else if (q.k == TYRES) talk("Winter tyres. In summer!"); else if (chain == 3) talk("Three in a row!"); else if (chain == 5) { talk("The geese applaud"); audioTone(784, 40); audioTone(1047, 60); }
 }
 static void hurt(Dr& q, float n) {
-  if (q.st != FLYING) return; q.hit = .07f; q.lit = 1.6f; q.hp -= (int)n; if (q.k == FLOWER) { const int c = constrain((int)ceilf((q.hp - q.full * .3f) / (q.full * .7f) * 8), 0, 8); while (q.petals > c) { q.petals--; for (int i = 0; i < 3; i++) bit(FEATHER, q.p + any(4), any(5), 2.4f, .9f); talk(q.petals ? q.petals & 1 ? "It loves me..." : "It loves me not..." : "All petals gone: finish it!"); audioTone(900 - q.petals * 40, 50); } } if (q.hp <= 0) down(q, false);
+  if (q.st != FLYING) return; q.hit = .07f; q.lit = 1.6f; q.hp -= (int)n; if (q.k == FLOWER) { const int c = constrain((int)ceilf((q.hp - q.full * .3f) / (q.full * .7f) * 8), 0, 8); while (q.petals > c) { q.petals--; for (int i = 0; i < 3; i++) mote(FEATHER, q.p + any(4), any(5), 2.4f, .9f); talk(q.petals ? q.petals & 1 ? "It loves me..." : "It loves me not..." : "All petals gone: finish it!"); audioTone(900 - q.petals * 40, 50); } } if (q.hp <= 0) down(q, false);
 }
 static void gone(Dr& q) {                                      // пролетів над нами
   if (online) { q.st = OFF; return; }
@@ -224,25 +224,25 @@ static void dronesRun(float dt) {
     if (q.st == FLYING) {
       const V3 dir = {gSin(q.hd), 0, gCos(q.hd)}, side = {dir.z, 0, -dir.x}, o = q.p; if (i != FR) { const float w = q.t * 1.5f + q.wob; q.p = q.p + dir * (q.sp * dt) + side * (gCos(w) * q.wide * 1.5f * dt); const float d = sqrtf(q.p.x * q.p.x + q.p.z * q.p.z); q.p.y += ((q.gy - q.p.y) * constrain(1.2f - d / 70, .08f, 1.0f) + gSin(w * 1.4f) * 1.1f) * dt; q.v = (q.p - o) * (1 / max(dt, .001f)); q.roll = gSin(w) * q.wide * .13f; q.pit = -q.v.y * .02f; q.yaw = q.hd + gCos(w) * .07f * q.wide; if (q.p.x * dir.x + q.p.z * dir.z > 13) { gone(q); continue; } }
       else { q.v = nv_; q.p = mix(q.p + nv_ * dt, np_ + nv_ * min(age_, .3f), ease(dt, 12)); }
-      const V3 e = q.p - cam; const float l = len(e), k = dot(e, A), off = sqrtf(max(0.0f, l * l - k * k)); if (dusk || (k > 0 && off < k * c + q.s * .8f)) q.lit = min(1.6f, q.lit + dt * 7); else q.lit = max(0.0f, q.lit - dt * 1.3f); if (q.hp < q.full * .5f && (q.puff -= dt) < 0) { q.puff = .16f; bit(SMOKE, q.p - dir * q.s, {0, .5f, 0}, .8f, .6f); }
+      const V3 e = q.p - cam; const float l = len(e), k = dot(e, A), off = sqrtf(max(0.0f, l * l - k * k)); if (dusk || (k > 0 && off < k * c + q.s * .8f)) q.lit = min(1.6f, q.lit + dt * 7); else q.lit = max(0.0f, q.lit - dt * 1.3f); if (q.hp < q.full * .5f && (q.puff -= dt) < 0) { q.puff = .16f; mote(SMOKE, q.p - dir * q.s, {0, .5f, 0}, .8f, .6f); }
       V3 f; if (q.lit > .3f && leadOf(q, f)) { f = f - cam; if (dot(f, A) > len(f) * .99f) near_ = true; }
-    } else if (q.st == FALLING) { q.v.y -= 13 * dt; q.p = q.p + q.v * dt; q.roll += q.wob * 5 * dt; q.pit += (1.1f - q.pit) * ease(dt, 1.2f); q.yaw += q.wob * 2 * dt; if ((q.puff -= dt) < 0) { q.puff = .05f; bit(SMOKE, q.p, any(.8f), 1.1f, .8f); if (dice(2)) bit(FIRE, q.p, any(1), .3f, .7f); }
+    } else if (q.st == DROPPING) { q.v.y -= 13 * dt; q.p = q.p + q.v * dt; q.roll += q.wob * 5 * dt; q.pit += (1.1f - q.pit) * ease(dt, 1.2f); q.yaw += q.wob * 2 * dt; if ((q.puff -= dt) < 0) { q.puff = .05f; mote(SMOKE, q.p, any(.8f), 1.1f, .8f); if (dice(2)) mote(FIRE, q.p, any(1), .3f, .7f); }
       if (q.p.y < .5f) { q.p.y = .35f; boom(q.p, .7f + q.s * .25f); q.st = WRECK; q.t = 0; q.roll = q.wob * .35f; q.pit = .5f; if (i == FR) q.st = OFF; const float d = sqrtf(q.p.x * q.p.x + q.p.z * q.p.z); if (d > 70 || d < 15) q.st = OFF; } }
-    else if (q.st == WRECK) { if ((q.puff -= dt) < 0) { q.puff = .35f; bit(SMOKE, q.p + V3{0, .5f, 0}, {.4f, 1.4f, 0}, 1.6f, .7f); } if (q.t > 25 && tow.w != i) q.st = OFF; }
+    else if (q.st == WRECK) { if ((q.puff -= dt) < 0) { q.puff = .35f; mote(SMOKE, q.p + V3{0, .5f, 0}, {.4f, 1.4f, 0}, 1.6f, .7f); } if (q.t > 25 && tow.w != i) q.st = OFF; }
   }
 }
 static void towRun(float dt) {                                 // трактор забирає збите
   if (!tow.on) { for (int i = 0; i < ND - 1; i++) if (m->d[i].st == WRECK && m->d[i].t > .8f) { tow.on = true; tow.w = i; tow.hook = false; tow.dir = m->d[i].p.x > 0 ? -1 : 1; tow.p = {-tow.dir * 62, 0, m->d[i].p.z + .01f}; break; } return; }
-  Dr& w = m->d[tow.w]; tow.p.x += tow.dir * (tow.hook ? 9 : 16) * dt; tow.p.y = fabsf(gSin(T * 9)) * .06f; if (fmodf(T, .15f) < dt) bit(SMOKE, tow.p + V3{tow.dir * 1.6f, 3.3f, 0}, {-tow.dir * 1.f, 1.5f, 0}, .7f, .4f);
+  Dr& w = m->d[tow.w]; tow.p.x += tow.dir * (tow.hook ? 9 : 16) * dt; tow.p.y = fabsf(gSin(T * 9)) * .06f; if (fmodf(T, .15f) < dt) mote(SMOKE, tow.p + V3{tow.dir * 1.6f, 3.3f, 0}, {-tow.dir * 1.f, 1.5f, 0}, .7f, .4f);
   if (!tow.hook) { if (w.st != WRECK) { if (fabsf(tow.p.x) > 70) tow.on = false; } else if ((tow.p.x - w.p.x) * tow.dir > 5) { tow.hook = true; w.st = TOWED; static const char* const J[] = {"Tractor: finders keepers!", "Tractor: a new fence!", "Tractor: fits my shed", "Tractor: nobody saw this"}; if (dice(2)) talk(J[dice(4)]); } }
   else { w.p.x = tow.p.x - tow.dir * 5; w.yaw = tow.dir > 0 ? 1.57f : -1.57f; w.roll = .12f; w.pit = -.1f; w.p.y = .5f; if (fabsf(tow.p.x) > 68) { w.st = OFF; tow.on = false; if (!online) s.scrap += 5; audioTone(1200, 20, 120); audioTone(1600, 30, 120); } }
 }
 static void shotsRun(float dt, bool mine) {
   for (auto& b : m->b) if (b.on) {
-    const V3 o = b.p; b.p = b.p + b.v * dt; if ((b.t += dt) > 1.05f || b.p.y < 0) { if (b.p.y < 0) bit(SMOKE, {b.p.x, .2f, b.p.z}, {0, 1, 0}, .4f, .4f); b.on = false; continue; } if (!mine) continue;
+    const V3 o = b.p; b.p = b.p + b.v * dt; if ((b.t += dt) > 1.05f || b.p.y < 0) { if (b.p.y < 0) mote(SMOKE, {b.p.x, .2f, b.p.z}, {0, 1, 0}, .4f, .4f); b.on = false; continue; } if (!mine) continue;
     const V3 e = b.p - o; const float ee = max(.001f, dot(e, e)); auto hit = [&](const V3& c, float r) { const float k = constrain(dot(c - o, e) / ee, 0.0f, 1.0f); const V3 q = o + e * k - c; return dot(q, q) < r * r; };
-    if (stork.on && !stork.done && hit(stork.p, 1.7f)) { b.on = false; stork.done = true; for (int i = 0; i < 9; i++) bit(FEATHER, stork.p, any(3), 2, .3f); stork.v = stork.v * 1.6f; addScore(-200, stork.p); chain = 0; talk("Stork: I WILL complain!", 3.5f); audioTone(900, 40); audioTone(500, 60); audioTone(300, 90); continue; }
-    for (int i = 0; i < ND; i++) { Dr& q = m->d[i]; if (q.st == FLYING && hit(q.p, q.s * (q.k >= DOLL ? 1.25f : 1.45f) + .35f)) { b.on = false; for (int k = 0; k < 3; k++) bit(SPARK, b.p, any(8), .25f, .1f); audioTone(1500, 6, 140); if (i == FR) { netHit();  q.hit = .07f; q.lit = 1.6f; } else hurt(q, 1 + .3f * up(BARREL) + (dice(10) < 3 * up(BARREL) ? 1 : 0)); break; } }
+    if (stork.on && !stork.done && hit(stork.p, 1.7f)) { b.on = false; stork.done = true; for (int i = 0; i < 9; i++) mote(FEATHER, stork.p, any(3), 2, .3f); stork.v = stork.v * 1.6f; addScore(-200, stork.p); chain = 0; talk("Stork: I WILL complain!", 3.5f); audioTone(900, 40); audioTone(500, 60); audioTone(300, 90); continue; }
+    for (int i = 0; i < ND; i++) { Dr& q = m->d[i]; if (q.st == FLYING && hit(q.p, q.s * (q.k >= DOLL ? 1.25f : 1.45f) + .35f)) { b.on = false; for (int k = 0; k < 3; k++) mote(SPARK, b.p, any(8), .25f, .1f); audioTone(1500, 6, 140); if (i == FR) { netHit();  q.hit = .07f; q.lit = 1.6f; } else hurt(q, 1 + .3f * up(BARREL) + (dice(10) < 3 * up(BARREL) ? 1 : 0)); break; } }
   }
 }
 static bool fire(const V3& from, float yaw, float pit) { for (auto& b : m->b) if (!b.on) { const V3 d = {gSin(yaw) * gCos(pit), gSin(pit), gCos(yaw) * gCos(pit)}; b.on = true; b.t = 0; b.p = from + d * 1.8f; b.v = d * VB; return true; } return false; }
@@ -266,7 +266,7 @@ static void gunRun(float dt) {                                 // приціл, 
   fireT = .145f - .016f * up(BARREL); heat += .050f - .005f * up(BARREL); rec = 1; flash = .06f; fireNow = true; barrelN = up(BARREL) > 2 ? barrelN ^ 1 : 0; beltN += .5f; if (beltN > 8) beltN = 0; fire(cam + cR * (barrelN ? .05f : .20f) + cU * -.48f, aYaw, aPit); gSpark(84, 60, rnd(20, 45), rnd(-50, -25), .6f, 160); aPit += .0035f; aYaw += rnd(-.003f, .003f); buzTone(dice(2) ? 330 : 290, 9); if (heat >= 1) { heat = 1; hot = true; talk("Too hot! Pour some coffee"); audioTone(1900, 30); audioTone(1500, 60); }
 }
 static void grannyRun(float dt) {
-  if (jar.on) { Dr& q = m->d[jar.w]; jar.t += dt * 1.15f; const float k = min(1.0f, jar.t); jar.p = mix(jar.a, q.p, k); jar.p.y += 5 * 4 * k * (1 - k) * .5f; if (q.st != FLYING) jar.on = false; else if (k >= 1) { jar.on = false; audioTone(1300, 20); audioTone(700, 30); if (q.k >= DOLL) { for (int i = 0; i < 16; i++) bit(JUICE, q.p, any(9), 1.1f, .5f); hurt(q, 14 + 6 * up(GRANNY)); } else down(q, true); } return; }
+  if (jar.on) { Dr& q = m->d[jar.w]; jar.t += dt * 1.15f; const float k = min(1.0f, jar.t); jar.p = mix(jar.a, q.p, k); jar.p.y += 5 * 4 * k * (1 - k) * .5f; if (q.st != FLYING) jar.on = false; else if (k >= 1) { jar.on = false; audioTone(1300, 20); audioTone(700, 30); if (q.k >= DOLL) { for (int i = 0; i < 16; i++) mote(JUICE, q.p, any(9), 1.1f, .5f); hurt(q, 14 + 6 * up(GRANNY)); } else down(q, true); } return; }
   if (jarN < 100 || armT < 2) return; int b = -1; float bd = 62; for (int i = 0; i < ND - 1; i++) if (m->d[i].st == FLYING && m->d[i].k != DECOY) { const float d = len(m->d[i].p - GRAN); if (d < bd) { bd = d; b = i; } } if (b < 0) return;
   jarN = 0; jar.on = true; jar.w = b; jar.t = 0; jar.a = GRAN + V3{.4f, 2.3f, 0}; armT = 0; static const char* const J[] = {"Granny: for my onions!", "Granny: pickled, 2019!", "Granny: catch, dear!"}; talk(J[dice(3)]); audioTone(500, 40); audioTone(800, 40);
 }
@@ -278,7 +278,7 @@ static void waveOn(int n) {
 }
 static void defStart(int w) { score = 0; record = false; best = s.bestDef; lives = 5; aYaw = cYaw = 0; aPit = cPit = .2f; vYaw = vPit = 0; jarN = 40; seed ^= millis() * 2654435761u; if (!seed) seed = 7; gFxClear(); memset(pops, 0, sizeof pops); waveOn(w); }
 static void spawnRun(float dt) {
-  int fly = 0; for (int i = 0; i < ND - 1; i++) fly += m->d[i].st == FLYING || m->d[i].st == FALLING; waveT += dt;
+  int fly = 0; for (int i = 0; i < ND - 1; i++) fly += m->d[i].st == FLYING || m->d[i].st == DROPPING; waveT += dt;
   if (!stork.on && !stork.done && !bossWave && waveT > stork.t && stork.t > 0) { stork.on = true; const float e = dice(2) ? 1 : -1, a = aYaw + rnd(-.3f, .3f); stork.v = {gCos(a) * 6.5f * e, 0, -gSin(a) * 6.5f * e}; stork.p = {gSin(a) * 27, rnd(8, 13), gCos(a) * 27}; stork.p = stork.p - stork.v * 5; stork.hd = atan2f(stork.v.x, stork.v.z); stork.t = 11; stork.done = false; }
   if (!vasyl.on && !vasyl.done && wave > 1 && waveT > vasyl.t && vasyl.t > 0) { vasyl.on = true; const float e = dice(2) ? 1 : -1; vasyl.p = {-e * 58, 0, ROAD - .6f}; vasyl.v = {e * 8.5f, 0, 0}; vasyl.hd = e * 1.5708f; vasyl.t = 13; }
   if (toGo > 0) { if (!grpN) { grpN = bossWave ? 1 : min(toGo, 1 + dice(min(4, 1 + wave / 2))); const float lim = min(1.35f, .5f + wave * .16f); grpA = rnd(-lim, lim); const int r = dice(100); grpK = wave > 3 && r < 14 + wave ? JET : wave > 5 && r > 88 - wave ? TYRES : wave > 1 && r > 62 ? DECOY : STD; if (bossWave) grpK = wave % 10 ? DOLL : FLOWER, grpA = 0; }
@@ -394,7 +394,7 @@ static void thingsRun(float dt, float step) {
       case GEESE: h = !o.hit && fabsf(dy) < 1.3f && fabsf(dx) < 3.6f; w = W_GOOSE; break; case MILL: { const float k = o.s, by_ = fy - 7.2f * k; h = fabsf(dx) < 2.0f * k && fy < 8 * k; if (!h && dx * dx + by_ * by_ < 40 * k * k) { const float a = wrap((atan2f(by_, dx) - o.a) * 4) / 4; h = fabsf(a) < .20f; } w = W_MILL; break; } case HAY: h = fabsf(dx) < 2.3f && fy < 3; w = W_HAY; break;
       case LAMP: { const float a = .75f * gSin(o.a), along = dx * gSin(a) + fy * gCos(a), off = fabsf(dx * gCos(a) - fy * gSin(a)); if (edge && !o.hit && along > 0 && off < 1.0f + along * .11f) { o.hit = true; if (inv <= 0) { lit = true; sig = max(.02f, sig - .28f); talk(BUMP[W_LAMP]); why = W_LAMP; audioTone(1700, 40); audioTone(1300, 60); ledFlash(255, 255, 255, 250); } } h = fabsf(dx) < 1.6f && fy < 2.4f; w = W_LAMP; break; }
       default: if (dx * dx + dy * dy < (o.k == STAMP ? 4.2f : 7)) take(o); continue; }
-    if (h && edge && !(o.hit && o.k != LAMP)) { o.hit = true; bump(w); if (o.k == GEESE || o.k == TREE) for (int i = 0; i < 9; i++) bit(FEATHER, o.p + V3{rnd(-2, 2), o.k == TREE ? o.s * .7f : 0, 0}, any(4), 1.6f, .3f); }
+    if (h && edge && !(o.hit && o.k != LAMP)) { o.hit = true; bump(w); if (o.k == GEESE || o.k == TREE) for (int i = 0; i < 9; i++) mote(FEATHER, o.p + V3{rnd(-2, 2), o.k == TREE ? o.s * .7f : 0, 0}, any(4), 1.6f, .3f); }
   }
 }
 static void stampDraw(const V3& p, float a, float z) { const float c = gCos(a) * z, n = gSin(a) * z; const V3 X = {c, 0, n}, Y = {0, z * .8f, 0}; r3::quad(p - X - Y, p + X - Y, p + X + Y, p - X + Y, L5, 6, false); if (fabsf(c) > z * .4f) { const V3 q = p + V3{0, 0, -.12f}; r3::ball(q, z * .42f, 0, 0); } }
@@ -426,7 +426,7 @@ static void steer(float dt, float top) {
 #if defined(GAMEOS_EMU)
   if (bot) pilot(ix, iy);
 #endif
-  vx += (ix * top - vx) * ease(dt, 6); vy += (iy * top * .78f - vy) * ease(dt, 6); fx += vx * dt; fy += vy * dt; if (fabsf(fx) > 14.5f) { fx = constrain(fx, -14.5f, 14.5f); vx *= .5f; } if (fy > 13) { fy = 13; vy = min(vy, 0.0f); } if (fy < 1.5f) { fy = 1.5f; vy = max(vy, 0.0f); if (fmodf(T, .1f) < dt) bit(SMOKE, {online ? -fx : fx, .3f, online ? NETD - fd : fd}, {0, 1, 0}, .5f, .5f); }
+  vx += (ix * top - vx) * ease(dt, 6); vy += (iy * top * .78f - vy) * ease(dt, 6); fx += vx * dt; fy += vy * dt; if (fabsf(fx) > 14.5f) { fx = constrain(fx, -14.5f, 14.5f); vx *= .5f; } if (fy > 13) { fy = 13; vy = min(vy, 0.0f); } if (fy < 1.5f) { fy = 1.5f; vy = max(vy, 0.0f); if (fmodf(T, .1f) < dt) mote(SMOKE, {online ? -fx : fx, .3f, online ? NETD - fd : fd}, {0, 1, 0}, .5f, .5f); }
 }
 static void flyHud() {
   char b[20]; snprintf(b, sizeof b, "%u", (unsigned)score); label(2, 7, b); u8g2.setDrawColor(0); u8g2.drawBox(40, 0, 48, 8); u8g2.drawBox(106, 0, 22, 8); u8g2.setDrawColor(1); u8g2.drawHLine(42, 4, 38); const int k = (int)(38 * min(1.0f, fd / goal)); u8g2.drawBox(41 + k, 2, 3, 5); u8g2.drawBox(81, 2, 5, 4); u8g2.drawPixel(82, 6); u8g2.drawPixel(85, 6);      // скільки лишилось до пускової
@@ -446,7 +446,7 @@ static void flyRun(float dt) {
 #endif
   turbo = gas ? 1.55f : 1; const float step = deadT > 0 ? spd * dt * .35f : spd * turbo * dt; fd += step; total += step; score += (int)(total) - (int)(total - step); inv = max(0.0f, inv - dt); if (deadT <= 0) { steer(dt, 13.5f); sig -= dt * (gas ? .042f : .020f); if (goal - fd > 95 && fd > nextZ - 95) { row(nextZ); nextZ += 17 - min(5.0f, lvl * .8f); } }
   if (sig <= 0 && deadT <= 0) { sig = 0; why = W_SIGNAL; deadT = .001f; talk("Signal lost: it turned around"); audioTone(900, 80); audioTone(600, 120); audioTone(300, 200); } if (sig < .22f && sig > 0 && fmodf(T, .7f) < dt) audioTone(1900, 30, 140); if ((jokeT -= dt) < 0 && sayT <= 0) { jokeT = rnd(6, 10); talk(JOKE[dice(CNT(JOKE))]); audioTone(700, 12, 120); audioTone(900, 12, 120); }
-  thingsRun(dt, step); shotsRun(dt, false); if (lit) { lit = false; for (int i = 0; i < 9; i++) fire({fx + rnd(-14, 14), 0, fd + 26 + rnd(-4, 4)}, rnd(-.4f, .4f) + 3.14f, rnd(.3f, .6f)); } bitsRun(dt); if (hull == 1 && fmodf(T, .12f) < dt) bit(SMOKE, {fx, fy, fd - 1.2f}, {0, .5f, 0}, .6f, .35f);
+  thingsRun(dt, step); shotsRun(dt, false); if (lit) { lit = false; for (int i = 0; i < 9; i++) fire({fx + rnd(-14, 14), 0, fd + 26 + rnd(-4, 4)}, rnd(-.4f, .4f) + 3.14f, rnd(.3f, .6f)); } bitsRun(dt); if (hull == 1 && fmodf(T, .12f) < dt) mote(SMOKE, {fx, fy, fd - 1.2f}, {0, .5f, 0}, .6f, .35f);
   flyView(dt); flyHud(); cardDraw(dt); gFxDraw(dt); u8g2.sendBuffer(); if ((engT -= dt) < 0 && !audioBusy()) { engT = .12f; audioTone((gas ? 125 : 88) + (int)(vy * 2) + dice(7), 60, 60); }
   if (deadT > 0) { if ((deadT += dt) > 1.6f) { s.dist = max<uint32_t>(s.dist, min(65000.0f, total)); if (score > s.bestFly) { s.bestFly = score; record = true; } best = s.bestFly; save(); st = OVER; DBG("впав: %s, посилка %d, %.0f м, марок %d", END[why], lvl, total, stamps); } } else if (fd >= goal) { st = HOME; homeT = 0; memset(m->f, 0, sizeof m->f); u8g2.startTransition(0, 250); }
 }
@@ -455,7 +455,7 @@ static void homeRun(float dt) {
   static float roll[4]; static bool done; const float t0 = homeT; homeT += dt; const float t = homeT; if (t0 == 0) { done = false; talk("Crew: gone for lunch", 2.4f); setCard("", ""); cardT = 0; } dusk = lvl % 4 == 1; jolt = max(0.0f, jolt - dt * 1.4f); const float j = jolt * jolt * .05f; look({gSin(t * .12f) * 4 - 1, 3.4f, -13.5f}, -gSin(t * .12f) * .28f + gSin(T * 47) * j, .03f + gSin(T * 61) * j, 0, 75); lights(); beamOn = false; haloN = 0; moonOn = dot(moon, cF) > .3f;
   if (t > 2.5f && !done) { done = true; boom({0, 2.5f, 0}, 1.7f); boom({2.5f, 2, -.5f}, 1.2f); boom({-2.5f, 2, -.5f}, 1.2f); jolt = 1; for (float& r : roll) r = 0; vibroGame(200); audioTone(60, 260); score += 500; s.scrap += 25 + lvl * 10; if (lvl > s.sends) s.sends = min(250, lvl); if (hull < 3) hull++; save(); }
   const float sq = t > 1.5f && t < 2.5f ? .30f * fabsf(gSin((t - 1.5f) * 9)) * (2.5f - t) : 0; r3::begin(); carrier({0, 0, 0}, 1.5708f, done ? .75f : sq, done); if (t < 2.5f) { Dr q; const float k = min(1.0f, t / 1.5f), e = 1 - (1 - k) * (1 - k); vx = vy = 0; me(q, {-24 + 23 * e, 11 - 7.6f * e + (k >= 1 ? -sq : 0), 0}, 1.5708f); q.pit = k < 1 ? .28f : -.10f; q.s = 1.3f; drone(q, true); }
-  if (done) { for (int i = 0; i < 4; i++) { const float v = (i - 1.5f) * 4.2f, u = t - 2.5f, x = (i - 1.5f) * 2 + v * u * (1.2f - min(.8f, u * .2f)); wheel({x, .6f + fabsf(gSin(u * 5 + i)) * max(0.0f, 1.6f - u) * 1.2f, -2.5f - i * .5f}, .6f); } if (fmodf(t, .12f) < dt) bit(SMOKE, {rnd(-3, 3), 2, 0}, {.5f, 2.5f, 0}, 1.6f, .9f); }
+  if (done) { for (int i = 0; i < 4; i++) { const float v = (i - 1.5f) * 4.2f, u = t - 2.5f, x = (i - 1.5f) * 2 + v * u * (1.2f - min(.8f, u * .2f)); wheel({x, .6f + fabsf(gSin(u * 5 + i)) * max(0.0f, 1.6f - u) * 1.2f, -2.5f - i * .5f}, .6f); } if (fmodf(t, .12f) < dt) mote(SMOKE, {rnd(-3, 3), 2, 0}, {.5f, 2.5f, 0}, 1.6f, .9f); }
   hay({-13, 0, 14}, 1.3f); tree({14, 0, 12}, 9, false); tree({19, 0, 16}, 11, true); grass(0, 0, 30, 0); r3::line({-60, 0, 3.4f}, {60, 0, 3.4f}, L5); r3::line({-60, 0, -5.6f}, {60, 0, -5.6f}, L5); bitsRun(dt); bitsDraw(); rim(cam.x, cam.z, 1); stars(); r3::sky(skyTone); r3::show(); gFxDraw(dt);
   if (t > 3.1f) { const float k = min(1.0f, (t - 3.1f) * 5); const int o = (int)((1 - k) * 26), w = 116 + o, h = 17 + o / 2; if (t0 <= 3.3f && t > 3.3f) { audioTone(110, 60); audioTone(80, 90); jolt = .5f; } u8g2.setDrawColor(0); u8g2.drawBox(64 - w / 2 - 1, 14 - o / 4 - 1, w + 2, h + 2); u8g2.setDrawColor(1); u8g2.drawFrame(64 - w / 2, 14 - o / 4, w, h); u8g2.drawFrame(64 - w / 2 + 2, 16 - o / 4, w - 4, h - 4); if (k >= 1) { u8g2.setFont(u8g2_font_helvB08_tr); uiCenterFit(64, 26, "RETURN TO SENDER", 110); } char b[34]; if (t > 3.9f) { snprintf(b, sizeof b, "+500   scrap +%d", 25 + lvl * 10); label(64, 41, b, 1); } if (t > 4.6f) label(64, 62, "A: next parcel", 1); } else saying();      // штамп із розмаху
   u8g2.sendBuffer(); if (keyPressed(BTN_B)) { gPauseOpen(); return; } if ((t > 4.2f && keyPressed(BTN_A)) || t > 14) { keyConsume(BTN_A); levelOn(lvl + 1); }
@@ -477,9 +477,9 @@ static void netSend() {
 }
 static void netTake(const Net& n) {
   if (!host && n.round != rnd_) { const bool again = n.round == 0; rnd_ = n.round; netRound(again); } if (!host && rnd_ < 2) left_ = n.left / 100.0f; yourPts = n.pts; if (n.round == rnd_ && rnd_ < 2) {
-    if (iDefend()) { Dr& q = m->d[FR]; np_ = {n.x / 100.0f, n.y / 100.0f, n.z / 100.0f}; nv_ = {n.v[0] / 4.0f, n.v[1] / 4.0f, n.v[2] / 4.0f}; age_ = 0; const bool alive = n.flags & 1; if (alive && (q.st != FLYING || len(q.p - np_) > 25)) { memset(&q, 0, sizeof q); q.k = STD; q.st = FLYING; q.s = 1.6f; q.p = np_; q.hp = q.full = 5; q.hd = 3.1416f; } if (!alive && q.st == FLYING) { q.st = FALLING; q.t = 0; q.wob = 1; boom(q.p, 1); } q.yaw = 3.1416f + n.yaw / 6.0f * .025f; q.roll = -n.roll / 6.0f * .05f; q.pit = -nv_.y * .045f;
+    if (iDefend()) { Dr& q = m->d[FR]; np_ = {n.x / 100.0f, n.y / 100.0f, n.z / 100.0f}; nv_ = {n.v[0] / 4.0f, n.v[1] / 4.0f, n.v[2] / 4.0f}; age_ = 0; const bool alive = n.flags & 1; if (alive && (q.st != FLYING || len(q.p - np_) > 25)) { memset(&q, 0, sizeof q); q.k = STD; q.st = FLYING; q.s = 1.6f; q.p = np_; q.hp = q.full = 5; q.hd = 3.1416f; } if (!alive && q.st == FLYING) { q.st = DROPPING; q.t = 0; q.wob = 1; boom(q.p, 1); } q.yaw = 3.1416f + n.yaw / 6.0f * .025f; q.roll = -n.roll / 6.0f * .05f; q.pit = -nv_.y * .045f;
       if (n.downN != seenDown) { myPts += 2 * (uint8_t)(n.downN - seenDown); seenDown = n.downN; talk("Got your friend! +2"); audioTone(784, 40); audioTone(1047, 80); } if (n.passN != seenPass) { seenPass = n.passN; talk("Your friend got through"); audioTone(330, 60); audioTone(220, 120); } }
-    else { if (n.hitN != seenHit) { const int k = (uint8_t)(n.hitN - seenHit); seenHit = n.hitN; if (deadT <= 0 && inv <= 0) { netHp -= k; jolt = max(jolt, .6f); audioTone(500, 15); audioTone(250, 25); ledFlash(255, 60, 0, 80); for (int i = 0; i < 4; i++) bit(SPARK, wpos(), any(7), .4f, .1f); if (netHp <= 0) { deadT = .001f; downN++; boom(wpos(), .9f); talk("Shot down! New parcel coming"); audioTone(300, 80); audioTone(180, 120); vibroGame(80); } } }
+    else { if (n.hitN != seenHit) { const int k = (uint8_t)(n.hitN - seenHit); seenHit = n.hitN; if (deadT <= 0 && inv <= 0) { netHp -= k; jolt = max(jolt, .6f); audioTone(500, 15); audioTone(250, 25); ledFlash(255, 60, 0, 80); for (int i = 0; i < 4; i++) mote(SPARK, wpos(), any(7), .4f, .1f); if (netHp <= 0) { deadT = .001f; downN++; boom(wpos(), .9f); talk("Shot down! New parcel coming"); audioTone(300, 80); audioTone(180, 120); vibroGame(80); } } }
       for (int i = 0; i < 3; i++) { Dr& q = m->d[i]; const V3 p = {n.bot[i].x / 100.0f, n.bot[i].y / 100.0f, n.bot[i].z / 100.0f}; if (n.kinds >> i & 1) { if (q.st != FLYING) { memset(&q, 0, sizeof q); q.st = FLYING; q.k = STD; q.s = 1.6f; q.p = p; q.hp = q.full = 4; } q.v = p; q.yaw = n.byaw[i] / 40.0f; } else if (q.st == FLYING) { if (len(q.p) > 22) boom(q.p, .8f); q.st = OFF; } } } } you = n; youOk = true;
 }
 static void netStep(float dt) {
