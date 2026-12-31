@@ -29,6 +29,27 @@ uint32_t memPsramSize() { return HAS_PSRAM ? heap_caps_get_total_size(MALLOC_CAP
 
 #if HAS_PSRAM && !defined(GAMEOS_EMU)
 #include <mbedtls/platform.h>
+#include <esp32s3/spiram.h>
+#include <esp_heap_caps_init.h>
+// Статичні змінні екранів, ігор і мережі лежать у PSRAM (tools/ext_ram.ld), тож вона має ожити раніше за все інше:
+// вмикаємо її ще до конструкторів, обнуляємо наш шматок, а решту віддаємо в купу.
+extern "C" {
+  extern uint8_t _vx_ext_start, _vx_ext_end; esp_err_t __wrap_esp_spiram_add_to_heapalloc(void);
+  esp_err_t __real_esp_flash_init_default_chip(void); esp_err_t __wrap_esp_flash_init_default_chip(void);
+}
+esp_err_t __wrap_esp_spiram_add_to_heapalloc(void) {
+  const intptr_t top = 0x3E000000, base = top - (intptr_t)esp_spiram_get_size(), from = (intptr_t)&_vx_ext_start, to = (intptr_t)&_vx_ext_end;
+  if (from < base) { ets_printf("PSRAM is smaller than expected\n"); abort(); }
+  memset(&_vx_ext_start, 0, to - from);
+  if (base < from) heap_caps_add_region(base, from - 1);
+  return heap_caps_add_region(to, top - 1);
+}
+esp_err_t __wrap_esp_flash_init_default_chip(void) {      // останній крок запуску ядра перед конструкторами (пріоритети конструкторів скрипт збирання змішує)
+  const esp_err_t e = __real_esp_flash_init_default_chip();
+  if (!psramInit()) { ets_printf("PSRAM does not answer\n"); abort(); }
+  return e;
+}
+uint32_t memStaticExt() { return &_vx_ext_end - &_vx_ext_start; }
 // Захищене з'єднання (TLS) бере два буфери по 16 КБ. У внутрішній пам'яті, поруч із Wi-Fi і Bluetooth,
 // для них часто не було суцільного шматка — запит до ШІ падав з «memory». У PSRAM місця вистачає завжди.
 static void* tlsCalloc(size_t n, size_t s) {
@@ -51,6 +72,7 @@ void boardEarly() {
 #endif
 #if HAS_PSRAM && !defined(GAMEOS_EMU)
   mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);
+  heap_caps_malloc_extmem_enable(512);               // типово до PSRAM ідуть лише шматки від 4 КБ, а всі дрібніші з'їдали швидку пам'ять
 #endif
 }
 

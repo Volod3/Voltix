@@ -161,12 +161,9 @@ void bleShutdown() {
   if (!NimBLEDevice::getInitialized()) { stackWanted = false; return; }
   bhScanStop(); bhDisconnect();
   for (int i = 0; connBusy && i < 100; i++) vTaskDelay(pdMS_TO_TICKS(20));     // фонове з'єднання має завершитись першим
-#if HAS_PSRAM
-  // Пам'яті досить, а повний перезапуск NimBLE ненадійний: зупиняємо все, стек лишається напоготові
-  NimBLEDevice::getAdvertising()->stop(); esp_coex_preference_set(ESP_COEX_PREFER_WIFI);      // Bluetooth мовчить — увесь ефір для Wi-Fi
-#else
-  client = nullptr; NimBLEDevice::deinit(true); stackWanted = false; bleCoexSync();
-#endif
+  // Гасимо повністю: поки стек у пам'яті, Wi-Fi мусить дрімати між маяками роутера, і завантаження йдуть у півтора раза повільніше
+  if (client) { NimBLEDevice::deleteClient(client); client = nullptr; }      // самі: бібліотека чистить список, по якому саме йде
+  NimBLEDevice::deinit(true); stackWanted = false; esp_coex_preference_set(ESP_COEX_PREFER_WIFI); bleCoexSync();
   state = BH_IDLE; nDevs = 0; releaseKeys();
 }
 

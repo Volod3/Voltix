@@ -60,7 +60,7 @@ class SrvCb : public NimBLEServerCallbacks {
 static SrvCb srvCb;                      // один на весь час (раніше new на кожне вмикання — витік пам'яті)
 static void hidBuild() {                                    // служби створюються один раз на запуск стека
   srv = NimBLEDevice::createServer();
-  srv->setCallbacks(&srvCb);
+  srv->setCallbacks(&srvCb, false);         // без false бібліотека при вимкненні видаляла цей об'єкт, хоч він не з купи, — і приставка перезавантажувалась
   hid = new NimBLEHIDDevice(srv);
   inKb = hid->inputReport(1); inMedia = hid->inputReport(2); inMouse = hid->inputReport(3);
   hid->manufacturer()->setValue("GameOS");
@@ -82,16 +82,11 @@ static void powerUp() {
 }
 static void powerDown() {
   connected = false;                       // спершу екран перестає слати звіти, потім прибираємо з'єднання
-#if HAS_PSRAM
-  bleShutdown();
-  if (srv) for (uint16_t id : srv->getPeerDevices()) srv->disconnect(id);
-#else
   inKb = inMedia = inMouse = nullptr;
   bhScanStop();
   delete hid; hid = nullptr;               // обгортка (служби належать серверу й звільняються разом зі стеком)
   bleShutdown();
   srv = nullptr;
-#endif
   power = BT_OFF;
 }
 // Увімкнення й вимкнення йдуть по черзі в одній фоновій задачі: екран не завмирає, а швидкі
@@ -103,27 +98,24 @@ static void applyPower() { if (wantOn && power == BT_OFF) powerUp(); else if (!w
 static volatile bool workerOn = false;
 static portMUX_TYPE workerMux = portMUX_INITIALIZER_UNLOCKED;
 uint32_t btWorkerStackLeft = 0;            // видно в «usb.py mem»
-static void powerWorker(void*) {
+static void powerRun() {
   for (;;) {
     portENTER_CRITICAL(&workerMux);
     bool done = wantOn == (power == BT_ON); if (done) workerOn = false;
     portEXIT_CRITICAL(&workerMux);
-    if (done) break;
+    if (done) return;
     if (wantOn) { power = BT_STARTING; powerUp(); } else powerDown();
-    btWorkerStackLeft = uxTaskGetStackHighWaterMark(nullptr);
   }
-  vTaskDelete(nullptr);
 }
+static void powerWorker(void*) { powerRun(); btWorkerStackLeft = uxTaskGetStackHighWaterMark(nullptr); vTaskDelete(nullptr); }
 static void applyPower() {
   portENTER_CRITICAL(&workerMux);
   bool start = !workerOn && wantOn != (power == BT_ON); if (start) workerOn = true;
   portEXIT_CRITICAL(&workerMux);
   if (!start) return;
   if (wantOn) power = BT_STARTING;
-  if (xTaskCreatePinnedToCore(powerWorker, "btpower", 8192, nullptr, 2, nullptr, 0) != pdPASS) {
-    workerOn = false; wantOn = power == BT_ON; if (power == BT_STARTING) { power = BT_OFF; wantOn = false; }
-    uiToast("Low memory", ICON_BT);
-  }
+  // на задачу не вистачило пам'яті — робимо тут: екран постоїть пів секунди, зате вимкнути Bluetooth можна завжди
+  if (xTaskCreatePinnedToCore(powerWorker, "btpower", 4608, nullptr, 2, nullptr, 0) != pdPASS) powerRun();
 }
 #endif
 static void hidStart() {
