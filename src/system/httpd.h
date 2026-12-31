@@ -23,6 +23,7 @@ class Httpd {
   // Усередині обробника
   String arg(const char* name); bool hasArg(const char* name);
   void sendHeader(const char* name, const String& value);
+  bool fresh(const char* tag);                                      // у браузера вже є саме ця версія — відповіли «304», більше нічого слати не треба
   void send(int code, const char* type, const String& body);
   void sendMem(int code, const char* type, const void* data, size_t n);      // дані мають жити, доки їх не надіслано
   void sendFile(File f, const char* type);                          // з Range: браузер перемотує музику

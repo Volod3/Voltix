@@ -18,6 +18,7 @@ void pmResume();                          // продовжити з того с
 bool pmCanPause();
 bool pmHolds(const char* hexPath);        // саме ця гра зараз на паузі
 PmState pmState();
+void pmSoundSync();                       // звук гри — у буззер або слухачеві в браузері
 float pmProgress();                       // 0..1
 const char* pmPhase();                    // «Writing», «Checking»…
 const char* pmError();

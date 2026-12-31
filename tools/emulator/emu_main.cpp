@@ -259,6 +259,9 @@ void emu_set(const char* what, int v) {
   else if (!strcmp(what, "oops")) uiHogSay("Ouch! I crashed in Files. I am back, sorry!");
   else if (!strcmp(what, "save")) vs.powerSave = v;
   else if (!strcmp(what, "timer")) timerStart(v * 1000);
+#if !defined(REAL_AUDIO)
+  else if (!strcmp(what, "ear")) { extern bool emuEar; emuEar = v; }      // телефон слухає звук приставки
+#endif
   else if (!strcmp(what, "notify")) uiNotify("Danylo: where are you?", ICON_CHAT, 0x8040FF, [] { extern void navGo(GameMode); navGo(MODE_CALCULATOR); });
   else if (!strcmp(what, "pad")) vs.padMode = v;
   else if (!strcmp(what, "charge")) charge = v;

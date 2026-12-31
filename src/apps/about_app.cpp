@@ -167,70 +167,112 @@ static void pageFeatures(int ox) {
   u8g2.setFont(UI_FONT); const char* n = NM[(int)(rot + 0.5f) % N]; const int x = ox + 64 - u8g2.getStrWidth(n) / 2; if (x >= 0 && x < 120) u8g2.drawStr(x, 56, n);
 }
 
-static void row(int ox, int y, const char* k, const char* v) {
-  if (ox + 3 < 0) return;
-  u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(ox + 3, y, k);
-  char b[40]; strlcpy(b, v, sizeof b); const int open = (int)(millis() - pageT) / 22 - y / 4;   // значення «розшифровується» зліва направо
-  for (int i = max(0, open), n = strlen(b); i < n; i++) if (b[i] > ' ' && b[i] < 127) b[i] = '!' + (i * 31 + y * 7 + millis() / 45 * 13) % 90;
-  u8g2.setFont(u8g2_font_5x7_tf); uiTextFit(ox + 40, y, b, 86);
-}
+// Напис по центру точки x, лише якщо весь на екрані (сторінки їдуть за край)
+static void mid(int x, int y, const char* s) { x -= u8g2.getStrWidth(s) / 2; if (x >= 0 && x + u8g2.getStrWidth(s) <= 128) u8g2.drawStr(x, y, s); }
+static void ltr(int x, int y, const char* s) { if (x >= 0 && x + u8g2.getStrWidth(s) <= 129) u8g2.drawStr(x, y, s); }
+static void hl(int x, int y, int w) { for (int i = 0; i < w; i++) px(x + i, y); }
+static void vl(int x, int y, int h) { for (int i = 0; i < h; i++) px(x, y + i); }
+static void circ(int cx, int cy, float r, float a0 = 0, float a1 = 6.2832f, float step = 0) { if (!step) step = 0.8f / max(1.0f, r); for (float a = a0; a < a1; a += step) px(cx + (int)roundf(sinf(a) * r), cy - (int)roundf(cosf(a) * r)); }
+static float grow(float t, float from, float len = 0.45f) { return easeOutCubic(constrain((t - from) / len, 0.0f, 1.0f)); }
 
+// ── 4. Пристрій: чип посередині, від нього доріжками біжать імпульси до чотирьох датчиків ──
 static void pageDevice(int ox) {
-  char b[40];
-  title(ox, "Device");
+  if (abs(ox) >= 126) return; const float t = (millis() - pageT) / 1000.0f; char b[24];
+  const int cx = ox + 64, cy = 29, w = (int)(20 * grow(t, 0)), h = (int)(14 * grow(t, 0.05f));
+  // доріжки: від ніжок до датчиків, ламані
+  static const int8_t P[4][4][2] = {{{-20, -8}, {-27, -8}, {-31, -14}, {-37, -14}}, {{20, -8}, {27, -8}, {31, -14}, {37, -14}}, {{-20, 8}, {-27, 8}, {-31, 15}, {-37, 15}}, {{20, 8}, {27, 8}, {31, 15}, {37, 15}}};
+  const float gt = grow(t, 0.25f, 0.4f);
+  for (int k = 0; k < 4; k++) for (int s = 0, n = 0; s < 3; s++) { const int dx = P[k][s + 1][0] - P[k][s][0], dy = P[k][s + 1][1] - P[k][s][1], m = max(abs(dx), abs(dy)); for (int i = 0; i < m; i++, n++) { if (n > gt * 20) break; const int x = cx + P[k][s][0] + dx * i / m, y = cy + P[k][s][1] + dy * i / m; px(x, y); const float q = fmodf(t * 16 + k * 7, 34); if (fabsf(q - n) < 1.2f) { px(x, y - 1); px(x, y + 1); } } }
+  // корпус і ніжки
+  for (int i = -4; i <= 4; i++) { const int l = (int)(3 * grow(t, 0.15f + abs(i) * 0.03f, 0.2f)); vl(cx + i * 4, cy - h - l, l); vl(cx + i * 4, cy + h + 1, l); }
+  for (int i = -2; i <= 2; i++) { hl(cx - w - 3, cy + i * 5, 3); hl(cx + w + 1, cy + i * 5, 3); }
+  hl(cx - w + 1, cy - h, 2 * w - 1); hl(cx - w + 1, cy + h, 2 * w - 1); vl(cx - w, cy - h + 1, 2 * h - 1); vl(cx + w, cy - h + 1, 2 * h - 1); if (w > 16) circ(cx - w + 4, cy - h + 4, 1);
+  if (t > 0.35f) {
 #if defined(BOARD_ULTRA)
-  const char* chip = "ESP32-S3";
+    const char* chip = "ESP32-S3";
 #else
-  const char* chip = "ESP32";
+    const char* chip = "ESP32";
 #endif
-  snprintf(b, sizeof b, "%s, %u MHz", chip, (unsigned)ESP.getCpuFreqMHz()); row(ox, 20, "CPU", b);
-  snprintf(b, sizeof b, "%uK free / %uK", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getHeapSize() / 1024)); row(ox, 28, "RAM", b);
-  snprintf(b, sizeof b, "%u MB, files %uK", (unsigned)(ESP.getFlashChipSize() >> 20), (unsigned)(fsTotalCached() / 1024)); row(ox, 36, "Flash", b);
-  uint32_t up = millis() / 1000;
-  snprintf(b, sizeof b, "%uh %02um %02us", up / 3600, (up / 60) % 60, up % 60); row(ox, 44, "Uptime", b);
-  snprintf(b, sizeof b, "%.2f V, %.0f C", readBattery(), temperatureRead()); row(ox, 52, "Power", b);
-  const int head = (millis() / 14) % 150;                              // пульс
-  for (int x = 0, py = 57; x < 128; x++) { static const int8_t P[] = {0, -1, 0, 2, -3, 2, 0, -1, -1, 0}; const int k = x % 42, y = 57 + (k < 10 ? P[k] : 0), age = (head - x + 150) % 150; if (x && age < 110) for (int s = min(y, py); s <= max(y, py); s++) if (age < 60 || (x & 1)) px(ox + x, s); py = y; }
+    u8g2.setFont(u8g2_font_4x6_tf); mid(cx + 1, cy - 2, chip); snprintf(b, sizeof b, "%u MHz", (unsigned)ESP.getCpuFreqMHz()); mid(cx + 1, cy + 5, b);
+    for (int i = 0; i < 15; i++) { const int v = (int)(2 + 2 * sinf(t * 7 + i * 1.1f) * sinf(t * 2.3f + i)); vl(cx - 14 + i * 2, cy + 12 - max(1, v), max(1, v)); }      // роботу видно
+  }
+  // ліворуч угорі — пам'ять: кільце
+  const float all = max(1u, (unsigned)ESP.getHeapSize()), used = 1 - ESP.getFreeHeap() / all; circ(ox + 11, 13, 9); { const float e = 6.2832f * used * grow(t, 0.4f, 0.8f); for (int r = 5; r < 8; r++) circ(ox + 11, 13, r, 0, e, 0.09f); }
+  u8g2.setFont(u8g2_font_4x6_tf); if (t > 0.5f) { ltr(ox + 1, 29, "RAM"); snprintf(b, sizeof b, "%uK", (unsigned)(ESP.getFreeHeap() / 1024)); ltr(ox + 16, 29, b); }
+  // праворуч угорі — диск: три «млинці», заповнені наскільки зайнято
+  { const float f = fsTotalCached() ? (float)fsUsedCached() / fsTotalCached() : 0; const int x = ox + 116, lv = (int)(f * 18 * grow(t, 0.4f, 0.8f) + 0.5f);
+    for (int e = -8; e <= 8; e++) { const int d = (int)roundf(2.6f * sqrtf(1 - e * e / 64.0f)); px(x + e, 5 - d); px(x + e, 5 + d); px(x + e, 20 + d); for (int y = 0; y < lv; y++) if ((e + y) & 1) px(x + e, 20 + d - y); } vl(x - 8, 5, 16); vl(x + 8, 5, 16);
+    if (t > 0.5f) { snprintf(b, sizeof b, "%u MB", (unsigned)(ESP.getFlashChipSize() >> 20)); ltr(ox + 127 - u8g2.getStrWidth(b), 29, b); } }
+  // ліворуч унизу — температура: стовпчик піднімається
+  { const float c = temperatureRead(); const int x = ox + 7, lv = (int)(constrain((c - 15) / 65, 0.0f, 1.0f) * 13 * grow(t, 0.5f, 0.8f)); vl(x - 2, 35, 14); vl(x + 2, 35, 14); hl(x - 1, 34, 3); circ(x, 51, 4); for (int y = -2; y <= 2; y++) hl(x - 2, 51 + y, 5); vl(x, 48 - lv, lv + 2); for (int i = 0; i < 3; i++) hl(x + 4, 37 + i * 4, 2);
+    if (t > 0.6f) { snprintf(b, sizeof b, "%.0f C", c); u8g2.setFont(u8g2_font_5x7_tf); ltr(ox + 14, 50, b); u8g2.setFont(u8g2_font_4x6_tf); snprintf(b, sizeof b, "%.2fV", readBattery()); ltr(ox + 14, 58, b); } }
+  // праворуч унизу — скільки працює: стрілка біжить раз на хвилину
+  { const uint32_t up = millis() / 1000; const int x = ox + 117; circ(x, 42, 8 * grow(t, 0.5f)); const float a = (up % 60) / 60.0f * 6.2832f; if (t > 0.6f) { for (int r = 0; r < 7; r++) px(x + (int)roundf(sinf(a) * r), 42 - (int)roundf(cosf(a) * r)); vl(x, 39, 3); for (int k = 0; k < 4; k++) px(x + (k == 1 ? 7 : k == 3 ? -7 : 0), 42 + (k == 0 ? -7 : k == 2 ? 7 : 0));
+    if (up < 3600) snprintf(b, sizeof b, "%um %02us", (unsigned)(up / 60), (unsigned)(up % 60)); else snprintf(b, sizeof b, "%uh %02um", (unsigned)(up / 3600), (unsigned)(up / 60 % 60)); ltr(ox + 128 - u8g2.getStrWidth(b), 58, b); } }
 }
 
+// ── 5. Мережа: приставка перемовляється з планетою. Планета справжня й обертається ──
+bool worldLand(int a, int b);
 static void pageNet(int ox) {
-  char b[40];
-  title(ox, "Network");
-  NetState s = netState();
-  row(ox, 20, "Wi-Fi", s == NET_CONNECTED ? netSsid() : netRadioOn() ? "on, not connected" : "off");
-  row(ox, 28, "IP", s == NET_CONNECTED ? netIp().c_str() : "-");
-  row(ox, 36, "Hotspot", netApOn() ? netApIp().c_str() : "off");
-  row(ox, 44, "Web", netWebReady() ? "gameos.local" : "-");
-  uint8_t m[6]; WiFi.macAddress(m);
-  snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]); row(ox, 52, "MAC", b);
+  if (abs(ox) >= 126) return; const float t = (millis() - pageT) / 1000.0f; const NetState s = netState(); const bool on = s == NET_CONNECTED, busy = !on && netRadioOn() && s != NET_OFF;
+  // планета
+  const int R = 19, gx = ox + 101, gy = 21; const float rr = R * easeOutBack(min(1.0f, t / 0.5f)), turn = t * 9;
+  for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++) {
+    const float u = x / rr, v = y / rr, q = u * u + v * v; if (q >= 1) continue; if (gx + x < 0 || gx + x > 127) continue;
+    const float z = sqrtf(1 - q); const int b = (int)((78 - asinf(-v) * 57.3f) / 136 * 46); int a = (int)((atan2f(u, z) * 57.3f + 720 - turn) * 0.35556f) & 127;
+    if (worldLand(a, b) ? (z > 0.42f || (x + y) & 1) : (z < 0.35f && !((x + 2 * y) & 3))) px(gx + x, gy + y);
+  }
+  circ(gx, gy, rr); for (int i = 0; i < 9; i++) { const int x = ox + 60 + (int)(noise(i + 5) * 66), y = 1 + (int)(noise(i + 50) * 42); const int d = (x - gx) * (x - gx) + (y - gy) * (y - gy); if (d > (R + 3) * (R + 3) && fmodf(t + noise(i) * 3, 3) > 0.4f) px(x, y); }
+  { const float a = t * 1.3f, z = sinf(a); const int x = gx + (int)(cosf(a) * 26), y = gy + (int)(cosf(a) * 7 + z * 5); if (z < 0 || (x - gx) * (x - gx) + (y - gy) * (y - gy) > R * R) { px(x, y); px(x - 2, y); px(x + 2, y); px(x, y - 1); px(x, y + 1); } }      // супутник
+  // приставка: очі дивляться на планету
+  { const int x = ox + 4, y = 13 + (int)roundf(sinf(t * 2.2f)); hl(x + 2, y, 25); hl(x + 2, y + 17, 25); vl(x, y + 2, 14); vl(x + 28, y + 2, 14); px(x + 1, y + 1); px(x + 27, y + 1); px(x + 1, y + 16); px(x + 27, y + 16); hl(x + 8, y + 3, 13); hl(x + 8, y + 12, 13); vl(x + 7, y + 4, 8); vl(x + 21, y + 4, 8);
+    const bool blink = fmodf(t, 2.8f) < 0.13f; for (int k = 0; k < 2; k++) if (blink) hl(x + 11 + k * 5, y + 7, 2); else { vl(x + 11 + k * 5, y + 6, 3); vl(x + 12 + k * 5, y + 6, 3); } if (on) { hl(x + 13, y + 10, 4); } else hl(x + 14, y + 10, 2);
+    vl(x + 4, y + 6, 5); hl(x + 2, y + 8, 5); px(x + 24, y + 7); px(x + 25, y + 10); vl(x + 25, y - 4, 4); circ(x + 25, y - 6, 1); }
+  // між ними: хвилі, коли зв'язок є; пошук — самі дуги від антени; вимкнено — крапки
+  if (on) for (int k = 0; k < 3; k++) { const float q = fmodf(t * 0.55f + k / 3.0f, 1); const int x = ox + 36 + (int)(q * 42), y = 20 - (int)(sinf(q * 3.1416f) * 9); for (int d = -1; d <= 1; d++) { px(x + d, y); px(x, y + d); } const int x2 = ox + 78 - (int)(q * 42), y2 = 24 + (int)(sinf(q * 3.1416f) * 7); px(x2, y2); px(x2 + 1, y2); }
+  if (on || busy) for (int k = 1; k < 4; k++) if (on || (int)(t * 4) % 4 >= k) circ(ox + 29, 7, k * 4, 0.7f, 2.3f); if (on) for (int x = 38; x < 78; x += 3) { px(ox + x, 20 - (int)(sinf((x - 36) / 42.0f * 3.1416f) * 9)); px(ox + x + 1, 24 + (int)(sinf((x - 36) / 42.0f * 3.1416f) * 7)); }
+  if (!on && !busy) for (int x = 38; x < 76; x += 6) px(ox + x, 21);
+  // унизу — назва мережі, під нею по черзі адреси
+  char b[48]; u8g2.setFont(UI_FONT); snprintf(b, sizeof b, "%s", on ? netSsid() : busy ? "Looking for Wi-Fi..." : netApOn() ? vs.apSsid : "Wi-Fi is off"); if (ox + 4 >= 0) uiTextFit(ox + 4, 48, b, on ? 104 : 120);
+  if (on) { const int r = WiFi.RSSI(), n = r > -55 ? 4 : r > -67 ? 3 : r > -78 ? 2 : 1; for (int i = 0; i < 4; i++) { const int h = 2 + i * 2; if (i < n) { vl(ox + 113 + i * 4, 48 - h, h); vl(ox + 114 + i * 4, 48 - h, h); } else hl(ox + 113 + i * 4, 47, 2); } }
+  char l[4][40]; int n = 0; if (on) snprintf(l[n++], 40, "IP  %s", netIp().c_str()); extern const char* mdnsName(); if (netWebReady()) snprintf(l[n++], 40, "Web  %s", mdnsName()); if (netApOn()) snprintf(l[n++], 40, "Hotspot  %s", netApIp().c_str());
+  { uint8_t m[6]; WiFi.macAddress(m); snprintf(l[n++], 40, "MAC  %02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]); }
+  const float c = t / 2.6f; const int k = (int)c % n; const float e = easeOutCubic(min(1.0f, (c - (int)c) * 2.6f / 0.3f)); u8g2.setFont(u8g2_font_4x6_tf); if (ox >= -3 && ox < 100) { u8g2.setClipWindow(0, 50, 128, 59); ltr(ox + 4, 57 + (int)((1 - e) * 8), l[k]); if (e < 1 && t > 2.6f) ltr(ox + 4, 57 - (int)(e * 8), l[(k + n - 1) % n]); u8g2.setMaxClipWindow(); }
 }
 
-// ── Кнопки: намальована приставка, кнопки по черзі «натискаються» ───────────
+// ── 6. Кнопки: приставка на весь екран. По черзі натискає їх сама й показує на своєму екранчику, що буде; натиснув ти — покаже те саме ──
+static int keyShow = 0; static uint32_t keyT = 0;
+static void demo(int k, int x, int y, float t) {                        // екранчик 46×26
+  const float e = easeOutCubic(constrain((t - 0.35f) / 0.4f, 0.0f, 1.0f)); auto box = [&](int a, int b, int w, int h) { for (int j = 0; j < h; j++) hl(x + a, y + b + j, w); };
+  switch (k) {
+    case 0: { for (int i = 0; i < 3; i++) hl(x + 6, y + 9 + i * 6, 30); const int h = (int)(18 * e); u8g2.setDrawColor(0); box(0, 0, 46, h); u8g2.setDrawColor(1); if (h > 1) hl(x, y + h, 46); for (int i = 0; i < 4; i++) if (h > 13) { hl(x + 4 + i * 10, y + h - 12, 7); hl(x + 4 + i * 10, y + h - 5, 7); vl(x + 4 + i * 10, y + h - 12, 8); vl(x + 10 + i * 10, y + h - 12, 8); if (!(i & 1)) box(6 + i * 10, h - 10, 3, 4); } break; }      // верхня панель
+    case 1: { for (int i = 0; i < 3; i++) hl(x + 6, y + 5 + i * 8, 24 + (i & 1) * 6); const int q = (int)(8 * e); hl(x + 3, y + 1 + q, 40); hl(x + 3, y + 9 + q, 40); vl(x + 2, y + 2 + q, 7); vl(x + 43, y + 2 + q, 7); break; }      // курсор іде вниз
+    case 2: case 3: { const int d = k == 3 ? 1 : -1, o = (int)(46 * e); for (int p = 0; p < 2; p++) { const int a = d * (p * 46 - o); for (int i = 0; i < 46; i++) { const int u = a + i; if (u < 0 || u > 45) continue; for (int j = 0; j < 26; j++) { const bool on = (p ^ (k == 2)) ? (i - 23) * (i - 23) + (j - 13) * (j - 13) < 81 && ((i + j) & 1 || (i - 23) * (i - 23) + (j - 13) * (j - 13) > 58) : (j == 5 || j == 13 || j == 21) && i > 5 && i < 36; if (on) px(x + u, y + j); } } } break; }      // відкрити / назад
+    case 4: { const int n = (int)(e * 17); for (int i = 0; i < n; i++) for (int j = 0; j < 3; j++) px(x + 14 + i, y + (i < 6 ? 12 + i : 23 - i) + j); if (t > 0.35f) circ(x + 23, y + 13, 4 + e * 8); break; }      // так
+    case 5: { const int s = (int)(e * 9); for (int i = -s; i <= s; i++) for (int j = 0; j < 2; j++) { px(x + 23 + i + j, y + 13 + i); px(x + 23 + i + j, y + 13 - i); } break; }      // ні
+    case 6: { hl(x + 4, y + 7, 22); const int h = (int)(20 * e); if (h > 2) { u8g2.setDrawColor(0); box(20, 3, 24, h); u8g2.setDrawColor(1); hl(x + 20, y + 3, 24); hl(x + 20, y + 2 + h, 24); vl(x + 20, y + 3, h); vl(x + 43, y + 3, h); for (int i = 0; i < 3; i++) if (h > 6 + i * 6) hl(x + 23, y + 7 + i * 6, 16 - i * 3); } break; }      // меню пункту
+    case 7: { const float q = min(1.0f, t / 1.0f); circ(x + 23, y + 13, 10); for (int r = 7; r < 10; r++) circ(x + 23, y + 13, r, 0, 6.2832f * q, 0.1f); if (q >= 1) for (int i = -3; i <= 3; i++) { px(x + 23 + i, y + 13 + i); px(x + 23 + i, y + 13 - i); } break; }      // тримай — вихід із гри
+    default: { const int n = (int)(t * 22) % 40; hl(x + 3, y + 21, 40); hl(x + 3, y + 24, 40); box(3, 22, min(40, n), 2); u8g2.setFont(u8g2_font_4x6_tf); ltr(x + 5, y + 12, k == 8 ? "RECOVERY" : "  BIOS"); }
+  }
+}
 static void pageKeys(int ox) {
-  title(ox, "Controls");
-  if (ox < 0 || ox > 60) return;
-  int x = ox + 3, y = 15;
-  int k = (millis() / 500) % 6;                // 0..5: ↑ ↓ ← → A B
-  u8g2.drawRFrame(x, y, 52, 34, 5);
-  u8g2.drawFrame(x + 14, y + 4, 24, 13);       // екран
-  u8g2.drawBox(x + 16, y + 6, 8, 2);
-  // хрестовина
-  int dx = x + 9, dy = y + 24;
-  u8g2.drawFrame(dx - 2, dy - 6, 5, 13); u8g2.drawFrame(dx - 6, dy - 2, 13, 5);
-  if (k == 0) u8g2.drawBox(dx - 1, dy - 5, 3, 4);
-  if (k == 1) u8g2.drawBox(dx - 1, dy + 2, 3, 4);
-  if (k == 2) u8g2.drawBox(dx - 5, dy - 1, 4, 3);
-  if (k == 3) u8g2.drawBox(dx + 2, dy - 1, 4, 3);
-  if (k == 4) u8g2.drawDisc(x + 43, y + 22, 3); else u8g2.drawCircle(x + 43, y + 22, 3);
-  if (k == 5) u8g2.drawDisc(x + 36, y + 27, 3); else u8g2.drawCircle(x + 36, y + 27, 3);
-  static const char* const D[6] = {"Up: top panel", "Down: next item", "Left: back, less", "Right: open, more", "A: select", "B: back, hold=quit"};
-  u8g2.setFont(u8g2_font_4x6_tf);
-  // підказка до «натиснутої» кнопки — праворуч, переноситься на 2 рядки
-  const char* d = D[k]; const char* c = strchr(d, ':');
-  char a[12]; int n = c ? c - d : 0; strlcpy(a, d, n + 1);
-  u8g2.drawStr(x + 57, 24, a);
-  if (c) uiTextFit(x + 57, 33, c + 2, 64);
-  u8g2.drawStr(x, 58, "Boot+B recovery  L+R BIOS");
+  if (abs(ox) >= 126) return; const uint32_t now = millis(); static const uint8_t HOLD = 1 << 6 | 1 << 7;
+  if (pageT == now || now - pageT < 30) { keyShow = 0; keyT = now; } else if (now - keyT > 2200) { keyShow = (keyShow + 1) % 10; keyT = now; }
+  const float t = (now - keyT) / 1000.0f, in = grow((now - pageT) / 1000.0f, 0, 0.5f); const int k = keyShow, x0 = ox + 2, y0 = 1 + (int)((1 - in) * 44); const bool dn = t > 0.15f && t < (HOLD >> k & 1 ? 1.5f : 0.6f);
+  // корпус: подвійний контур і гвинтики
+  for (int i = 0; i < 2; i++) { hl(x0 + 7, y0 + i * 43, 110); vl(x0 + i * 123, y0 + 7, 30); } circ(x0 + 7, y0 + 7, 7, 4.712f, 6.283f); circ(x0 + 116, y0 + 7, 7, 0, 1.571f); circ(x0 + 116, y0 + 36, 7, 1.571f, 3.142f); circ(x0 + 7, y0 + 36, 7, 3.142f, 4.712f);
+  for (int x = 6; x < 118; x += 2) px(x0 + x, y0 + 41); for (int q = 0; q < 4; q++) px(x0 + (q & 1 ? 118 : 5), y0 + (q & 2 ? 38 : 5)); for (int i = 0; i < 4; i++) vl(x0 + 100 + i * 3, y0 + 33, 4);
+  // екранчик
+  const int sx = x0 + 39, sy = y0 + 7; hl(sx - 2, sy - 3, 50); hl(sx - 2, sy + 28, 50); vl(sx - 3, sy - 2, 30); vl(sx + 48, sy - 2, 30); hl(sx - 1, sy - 1, 48); hl(sx - 1, sy + 26, 48); vl(sx - 1, sy - 1, 28); vl(sx + 46, sy - 1, 28); if (ox > -40 && ox < 60) demo(k, sx, sy, t);
+  // хрестовина: натиснутий промінь залитий, від нього розходиться кільце
+  const int dx = x0 + 19, dy = y0 + 20; static const int8_t D[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}}; const bool both = k == 9;
+  for (int i = 0; i < 4; i++) { const bool p = dn && (k == i || (both && i > 1)); const int a = D[i][0], b = D[i][1]; for (int l = 4; l <= 12; l++) for (int w = -4; w <= 4; w++) { const int x = dx + a * l + b * w, y = dy + b * l + a * w; if (p ? abs(w) < 4 && l < 12 : l == 12 ? abs(w) < 4 : abs(w) == 4) px(x, y); else if (!p && l > 6 && l < 10 && abs(w) == 9 - l) px(x, y); } }
+  if (dn && (k < 4 || both)) for (int i = 0; i < 4; i++) if (k == i || (both && i > 1)) circ(dx + D[i][0] * 8, dy + D[i][1] * 8, 5 + (t - 0.15f) * 22, 0, 6.283f, 0.35f);
+  // A і B
+  for (int i = 0; i < 2; i++) { const int x = x0 + (i ? 98 : 112), y = y0 + (i ? 24 : 14); const bool p = dn && (i ? k == 5 || k == 7 || k == 8 : k == 4 || k == 6); circ(x, y, 6); if (p) { for (int r = 0; r < 6; r++) circ(x, y, r, 0, 6.283f, 0.12f); circ(x, y, 7 + fmodf(t - 0.15f, 0.5f) * 18, 0, 6.283f, 0.35f); u8g2.setDrawColor(0); } u8g2.setFont(u8g2_font_4x6_tf); ltr(x - 1, y + 3, i ? "B" : "A"); u8g2.setDrawColor(1); }
+  // підпис: кнопка й що вона робить
+  static const char* const N[10] = {"Up", "Down", "Left", "Right", "A", "B", "Hold A", "Hold B", "Boot + B", "Left + Right"}; static const char* const W[10] = {"opens the top panel", "next item", "back, or less", "open, or more", "select", "back", "menu of the item", "leave the game", "recovery menu", "BIOS at start"};
+  if (ox > -100 && ox < 100) { u8g2.setFont(UI_FONT); const int w = uiUTF8Width(N[k]); u8g2.setFont(u8g2_font_4x6_tf); const int w2 = u8g2.getStrWidth(W[k]), x = ox + 64 - (w + w2 + 11) / 2, y = 55 + (int)((1 - grow(t, 0, 0.25f)) * 6); u8g2.setClipWindow(0, 46, 128, 59); if (x > 1 && x + w + w2 + 11 < 128) { u8g2.drawRBox(x - 2, y - 8, w + 5, 10, 2); u8g2.setDrawColor(0); u8g2.setFont(UI_FONT); u8g2.drawStr(x + 1, y, N[k]); u8g2.setDrawColor(1); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x + w + 8, y, W[k]); } u8g2.setMaxClipWindow(); }
 }
 
 // ── Секрети: чотири кубки; незнайдений — контур і натяк ─────────────────────
@@ -256,9 +298,9 @@ static void pageSecrets(int ox) {
 static void pageThanks(int ox) {
   static const char* const L[] = {"*GameOS", "voltimeter", "", "*Games", "Snake, Pong, Space,", "Arkanoid, Flappy, Tanks", "made for Voltix", "Hopper: OBONO (Arduboy)", "Snake title: MissSnake", "",
 #if HAS_ARDUBOY
-    "*Arduboy cartridge", "ATmega32U4 with tiny kernel", "",
+    "*Arduboy cartridge", "ATmega32U4 with tiny kernel", "games: TEAM a.r.g.", "and other authors", "",
 #endif
-    "*Libraries", "U8g2, NimBLE-Arduino,", "IRremoteESP8266, ArduinoJson,", "Lua 5.4, LittleFS, QRCode", "", "*Data", "Open-Meteo, NBU, Wiki", "FrequencyWords, Pollinations", "", "Thank you for playing!", "", ""};
+    "*Libraries", "U8g2, NimBLE-Arduino,", "IRremoteESP8266, ArduinoJson,", "Lua 5.4, LittleFS, QRCode", "", "*Data", "Open-Meteo, NBU, Wiki", "FrequencyWords", "", "*Free AI", "Kilo, Pollinations", "", "Thank you for playing!", "", ""};
   const int N = sizeof L / sizeof L[0], STEP = 9;
   if (abs(ox) < 100) {
     for (int i = 0; i < 26; i++) { const float v = 0.4f + noise(i) * 1.6f; px(ox + (int)(noise(i + 60) * 127), 13 + (int)(fmodf(noise(i + 120) * 47 + 470 - fmodf((millis() - pageT) / 1000.0f * v * 6, 470.0f), 47.0f))); }   // зірки пливуть повільніше за текст
@@ -335,6 +377,7 @@ void appAboutRun() {
     if (keyDown(BTN_UP)) pitchT = min(pitchT + uiDt() * 1.6f, 0.5f);
     if (keyDown(BTN_DOWN)) pitchT = max(pitchT - uiDt() * 1.6f, -0.5f);
   }
+  if (page == 6 && kIdx < 3) { const int k = keyPressed(BTN_UP) ? 0 : keyPressed(BTN_DOWN) ? 1 : keyPressed(BTN_A) ? 4 : -1; if (k >= 0) { keyShow = k; keyT = millis(); audioEvent(SND_NAV); } if (keyHeldMs(BTN_A) > 600 && keyShow == 4) { keyShow = 6; keyT = millis(); } }      // натиснув сам — показує саме її
   if (page == 0 && keyPressed(BTN_A)) {
     ripple = 1;
     if (millis() - tapT > 1500) tapCount = 0;

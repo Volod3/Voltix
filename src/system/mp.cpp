@@ -65,14 +65,14 @@ void mpEnd() {
 }
 
 // ── Лобі (викликати щокадру) ──────────────────────────────────────────────────
-static int lbStage = -1, lbSel = 0;            // -1 — не відкрите, 0 — вибір ролі, 1 — очікування
+static float lbY = 0, lbV = 0; static int lbStage = -1, lbSel = 0;            // -1 — не відкрите, 0 — вибір ролі, 1 — очікування
 static bool lbHost = true;
 static uint32_t lbT0 = 0, lbBeaconT = 0, lbHopT = 0; static uint8_t lbCh = 1; static uint32_t lbSeenT = 0, lbJoinT = 0;      // коли чули господаря і коли востаннє просились
 
 void mpLobbyOpen(uint8_t gid) {
   gameId = gid; havePeer = false; qh = qt = 0;
-  lbStage = nowBegin() ? 0 : -2; lbSel = 0; lbSeenT = 0; lbId = esp_random();
-  keyConsumeAll();
+  lbStage = nowBegin() ? 0 : -2; lbSel = 0; lbY = lbV = 0; lbSeenT = 0; lbId = esp_random();
+  keyConsumeAll(); u8g2.startTransition(1);
 }
 
 MpLobbyResult mpLobbyRun(const char* title, bool& isHost) {
@@ -80,10 +80,10 @@ MpLobbyResult mpLobbyRun(const char* title, bool& isHost) {
   uint32_t now = millis();
   if (lbStage == 0) {
     if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) { lbSel ^= 1; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_B)) { mpEnd(); lbStage = -1; keyConsumeAll(); audioEvent(SND_BACK); return MP_CANCEL; }
-    if (keyPressed(BTN_A)) { lbHost = lbSel == 0; lbStage = 1; lbT0 = now; audioEvent(SND_SELECT); }
+    if (keyPressed(BTN_B)) { mpEnd(); lbStage = -1; keyConsumeAll(); audioEvent(SND_BACK); u8g2.startTransition(-1); return MP_CANCEL; }
+    if (keyPressed(BTN_A)) { lbHost = lbSel == 0; lbStage = 1; lbT0 = now; audioEvent(SND_SELECT); u8g2.startTransition(1); }
   } else {
-    if (keyPressed(BTN_B)) { mpEnd(); lbStage = -1; keyConsumeAll(); audioEvent(SND_BACK); return MP_CANCEL; }
+    if (keyPressed(BTN_B)) { mpEnd(); lbStage = -1; keyConsumeAll(); audioEvent(SND_BACK); u8g2.startTransition(-1); return MP_CANCEL; }
     if (lbHost) { if (now - lbBeaconT > 150) { lbBeaconT = now; raw(nullptr, PK_BEACON, &lbId, 2); } }
     else if (lbSeenT && now - lbSeenT < 1500) { if (now - lbJoinT > 60) { lbJoinT = now; raw(peer, PK_JOIN, &lbId, 2); } }      // господаря чули: лишаємось на його каналі й просимось, доки відповість
     else if (nowCanHop() && now - lbHopT > 220) { lbHopT = now; lbCh = lbCh % 13 + 1; nowChannel(lbCh); }
@@ -96,7 +96,7 @@ MpLobbyResult mpLobbyRun(const char* title, bool& isHost) {
     if (nowPretend() && now - lbT0 > 1200) { memset(peer, 0x42, 6); havePeer = true; }
     if (havePeer) {
       isHost = lbHost; lbStage = -1;
-      audioEvent(SND_SUCCESS); uiToast(lbHost ? "Player joined!" : "Connected to host!", nullptr, 1400);
+      audioEvent(SND_SUCCESS); uiToast(lbHost ? "Player joined!" : "Connected to host!", nullptr, 1400); u8g2.startTransition(0, 300);
       keyConsumeAll(); return MP_READY;
     }
   }
@@ -107,13 +107,8 @@ MpLobbyResult mpLobbyRun(const char* title, bool& isHost) {
     u8g2.setFont(UI_FONT);
     static const char* const R[2] = {"Host game", "Join game"};
     static const char* const D[2] = {"wait for a friend", "find a friend's game"};
-    for (int i = 0; i < 2; i++) {
-      int y = 14 + i * 20;
-      if (i == lbSel) { u8g2.drawRBox(2, y, 123, 18, 3); u8g2.setDrawColor(0); }
-      uiDrawUTF8(8, y + 9, R[i]);
-      u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(8, y + 16, D[i]); u8g2.setFont(UI_FONT);
-      u8g2.setDrawColor(1);
-    }
+    for (int i = 0; i < 2; i++) { uiDrawUTF8(8, 23 + i * 20, R[i]); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(8, 30 + i * 20, D[i]); u8g2.setFont(UI_FONT); }
+    springTo(lbY, lbV, lbSel * 20.0f, 300, 26); uiXorBox(2, 14 + (int)roundf(constrain(lbY, -1.0f, 21.0f)), 123, 18, 3);
     u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(62, "friend: same game -> Online");
   } else {
     int ph = (now / 200) % 4;

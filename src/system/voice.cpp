@@ -12,7 +12,7 @@ static VSt vst = V_OFF; static uint8_t* wav = nullptr; static uint32_t len = 0, 
 static float lvl = 0, bars[32]; static uint32_t barT = 0; static int peak = 0;
 
 bool voiceActive() { return vst != V_OFF; }
-static void drop(const char* why) { free(wav); wav = nullptr; vst = V_OFF; keyConsumeAll(); if (why) { uiToast(why, ICON_MIC, 1800); audioEvent(SND_ERROR); } }
+static void drop(const char* why) { free(wav); wav = nullptr; if (vst != V_OFF) u8g2.startTransition(-2, 200); vst = V_OFF; keyConsumeAll(); if (why) { uiToast(why, ICON_MIC, 1800); audioEvent(SND_ERROR); } }
 
 void voiceOpen(bool ukrainian) {
   ua = ukrainian;
@@ -20,7 +20,7 @@ void voiceOpen(bool ukrainian) {
   if (netState() != NET_CONNECTED) { uiToast("Connect to Wi-Fi first", ICON_WIFI, 1800); audioEvent(SND_ERROR); return; }
   if (aiHearState() == AI_BUSY || aiState() == AI_BUSY) { uiToast("AI is busy, wait a bit"); return; }
   wav = (uint8_t*)bigAlloc(44 + RATE * MAX_S); if (!wav || !micStart()) { drop("Not enough memory"); return; }
-  len = 0; t0 = millis(); lvl = 0; peak = 0; memset(bars, 0, sizeof bars); vst = V_REC; keyConsumeAll();
+  len = 0; t0 = millis(); lvl = 0; peak = 0; memset(bars, 0, sizeof bars); vst = V_REC; keyConsumeAll(); u8g2.startTransition(2, 240);
 }
 
 int voiceRun(char* out, size_t cap) {
@@ -35,7 +35,7 @@ int voiceRun(char* out, size_t cap) {
       if (len < RATE / 3) { drop("Too short"); return -1; }
       wavHead(wav, len); bool ok = aiHear(wav, 44 + len, ua); if (ok) wav = nullptr;               // далі пам'ять звільнить фонова задача
       if (!ok) { drop("Not enough memory"); return -1; }
-      vst = V_SEND; t0 = now; audioEvent(SND_SELECT); keyConsumeAll();
+      vst = V_SEND; t0 = now; audioEvent(SND_SELECT); keyConsumeAll(); u8g2.startTransition(0);
     }
   } else if (vst == V_SEND) {
     AiState s = aiHearState();

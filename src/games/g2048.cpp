@@ -65,7 +65,7 @@ void run() {
     if (keyPressed(BTN_B)) { draw(0); gPauseOpen(); return; }
     static const uint8_t K[4] = {BTN_UP, BTN_RIGHT, BTN_DOWN, BTN_LEFT}; for (int d = 0; d < 4; d++) if (keyPressed(K[d])) queued = d;
     if (st == SLIDE) { if ((slideT += dt) > 0.12f) landed(); } else popT += dt;
-    if (st == PLAY && overT <= 0 && popT > 0.03f) { if (queued >= 0) { const int d = queued; queued = -1; move(d); } else if (keyPressed(BTN_A) && canUndo) { cur = was; canUndo = false; memset(popped, 0, sizeof popped); audioEvent(SND_BACK); } }
+    if (st == PLAY && overT <= 0 && popT > 0.03f) { if (queued >= 0) { const int d = queued; queued = -1; move(d); } else if (keyPressed(BTN_A) && canUndo) { cur = was; canUndo = false; memset(popped, 0, sizeof popped); audioEvent(SND_BACK); u8g2.startTransition(0, 180); } }
   }
   draw(dt); gPresent(dt); ledFlashUpdate();
 }

@@ -397,6 +397,7 @@ int uiStatus(int right) {
   else if (netApOn()) { x -= 9; u8g2.drawXBM(x, 2, 9, 7, ST_AP); x -= 2; }
   if (btEnabled()) { x -= 5; u8g2.drawXBM(x, 1, 5, 9, ST_BT); x -= 2; }
 #endif
+  if (audioEar()) { x -= 7; u8g2.drawHLine(x + 2, 1, 3); u8g2.drawPixel(x + 1, 2); u8g2.drawPixel(x + 5, 2); u8g2.drawVLine(x, 3, 5); u8g2.drawVLine(x + 6, 3, 5); u8g2.drawVLine(x + 1, 5, 4); u8g2.drawVLine(x + 5, 5, 4); x -= 2; }      // звук слухає телефон
 #if HAS_PSRAM                                                       // справи у фоні: завантаження й таймер видно з будь-якого екрана
   extern bool timerRunning(); const uint32_t t = millis();
   if (dlCount()) { x -= 7; const int k = t / 110 % 4; u8g2.drawVLine(x + 3, 1 + max(0, k - 1), 4); u8g2.drawHLine(x + 1, 3 + k - max(0, k - 2), 5); u8g2.drawHLine(x + 2, 4 + k - max(0, k - 2), 3); u8g2.drawHLine(x, 9, 7); x -= 2; }
@@ -873,6 +874,8 @@ void uiOverlay() {
   bhDrawCursor();      // курсор Bluetooth-миші
 }
 
+void uiScreenMove(int& was, int now, int home) { if (navJustEntered()) was = now; if (was == now) return; u8g2.startTransition(now == home || (now < was && was != home) ? -1 : 1); was = now; }
+
 // ══ Модальні вікна ════════════════════════════════════════════════════════════
 static const int DLG_W = 120;
 static void dialogFrame(const char* title, float t, int H) {
@@ -895,6 +898,22 @@ static void dimBackground(uint8_t* bg) {
   for (int i = 0; i < 1024; i++) bg[i] &= (i & 1) ? 0x00 : 0x55;
 }
 
+// Маленька картинка в заголовку вікна (9×9, темним по світлому): кошик відкривається, стрілка падає в лоток, коло перезапуску крутиться, знак питання хитається
+static void dialogIcon(const char* title, int x, int y, uint32_t e) {
+  auto has = [&](std::initializer_list<const char*> l) { for (const char* w : l) if (!strncasecmp(title, w, strlen(w))) return true; return false; };
+  const float c = (e % 1600) / 1600.0f; u8g2.setDrawColor(0);
+  if (has({"Delete", "Erase", "Clear", "Remove", "Format", "Forget", "Discard", "Factory", "Files too", "mkfs", "High scores", "Reset"})) {
+    const int lid = c < 0.5f ? (int)roundf(sinf(c * 2 * 3.1416f) * 3) : 0;                                                       // кришка підскакує
+    u8g2.drawLine(x, y + 2 - lid, x + 8, y + 2 - lid / 3); u8g2.drawHLine(x + 3, y + 1 - lid * 2 / 3, 3); u8g2.drawFrame(x + 1, y + 4, 7, 6); u8g2.drawVLine(x + 4, y + 5, 4);
+    if (lid) { u8g2.setDrawColor(1); u8g2.drawHLine(x + 2, y + 4, 5); u8g2.setDrawColor(0); }
+  } else if (has({"Restart", "Update", "Power"})) {
+    const float a = e / 260.0f; for (int i = 0; i < 9; i++) { const float b = a + i * 0.6f; u8g2.drawPixel(x + 4 + (int)roundf(cosf(b) * 4), y + 5 + (int)roundf(sinf(b) * 4)); } const float b = a + 5.4f; u8g2.drawBox(x + 3 + (int)roundf(cosf(b) * 4), y + 4 + (int)roundf(sinf(b) * 4), 3, 3);
+  } else if (has({"Install", "Overwrite"})) {
+    const int d = (int)(c * 2 * 6) % 6; u8g2.setClipWindow(x, y, x + 9, y + 8); u8g2.drawVLine(x + 4, y + d - 5, 5); u8g2.drawTriangle(x + 1, y + d, x + 8, y + d, x + 4, y + d + 4); u8g2.setMaxClipWindow(); u8g2.drawHLine(x, y + 9, 9); u8g2.drawVLine(x, y + 7, 2); u8g2.drawVLine(x + 8, y + 7, 2);
+  } else { const int d = c < 0.4f ? (int)roundf(sinf(c * 5 * 3.1416f) * 1.4f) : 0; u8g2.setFont(u8g2_font_helvB08_tr); u8g2.drawStr(x + 2 + d, y + 9, "?"); }
+  u8g2.setDrawColor(1);
+}
+
 bool uiConfirm(const char* title, const char* l1, const char* l2) {
   // фон — поточний кадр, затемнений сіткою
   uint8_t* buf = u8g2.getBufferPtr();
@@ -910,6 +929,7 @@ bool uiConfirm(const char* title, const char* l1, const char* l2) {
     memcpy(buf, bg, 1024);
     dialogFrame(title, t, 62);
     if (t > 0.95f) {
+      u8g2.setFont(UI_FONT); if (uiUTF8Width(title) < 84) dialogIcon(title, 8, 2, millis() - t0);
       // y: 1–14 заголовок, 16–39 текст, 43–56 кнопки, 62 — стінка вікна
       u8g2.setFont(UI_FONT); u8g2.setFontMode(1);
       if (l2) { uiCenterFit(64, 26, l1, 110); uiCenterFit(64, 37, l2, 110); }
@@ -922,8 +942,8 @@ bool uiConfirm(const char* title, const char* l1, const char* l2) {
     }
     u8g2.sendBuffer();
     if (keyPressed(BTN_LEFT) || keyPressed(BTN_RIGHT)) { sel ^= 1; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_A)) { audioEvent(sel ? SND_SELECT : SND_BACK); keyConsumeAll(); return sel == 1; }
-    if (keyPressed(BTN_B)) { audioEvent(SND_BACK); keyConsumeAll(); return false; }
+    if (keyPressed(BTN_A)) { audioEvent(sel ? SND_SELECT : SND_BACK); keyConsumeAll(); u8g2.startTransition(0, 180); return sel == 1; }
+    if (keyPressed(BTN_B)) { audioEvent(SND_BACK); keyConsumeAll(); u8g2.startTransition(0, 180); return false; }
     frameLimiter();
   }
 }
@@ -944,12 +964,13 @@ void uiMessage(const char* title, const char* l1, const char* l2, uint16_t ms) {
       u8g2.setFont(UI_FONT); u8g2.setFontMode(1);
       uiCenterFit(64, l2 ? 34 : 38, l1, 110);
       if (l2) uiCenterFit(64, 46, l2, 110);
+      const int left = (int)(88 * (1 - (millis() - t0) / (float)ms)); if (left > 0) u8g2.drawHLine(64 - left / 2, l2 ? 52 : 48, left);      // скільки ще висітиме
     }
     u8g2.sendBuffer();
     if (millis() - t0 > 300 && (keyPressed(BTN_A) || keyPressed(BTN_B))) break;
     frameLimiter();
   }
-  keyConsumeAll();
+  keyConsumeAll(); u8g2.startTransition(0, 180);
 }
 
 // ══ Меню дій ══════════════════════════════════════════════════════════════════
@@ -989,6 +1010,7 @@ int uiMenuRun(const UiMenuItem* it, int n) {
   // панель малюємо на місці (x = 40) у чистому буфері й зсуваємо вправо на px - 40
   memset(b, 0, 1024);
   u8g2.setFont(u8g2_font_5x7_tf); u8g2.setDrawColor(1); u8g2.drawStr(45, 9, mn.title ? mn.title : "Menu"); u8g2.drawHLine(42, 11, 86);
+  if (mn.title && !strcmp(mn.title, "Paused") && (millis() / 600) & 1) { u8g2.drawBox(116, 2, 2, 7); u8g2.drawBox(120, 2, 2, 7); }
   menuDraw = true; uiListDraw(mn.l, menuRow, (void*)it); menuDraw = false;
   int sh = px - 40;
   for (int pg = 0; pg < 8; pg++) {

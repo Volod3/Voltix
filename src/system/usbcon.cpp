@@ -48,6 +48,23 @@ void jankIntro(uint32_t ms, uint32_t at) { jk[jkN++ % 32] = {at, (uint16_t)ms, (
 #include <soc/gpio_struct.h>
 #include <driver/gpio.h>
 extern uint8_t buzPin, buzVol;
+#if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+// Те саме, що отримав би телефон: пакети звуку підряд, перед кожним — довжина (2 байти). Окрема задача: гра тим часом іде
+static void earTask(void* a) {
+  const uint32_t sec = (uint32_t)(uintptr_t)a, cap = sec * 12000 + 4096; uint8_t* b = (uint8_t*)bigAlloc(cap); uint32_t n = 0, note, pack, notes = 0, waves = 0, late = 0, last = 0; static uint8_t m[EAR_MAX];
+  if (b) {
+    audioEarSet(true); audioEarStart(note, pack);
+    for (const uint32_t t0 = millis(); millis() - t0 < sec * 1000; delay(8)) for (size_t k; (k = audioEarTake(note, pack, m)) > 0;) {
+      if (m[0] == 3) notes += m[1]; else { waves++; if (last && millis() - last > 60) late++; last = millis(); }
+      if (n + k + 2 < cap) { b[n++] = k; b[n++] = k >> 8; memcpy(b + n, m, k); n += k; }
+    }
+    audioEarSet(false); File f = LittleFS.open("/logs/ear.bin", "w"); if (f) { f.write(b, n); f.close(); } free(b);
+    Serial.printf("ear: %u notes, %u sound packets, %u gaps, %u bytes\n", (unsigned)notes, (unsigned)waves, (unsigned)late, (unsigned)n);
+  } else Serial.println("ear: no memory");
+  vTaskDelete(nullptr);
+}
+static void earTest(int sec) { xTaskCreatePinnedToCore(earTask, "ear", 6144, (void*)(uintptr_t)sec, 1, nullptr, 0); }
+#endif
 static void buzTest(const char* a) {
   int o = -1, e = 0, keep = 0; sscanf(a, "%d %d %d", &o, &e, &keep); static const uint8_t E[5] = {PIN_EXP1, PIN_EXP2, PIN_EXP3, PIN_EXP4, PIN_EXP5};
   if (e >= 1 && e <= 5) { buzPin = E[e - 1]; audioSetPins(buzPin, vs.auxPin); } if (o >= 0 && o <= 2) audioSetOutput((AudioOut)o); if (keep) { extern void saveSettings(); vs.audioOut = o; saveSettings(); settingsSave(); }
@@ -213,10 +230,12 @@ static void run(char* s) {
     if (!r.endsWith("\n")) Serial.println();
   }
   else if (!strcmp(s, "home")) { extern void goHome(); goHome(); }
-  else if (!strcmp(s, "mem")) mem();
+  else if (!strcmp(s, "mem")) { mem(); extern void tickGuardShow(); tickGuardShow(); }
   else if (!strcmp(s, "buz")) buzTest(arg);
   else if (!strcmp(s, "jank")) jankShow();
 #if defined(BOARD_ULTRA) && !defined(GAMEOS_EMU)
+  else if (!strcmp(s, "ticklose")) { extern void tickGuardTest(int), tickGuardShow(); tickGuardTest(atoi(arg)); delay(400); tickGuardShow(); }      // ticklose 1|2: зупинити годинник ядра 0 — сторож має його оживити
+  else if (!strcmp(s, "ear")) earTest(constrain(atoi(arg), 1, 20));                                    // ear <с>: послухати приставку замість телефона і зберегти почуте в /logs/ear.bin
   else if (!strcmp(s, "busjam")) { const int ms = constrain(atoi(arg), 1, 3000); uiUnlock(); busJam(ms); uiLock(); Serial.printf("jammed for %d ms\n", ms); }      // busjam <мс>: притиснути лінію екрана до нуля — перевірка, що після збою він сам оживає
 #endif
   else if (!strcmp(s, "eco")) { extern int powerForce; powerForce = *arg ? atoi(arg) : -1; Serial.printf("cpu %u MHz\n", (unsigned)getCpuFrequencyMhz()); }

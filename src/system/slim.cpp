@@ -5,8 +5,8 @@
 //
 // 1. Один форматувальник тексту.
 // Стандартна бібліотека (newlib) тримає чотири копії того самого printf — у рядок і у файл, з дробами й без —
-// і дві копії scanf. Разом це понад 60 КБ, а досить по одній: та, що вміє дроби, вміє й решту.
-// Тут — ті самі імена, що ведуть до спільної копії; зайві просто не потрапляють у прошивку (−44 КБ).
+// і дві копії scanf. Разом це понад 60 КБ, а досить одного printf: той, що вміє дроби, вміє й решту.
+// Тут — ті самі імена, що ведуть до спільної копії; зайві просто не потрапляють у прошивку (−54 КБ).
 // Нижні дрібні функції і таблиці newlib тримає в тих самих файлах, що й зайві копії, тож вони теж тут (newlib, ліцензія BSD).
 #if !defined(GAMEOS_EMU)
 #include <Arduino.h>
@@ -16,11 +16,8 @@
 
 extern "C" {
 int _svfprintf_r(struct _reent*, FILE*, const char*, va_list);
-int __ssvfscanf_r(struct _reent*, FILE*, const char*, va_list);
-int __submore(struct _reent*, FILE*);
 
 int _svfiprintf_r(struct _reent* r, FILE* f, const char* s, va_list a) { return _svfprintf_r(r, f, s, a); }
-int __ssvfiscanf_r(struct _reent* r, FILE* f, const char* s, va_list a) { return __ssvfscanf_r(r, f, s, a); }
 
 // printf у потік (порт, файл): спершу в пам'ять, тоді одним записом
 int _vfprintf_r(struct _reent* r, FILE* f, const char* s, va_list a) {
@@ -51,23 +48,38 @@ int __ssprint_r(struct _reent* r, FILE* f, struct Uio* u) {
   u->cnt = 0; return 0;
 }
 
-// Читання з рядка для scanf
-static inline bool inUnget(FILE* f) { return f->_ub._base != nullptr; }
-int _sungetc_r(struct _reent* r, int c, FILE* f) {
-  if (c == EOF) return EOF; f->_flags &= ~__SEOF; c = (unsigned char)c;
-  if (inUnget(f)) { if (f->_r >= f->_ub._size && __submore(r, f)) return EOF; *--f->_p = c; f->_r++; return c; }
-  if (f->_bf._base && f->_p > f->_bf._base && f->_p[-1] == c) { f->_p--; f->_r++; return c; }
-  f->_ur = f->_r; f->_up = f->_p; f->_ub._base = f->_ubuf; f->_ub._size = sizeof f->_ubuf; f->_ubuf[sizeof f->_ubuf - 1] = c; f->_p = &f->_ubuf[sizeof f->_ubuf - 1]; f->_r = 1; return c;
+// sscanf: числа (%d %u %x %i, ширина, h/l/ll), %c, %s, %[набір], %n і звичайні знаки — більше ні нам, ні бібліотекам не треба, а повний
+// займає 10 КБ. siscanf — те саме під іншим ім'ям: ним системний годинник розбирає часовий пояс.
+static int scan(const char* s, const char* f, va_list& a) {
+  const char* const s0 = s; int got = 0;
+  for (; *f; f++) {
+    if (isspace((uint8_t)*f)) { while (isspace((uint8_t)*s)) s++; continue; } if (*f != '%' || *++f == '%') { if (*s != *f) { if (!*s && !got) got = -1; break; } s++; continue; }
+    const bool skip = *f == '*'; if (skip) f++; int w = 0; while (isdigit((uint8_t)*f)) w = w * 10 + *f++ - '0'; int sz = 0; while (*f == 'h') { f++; sz--; } while (*f == 'l') { f++; sz++; }
+    if (*f == 'n') { *va_arg(a, int*) = s - s0; continue; } if (*f == 'c') { char* o = skip ? nullptr : va_arg(a, char*); for (int k = max(w, 1); k > 0; k--) { if (!*s) return got ? got : -1; if (o) *o++ = *s; s++; } got += !skip; continue; }
+    if (*f == '[') {                                           // набір знаків: [A-Za-z], [^0-9,+-]
+      f++; const bool no = *f == '^'; if (no) f++; const char* const set = f; if (*f == ']') f++; while (*f && *f != ']') f++; if (!*f) break;
+      char* o = skip ? nullptr : va_arg(a, char*); int k = 0;
+      for (; *s && (!w || k < w); k++, s++) {
+        bool in = false; for (const char* c = set; c < f; c++) if (c + 2 < f && c[1] == '-') { if (*s >= *c && *s <= c[2]) in = true; c += 2; } else if (*s == *c) in = true;
+        if (in == no) break; if (o) *o++ = *s;
+      }
+      if (!k) { if (!*s && !got) got = -1; break; } if (o) *o = 0; got += !skip; continue;
+    }
+    while (isspace((uint8_t)*s)) s++; if (!*s) { if (!got) got = -1; break; }
+    if (*f == 's') { char* o = skip ? nullptr : va_arg(a, char*); for (int k = 0; *s && !isspace((uint8_t)*s) && (!w || k < w); k++) { if (o) *o++ = *s; s++; } if (o) *o = 0; got += !skip; continue; }
+    char b[24]; const size_t m = min<size_t>(w ? w : 23, 23); strlcpy(b, s, m + 1); char* e; const int base = *f == 'x' || *f == 'X' ? 16 : *f == 'i' ? 0 : 10; const long long v = *f == 'd' || *f == 'i' ? strtoll(b, &e, base) : (long long)strtoull(b, &e, base); if (e == b) break; s += e - b;
+    if (skip) continue; got++; void* o = va_arg(a, void*); if (sz <= -2) *(int8_t*)o = v; else if (sz == -1) *(int16_t*)o = v; else if (sz >= 2) *(long long*)o = v; else *(int*)o = v;
+  }
+  return got;
 }
-int __ssrefill_r(struct _reent* r, FILE* f) {
-  if (inUnget(f)) { if (f->_ub._base != f->_ubuf) _free_r(r, f->_ub._base); f->_ub._base = nullptr; if ((f->_r = f->_ur)) { f->_p = f->_up; return 0; } }
-  f->_p = f->_bf._base; f->_r = 0; f->_flags |= __SEOF; return EOF;
-}
-size_t _sfread_r(struct _reent* r, void* buf, size_t size, size_t count, FILE* f) {
-  const size_t all = size * count; size_t left = all; char* p = (char*)buf; if (!all) return 0;
-  while (left > (size_t)f->_r) { const int n = f->_r; memcpy(p, f->_p, n); f->_p += n; f->_r = 0; p += n; left -= n; if (__ssrefill_r(r, f)) return (all - left) / size; }
-  memcpy(p, f->_p, left); f->_r -= left; f->_p += left; return count;
-}
+int sscanf(const char* s, const char* f, ...) { va_list a; va_start(a, f); const int n = scan(s, f, a); va_end(a); return n; }
+int siscanf(const char* s, const char* f, ...) { va_list a; va_start(a, f); const int n = scan(s, f, a); va_end(a); return n; }
+
+#if !defined(BOARD_ULTRA)
+// Знімок пам'яті після збою на лайтовій платі ніхто не читає: місце і причину збою пише crash.cpp. −12 КБ, і перезапуск після збою швидший
+void esp_core_dump_init(void) {}
+void esp_core_dump_to_flash(void*) {}
+#endif
 
 // Розбір позиційних аргументів («%2$d»)
 extern const uint8_t __chclass[256], __state_table[108], __action_table[108];

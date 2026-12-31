@@ -4,12 +4,16 @@
 // .rtttl, .thm … Файл — список рядків; ↑/↓ — рядок, A — змінити рядок (екранна клавіатура, є укр.),
 // → — вставити новий рядок нижче, утримати A — меню (вставити, видалити, зберегти…), B — вихід.
 // Якщо є незбережені зміни, B відкриває меню з «Save & exit» — нічого не губиться.
-// Ліміти: файл до 16 КБ і до 400 рядків; рядок до 254 символів (довші розбиваються).
+// Ліміти: файл до 16 КБ і до 400 рядків (Ultra — 1200); довший за 254 байти рядок показується частинами, а у файлі лишається одним.
+// Обкладинку гри (.vap) редактор не показує і зберігає як є.
 #include "../voltix.h"
 #include "../system/clip.h"
+#include "../system/board.h"
+#include "../system/vap.h"
 #include <new>
 
-#define ED_MAX_LINES 400
+#define ED_MAX_LINES (HAS_PSRAM ? 1200 : 400)
+#define MORE '\x01'                                          // у кінці частини довгого рядка: далі — той самий рядок файлу
 #define ED_MAX_BYTES 16384
 #define ED_LINE_CAP 255
 
@@ -18,11 +22,13 @@ static int nL = 0;
 static char path[FS_PATH];
 static bool dirty = false, closed = false, menuOn = false, typing = false, insertAfterType = false;
 static UiList lineL, menuL;
-static char buf[ED_LINE_CAP];
+static char buf[ED_LINE_CAP]; static bool more = false, isVap = false;
 
 static const char* const EMENU[] = {"Edit line", "Insert below", "Insert above", "Delete line", "Save", "Save & exit", "Discard & exit", "Copy line", "Cut line", "Paste below", "Copy all text"};
 
 static void freeAll() { delete[] L; L = nullptr; nL = 0; }
+static bool goesOn(const String& s) { return s.length() && s[s.length() - 1] == MORE; }
+static void bare(int i, char* o, size_t n) { strlcpy(o, L[i].c_str(), n); if (goesOn(L[i]) && strlen(o) == L[i].length()) o[strlen(o) - 1] = 0; }
 
 static bool insertLine(int at, const String& s) {
   if (nL >= ED_MAX_LINES) { uiToast("Too many lines", ICON_TEXT); return false; }
@@ -45,10 +51,10 @@ static bool save() {
   if (!f) { uiToast("Cannot write", ICON_TEXT); audioEvent(SND_ERROR); return false; }
   for (int i = 0; i < nL; i++) {
     if (i == nL - 1 && !L[i].length()) break;                 // порожній останній рядок — це лише завершальний перенос
-    f.print(L[i]); f.print('\n');
+    if (goesOn(L[i])) { f.write((const uint8_t*)L[i].c_str(), L[i].length() - 1); if (i < nL - 1) continue; } else f.print(L[i]); f.print('\n');
     if (!(i & 15)) esp_task_wdt_reset();
   }
-  f.close();
+  f.close(); if (isVap && LittleFS.exists(path)) vapCoverFrom(path, tmp);
   LittleFS.remove(path);
   if (!LittleFS.rename(tmp, path)) { uiToast("Save failed", ICON_TEXT); audioEvent(SND_ERROR); return false; }
   fsInvalidate();
@@ -64,35 +70,36 @@ bool editorOpen(const char* p, bool create) {
   L = new (std::nothrow) String[ED_MAX_LINES + 1];
   if (!L) { uiToast("Not enough memory", ICON_TEXT); return false; }
   nL = 0; dirty = false; closed = false; menuOn = false; typing = false;
-  bool split = false;
+  { const size_t l = strlen(path); isVap = l > 4 && !strcasecmp(path + l - 4, ".vap"); } bool full = false;
   if (create) { L[nL++] = ""; }
   else {
     File f = LittleFS.open(p, "r");
     if (!f || f.isDirectory()) { uiToast("Cannot open", ICON_TEXT); freeAll(); return false; }
-    if (f.size() > ED_MAX_BYTES) { uiToast("File too big (16K max)", ICON_TEXT); f.close(); freeAll(); return false; }
+    size_t left = isVap ? vapCodeLen(p) : f.size();
+    if (left > ED_MAX_BYTES) { uiToast("File too big (16K max)", ICON_TEXT); f.close(); freeAll(); return false; }
     String cur;
-    while (f.available()) {
-      int c = f.read();
+    while (left && f.available() && !full) {
+      int c = f.read(); left--;
       if (c == 0) { uiToast("Binary file", ICON_TEXT); f.close(); freeAll(); return false; }
       if (c == '\r') continue;
-      if (c == '\n') { if (nL < ED_MAX_LINES) L[nL++] = cur; cur = ""; continue; }
+      if (c == '\n') { if (nL < ED_MAX_LINES) L[nL++] = cur; else full = true; cur = ""; continue; }
       cur += (char)c;
-      if (cur.length() >= ED_LINE_CAP - 1) {                   // дуже довгий рядок ріжемо, не посередині UTF-8
+      if (cur.length() >= ED_LINE_CAP - 2) {                   // дуже довгий рядок ріжемо, не посередині UTF-8 і краще після пробілу
         int cut = cur.length();
         while (cut > 0 && (((uint8_t)cur[cut - 1]) & 0xC0) == 0x80) cut--;
         if (cut > 0 && ((uint8_t)cur[cut - 1]) >= 0xC0) cut--;
+        for (int k = cut; k > cut - 60 && k > 1; k--) if (cur[k - 1] == ' ') { cut = k; break; }
         String rest = cur.substring(cut); cur = cur.substring(0, cut);
-        if (nL < ED_MAX_LINES) L[nL++] = cur;
-        cur = rest; split = true;
+        cur += MORE; if (nL < ED_MAX_LINES) L[nL++] = cur; else full = true;
+        cur = rest;
       }
     }
-    if (cur.length() && nL < ED_MAX_LINES) L[nL++] = cur;
-    f.close();
+    if (cur.length()) { if (nL < ED_MAX_LINES) L[nL++] = cur; else full = true; }
+    f.close(); if (full) { uiToast("Too many lines", ICON_TEXT); freeAll(); return false; }      // відкрити частину — означало б загубити решту при збереженні
     if (!nL) L[nL++] = "";
   }
   lineL = UiList(); lineL.wrap = false;
   menuL = UiList(); menuL.wrap = true;
-  if (split) uiToast("Long lines were split", ICON_TEXT);
   return true;
 }
 
@@ -101,7 +108,7 @@ static void lineItem(int i, int y, bool, void*) {
   char n[6]; snprintf(n, sizeof n, "%d", i + 1);
   u8g2.drawStr(1, y + 7, n);
   u8g2.setFont(u8g2_font_6x12_t_cyrillic);
-  uiTextFit(18, y + 9, L[i].c_str(), 102);
+  char t[ED_LINE_CAP]; bare(i, t, sizeof t); uiTextFit(18, y + 9, t, 102);
 }
 
 static void menuItem(int i, int y, bool, void*) {
@@ -110,7 +117,7 @@ static void menuItem(int i, int y, bool, void*) {
 }
 
 static void startEdit(bool afterInsert) {
-  strlcpy(buf, L[lineL.idx].c_str(), sizeof buf);
+  more = goesOn(L[lineL.idx]); bare(lineL.idx, buf, sizeof buf);
   char t[20]; snprintf(t, sizeof t, "Line %d", lineL.idx + 1);
   insertAfterType = afterInsert;
   const char* e = strrchr(path, '.');                      // підказки слів — для звичайного тексту, не для .ini/.json
@@ -125,7 +132,7 @@ bool editorRun() {
   if (!L) return false;
   if (typing) {
     KbResult r = kbRun();
-    if (r == KB_DONE) { if (strcmp(buf, L[lineL.idx].c_str()) != 0) dirty = true; L[lineL.idx] = buf; typing = false; }
+    if (r == KB_DONE) { String s = buf; if (more) s += MORE; if (strcmp(s.c_str(), L[lineL.idx].c_str())) dirty = true; L[lineL.idx] = s; typing = false; }
     else if (r == KB_CANCEL) {
       typing = false;
       if (insertAfterType && !L[lineL.idx].length()) { deleteLine(lineL.idx); lineL.idx = max(0, lineL.idx - 1); }   // скасували нову порожню — прибираємо
@@ -138,7 +145,7 @@ bool editorRun() {
     uiListInput(menuL);
     if (keyPressed(BTN_B)) { menuOn = false; audioEvent(SND_BACK); return true; }
     if (keyPressed(BTN_A)) {
-      audioEvent(SND_SELECT);
+      audioEvent(SND_SELECT); keyConsume(BTN_A);               // інакше відпускання A одразу відкривало б клавіатуру
       switch (menuL.idx) {
         case 0: menuOn = false; startEdit(false); return true;
         case 1: menuOn = false; if (insertLine(lineL.idx + 1, "")) { lineL.idx++; startEdit(true); } return true;
@@ -146,12 +153,12 @@ bool editorRun() {
         case 3: menuOn = false; deleteLine(lineL.idx); lineL.idx = min(lineL.idx, nL - 1); uiToast("Line deleted", ICON_TEXT); return true;
         case 4: save(); menuOn = false; return true;
         case 5: if (save()) return exitNow(); menuOn = false; return true;
-        case 7: case 8: clipSetText(L[lineL.idx].c_str()); if (menuL.idx == 8) { deleteLine(lineL.idx); lineL.idx = min(lineL.idx, nL - 1); } uiToast(menuL.idx == 8 ? "Line cut" : "Line copied", ICON_CHECK, 900); menuOn = false; return true;
+        case 7: case 8: { char t[ED_LINE_CAP]; bare(lineL.idx, t, sizeof t); clipSetText(t); } if (menuL.idx == 8) { deleteLine(lineL.idx); lineL.idx = min(lineL.idx, nL - 1); } uiToast(menuL.idx == 8 ? "Line cut" : "Line copied", ICON_CHECK, 900); menuOn = false; return true;
         case 9: {                                          // кілька рядків у буфері — кілька рядків у файлі
           const char* p = clipText(); if (!*p) { uiToast("Clipboard is empty", ICON_TEXT); return true; }
-          while (*p) { const char* e = strchr(p, '\n'); size_t n = min((size_t)(e ? e - p : strlen(p)), (size_t)ED_LINE_CAP - 1); while (n && n < strlen(p) && (p[n] & 0xC0) == 0x80) n--; char t[ED_LINE_CAP]; memcpy(t, p, n); t[n] = 0; String one = t; if (!insertLine(lineL.idx + 1, one)) break; lineL.idx++; p += n; if (*p == '\n') p++; }
+          while (*p) { const char* e = strchr(p, '\n'); size_t n = min((size_t)(e ? e - p : strlen(p)), (size_t)ED_LINE_CAP - 2); while (n && n < strlen(p) && (p[n] & 0xC0) == 0x80) n--; char t[ED_LINE_CAP]; memcpy(t, p, n); if (p[n] && p[n] != '\n') t[n] = MORE, t[n + 1] = 0; else t[n] = 0; String one = t; if (!insertLine(lineL.idx + 1, one)) break; lineL.idx++; p += n; if (*p == '\n') p++; }
           menuOn = false; return true; }
-        case 10: { String all; for (int i = 0; i < nL; i++) { all += L[i]; all += '\n'; } clipSetText(all.c_str()); uiToast("Text copied", ICON_CHECK, 900); menuOn = false; return true; }
+        case 10: { String all; for (int i = 0; i < nL; i++) { all += L[i]; if (goesOn(L[i])) all.remove(all.length() - 1); else all += '\n'; } clipSetText(all.c_str()); uiToast("Text copied", ICON_CHECK, 900); menuOn = false; return true; }
         case 6:
           if (!dirty || uiConfirm("Discard?", "Changes will be lost")) return exitNow();
           return true;

@@ -1,0 +1,119 @@
+--[[ GameOS app
+name = Star catcher
+type = game
+hint = catch the stars
+about = Catch the stars with the basket and let the comets pass. Every tenth star gives one more life. The longer you play, the faster they fall.
+author = Your name
+version = 1.0
+icon =
+.......##.......
+.......##.......
+......####......
+......####......
+################
+.##############.
+..############..
+...##########...
+...##########...
+..#####..#####..
+..###......###..
+.##..........##.
+................
+.##############.
+..############..
+...##########...
+]]
+-- ШАБЛОН ГРИ ДЛЯ VOLTIX. Це справжня гра: запусти її, а тоді міняй що завгодно — назву, картинки, числа, правила.
+-- Усе після двох рисок — пояснення для людини, приставка їх пропускає.
+-- Екран: 128 точок завширшки, 64 заввишки. (0, 0) — лівий верхній кут, y росте вниз.
+
+-- 1. ЩО ГРА ПАМ'ЯТАЄ
+local best = tonumber(load_data() or "0") or 0     -- рекорд, збережений минулого разу
+local x, score, lives, things, timer, state        -- кошик, рахунок, життя, усе, що падає, час до наступного, де ми зараз
+
+local function reset()                             -- почати спочатку
+  x, score, lives, things, timer = 56, 0, 3, {}, 0
+end
+
+-- 2. init() — один раз, коли гру відкрили
+function init()
+  reset(); state = "title"
+end
+
+-- 3. update(dt) — щокадру: кнопки, рух, правила. dt — скільки секунд минуло; множ на нього весь рух
+function update(dt)
+  if pressed("b") then exit() end                  -- B — вийти з гри
+  if state ~= "play" then                          -- заставка або кінець гри: чекаємо на A
+    if pressed("a") then reset(); state = "play"; tone(880, 60) end
+    return
+  end
+
+  if key("left") then x = x - 95 * dt end          -- key — кнопку тримають, pressed — щойно натиснули
+  if key("right") then x = x + 95 * dt end
+  x = clamp(x, 0, 112)                             -- не пускаємо кошик за край
+
+  timer = timer - dt
+  if timer <= 0 then                               -- час скинути щось нове
+    timer = math.max(0.35, 1.1 - score / 60)
+    things[#things + 1] = {x = math.random(5, 122), y = -6, speed = math.random(24, 36) + score / 2, comet = math.random() < 0.25}
+  end
+
+  for i = #things, 1, -1 do                        -- з кінця, бо дорогою викидаємо зайве
+    local t = things[i]
+    t.y = t.y + t.speed * dt
+    if hit(t.x - 3, t.y - 3, 7, 7, x, 56, 16, 7) then      -- чи торкнулись два прямокутники
+      table.remove(things, i)
+      if t.comet then
+        lives = lives - 1; shake(5); tone(140, 250); burst(t.x, 54, 20, 70)
+      else
+        score = score + 1; pop(t.x, 46, "+1"); burst(t.x, 54, 10); tone(600 + score % 10 * 60, 40)
+        if score % 10 == 0 then lives = lives + 1; pop(64, 30, "+1 life") end
+      end
+    elseif t.y > 70 then table.remove(things, i) end
+  end
+
+  if lives == 0 then
+    state = score > best and "record" or "over"
+    if score > best then best = score; save(tostring(best)) end      -- save — пам'ять гри, лишиться й після вимкнення
+  end
+end
+
+-- 4. draw() — щокадру: малюємо все заново, екран уже чистий
+local STAR = "...#...|...#...|#######|.#####.|..###..|.##.##.|.#...#."
+local COMET = "..###..|.#####.|##.#.##|#######|.#####.|..###..|...#..."
+local BASKET = "##............##|################|.##.##.##.##.##.|.##############.|..#.##.##.##.#..|..############.."
+
+function draw()
+  for i = 1, 24 do pixel(i * 53 % 128, (i * 29 + millis() * (1 + i % 3) / 90) % 64) end      -- зорі на тлі, ближчі летять швидше
+  for _, t in ipairs(things) do
+    sprite(t.x - 3, t.y - 3, t.comet and COMET or STAR)
+    if t.comet then line(t.x, t.y - 6, t.x, t.y - 12); pixel(t.x - 2, t.y - 9); pixel(t.x + 2, t.y - 9) end      -- хвіст
+  end
+  sprite(x, 57, BASKET)
+
+  font("small")
+  if state == "play" then
+    text(1, 1, tostring(score))
+    for i = 1, math.min(lives, 8) do box(128 - i * 5, 1, 3, 3) end
+  else                                             -- віконце посередині: спершу чорним стираємо місце під нього
+    color(0); box(16, 12, 96, 36, 4); color(1); frame(16, 12, 96, 36, 4)
+    font("normal"); center(16, state == "title" and "Star catcher" or state == "record" and "New record!" or "Game over")
+    font("small"); center(28, state == "title" and "left, right: move" or "stars " .. score)
+    center(38, "best " .. best .. "   A: go")
+  end
+end
+
+--[[ cover
+AAAAAAAAAAAIAAAAPgAAAAAAAB8AAAAAAAA+AAAAAAAAAAAAAABAAAAAAAAAAICAgICA4PDggICIgYAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAQA
+AAAAAAAAAAAAAAAAAAAAAAAAAAgMBg4ODgwIAhAIDC4HAYDAYAAAAAAAAAAAAAAAAAwMDAwMDAwMDAwPz8///8/MDAwMDAwMDAwMAAAAAAAAAAAAAA
+AAAACBEdDw8PBw8PDx0RAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAACAAAAAAAAAAAAA8fPnx+f3c/Hx8PBwEAAAAAAAAAAAAAAA
+AAAAAAAAAAAAMD8/P///////8/P/////////PzAwMAAAAAAAAAAAAAAAAAAAAAAAACAAAAAACBAAAAACAAAAAAAAAAAAAAABAAAAAAAADAwMDAwMDA
+wAAAwMDAwMDEwMDAwMDAAAAAAMDAwMDAwAAAAADAwMDAwMDAwAAAAAAAAAAAAAAAAAAAAwMDAwAAAAAAAAAAQAAAAAAAAwMDgwAAAAAAAAAAAAAAEA
+AAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPDz8/MDDw8MDAAAAAAAAA/////wAAAAAAAP////8wMP////8AAP////8wMP//z88AAAQA
+AAAAIAEAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAACAAAAAAAIAAAAAAAAAAAAAAAAAAECAAAAAAAAwMDAwMDA8PAw
+MAAAAAAAAPDw8PAAAAAAAADw8PDwAADw8PDwAADw8PDwAADw8PDwAAAAAAAADAwMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwMDAwAAAAAAA4OD4
++BgYGBgYGAAA4OD4+BgY+Pjg4AAAGBgYGPj4+PgYGBgYAADg4Pj4GBgYGBgYAAD4+Pj4AAD4+Pj4AAD4+Pj4GBgYGBgYAAD4+Pj4GBj4+ODgAAAAAA
+AAAAMDPz///zMz/////zMz/////zMz/////zMz//8/PwMDAAAAAAB/f///gICAgICAAAD/////Bgb/////AAAAAAAA/////wAAAAAAAH9///+AgICA
+gIAAAP////8GBv////8AAP////+GhoaGgIAAAP////8GBv//+fkAAAAAAAAAAAAAAAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwAAAAAAAAAAAAAAAQ
+EBAQEBAQEAAAEBAQEAAAEBAQEAAAAAAAABAQEBAAAAAAAAAAABAQEBAQEBAQAAAQEBAQAAAQEBAQAAAQEBAQEBAQEBAQAAAQEBAQAAAQEBAQAAAA==
+]]

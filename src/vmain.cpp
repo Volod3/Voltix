@@ -33,6 +33,7 @@ float chipTemp() { return _chipTempCached; }
 #include "system/net.h"
 #include "system/board.h"
 #include "system/downloads.h"
+#include "system/promicro.h"
 
 
 #if CFG_USE_NEOPIXEL
@@ -1614,7 +1615,7 @@ void setup() {
  gameSpaceInit();
  bootIntro();
  crashShowToast();
- crashGuardBegin();
+ crashGuardBegin(); { extern void tickGuardBegin(); tickGuardBegin(); }
  { static const GameMode SS[3] = {MODE_MENU, MODE_GAMES, MODE_OTHER}; if (!bootSafeMode) currentMode = SS[vs.startScreen % 3]; }   // екран після запуску (Settings → System)
  ssLastActivity = millis(); // починаємо відлік після інтро
  { extern void timerBoot(); timerBoot(); }      // вимкнули з таймером: продовжити відлік
@@ -1980,6 +1981,9 @@ void loop() {
  systemLoop();
  applyWebEffect();
  audioSetVolume(buzVol); // гучність могли змінити з меню або веба
+#if HAS_PROMICRO && !defined(GAMEOS_EMU)
+ pmSoundSync();
+#endif
 { extern void arduboyService(); arduboyService(); extern void musicService(); musicService(); extern void luaAppsService(); extern void usbPcService(); usbPcService(); extern void btGyroService(); btGyroService(); luaAppsService(); dlService(); { extern void friendsService(), aiNotice(); friendsService(); aiNotice(); } }
  jankMark("background apps");
  batteryService();   // історія напруги для екрана батареї

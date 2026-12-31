@@ -133,11 +133,12 @@ void VoltixDisplay::sendBuffer() {
   if (!shadowValid || invDirty || memcmp(shadow, buf, 1024)) {
     invDirty = false;
     push(buf, !shadowValid);
-    memcpy(shadow, buf, 1024); shadowValid = true; changed = true;
+    writing = writing + 1; memcpy(shadow, buf, 1024); writing = writing + 1; shadowValid = true; changed = true;
   }
   if (composed) memcpy(buf, fresh, 1024);
 #else
   if (invDirty) { shadowValid = false; invDirty = false; }
+  writing = writing + 1;
   const uint8_t flip = inv ? 0xFF : 0;
   if (!shadowValid) {
     memcpy(shadow, buf, 1024);
@@ -167,14 +168,19 @@ void VoltixDisplay::sendBuffer() {
       }
     }
   }
+  writing = writing + 1;
   if (composed) memcpy(buf, fresh, 1024);  // екран далі малює поверх свого кадру, а не суміші
 #endif
   uiOverlayUndo();
-  if (changed) { seq++; frames++; }
+  if (changed) { seq++; frames++; seqAt = millis(); }
   // лічильник кадрів (рахуємо всі виклики — це і є частота інтерфейсу)
   fpsCount++;
   uint32_t now = millis();
   if (now - fpsT >= 1000) { fpsValue = min<uint32_t>(255, (fpsCount * 1000UL + (now - fpsT) / 2) / (now - fpsT)); fpsCount = 0; fpsT = now; }
+}
+
+uint32_t VoltixDisplay::copyFrame(uint8_t* to, uint32_t& at) const {
+  for (int i = 0; ; i++) { const uint32_t w = writing; memcpy(to, shadow, 1024); at = seqAt; const uint32_t s = seq; if ((w == writing && !(w & 1)) || i > 3) return s; delayMicroseconds(40); }
 }
 
 // Кадр одразу з емулятора: u8g2 ділить передачу на пакети по 32 байти (+ окремі команди на кожну плитку),
@@ -184,7 +190,7 @@ void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
   if (shadowValid && !invDirty && !memcmp(shadow, frame, 1024)) return;
   invDirty = false;
   push(frame, !shadowValid);
-  memcpy(shadow, frame, 1024); shadowValid = true; seq++; frames++;
+  writing = writing + 1; memcpy(shadow, frame, 1024); writing = writing + 1; shadowValid = true; seq++; frames++; seqAt = millis();
 #else
   uint8_t addr = getU8x8()->i2c_address >> 1;
   if (!addr) addr = 0x3C;
@@ -203,7 +209,7 @@ void VoltixDisplay::sendFrameFast(const uint8_t* frame) {
     memcpy(srow, row, 128);
   }
   shadowValid = true;
-  seq++; frames++;
+  seq++; frames++; seqAt = millis();
 #endif
 }
 
@@ -218,7 +224,7 @@ void VoltixDisplay::sendBufferFull() {
   memcpy(b, shadow, 1024); shadowValid = true;
 #endif
   invDirty = false;
-  seq++;
+  seq++; seqAt = millis();
 }
 
 uint32_t displayBusHz(uint8_t level) {

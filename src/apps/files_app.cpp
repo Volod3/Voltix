@@ -161,7 +161,7 @@ static void disksRun() {
   if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) {
     if (dl.idx < nDk) { strlcpy(cwd, dk[dl.idx].path, sizeof cwd); fl.idx = 0; fl.cur = 0; fl.scroll = 0; scan(); inDisks = false; keyConsume(BTN_A); u8g2.startTransition(1); audioEvent(SND_SELECT); return; }
     if (dSt == EXP_BLANK) { if (uiConfirm("Format card?", expDiskWhat(), "Everything on it is erased")) { u8g2.clearBuffer(); uiCenterFit(64, 34, "Formatting...", 120); u8g2.sendBuffer(); const bool ok = expDiskFormat(); uiToast(ok ? "Card is ready" : "Can't format", ICON_FOLDER); audioEvent(ok ? SND_SUCCESS : SND_ERROR); dT = 0; } keyConsumeAll(); }
-    else { dHelp = true; audioEvent(SND_SELECT); }
+    else { dHelp = true; audioEvent(SND_SELECT); keyConsumeAll(); u8g2.startTransition(1); return; }
   }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { inDisks = false; audioEvent(SND_BACK); scan(); u8g2.startTransition(1); return; }
   u8g2.clearBuffer(); uiHeader("Disks", ICON_FOLDER); uiListDraw(dl, diskItem); u8g2.sendBuffer();

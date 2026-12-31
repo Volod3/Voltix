@@ -25,7 +25,8 @@ template <class F> static u8g2_uint_t traced(int x, int y, const char* s, F draw
   }
   if (k.x1 < 0) return w;                          // за вікном відсікання — нічого не намальовано
   std::string at = std::string(modeName(currentMode)) + ": ";
-  if (x < 0 || x + (int)w > 129) now.insert(at + "за краєм «" + k.s + "» x=" + std::to_string(x));
+  const u8g2_t* g = u8g2.getU8g2(); const bool rolls = g->clip_x1 - g->clip_x0 < 128;      // довгий текст їде у власному віконці — так і задумано
+  if (!rolls && (x < 0 || x + (int)w > 129)) now.insert(at + "за краєм «" + k.s + "» x=" + std::to_string(x));
   for (const Ink& o : inks) {
     if (o.x1 < k.x0 || o.x0 > k.x1 || o.y1 < k.y0 || o.y0 > k.y1) continue;
     int hit = 0, changed = 0, area = 0;

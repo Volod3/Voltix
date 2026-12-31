@@ -4,7 +4,7 @@
 Запускається PlatformIO автоматично перед збіркою (extra_scripts) або вручну: python3 tools/build_web.py
 Рядки між «//#ultra» і «//#end» потрапляють лише у версію для Ultra: у старої плати мало місця.
 Пробіли й коментарі зі скриптів і стилів викидаються тут же, без сторонніх програм."""
-import gzip, os, re
+import gzip, json, os, re, zlib
 
 try:
     Import("env")  # noqa: F821 — під PlatformIO
@@ -90,15 +90,24 @@ ui = rd("web/converter_ui.html")
 js = rd("web/converter.js")
 page = source.replace("<!--CONVERTER-->", ui.replace("<!--SEND-->", '<button class="btn pri" id="cvSend" disabled>Надіслати на Voltix</button>'))
 page = page.replace("/*CONVERTER_JS*/", js)
+# Шаблон гри для редактора — той самий файл, що й у games/, лише без обкладинки: сторінка намалює її сама
+tpl = re.sub(r"\n--\[\[ cover\s.*?\]\]\s*$", "\n", rd("games/template.vap"), flags=re.S)
+assert "/*TEMPLATE*/''" in page
+page = page.replace("/*TEMPLATE*/''", json.dumps(tpl, ensure_ascii=False).replace("</", "<\\/"))
+
+# Версії в адресах списку й картинок ігор: браузер тримає їх у себе, доки прошивка не принесе інші
+tag = lambda b: f"{zlib.crc32(b):08x}"
+def blob(name, data): return [f"static const size_t {name}_LEN = {len(data)};", f"static const uint8_t {name}[] PROGMEM = {{"] + ["  " + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + "," for i in range(0, len(data), 24)] + ["};"]
+games = open(os.path.join(ROOT, "docs/arduboy.txt"), "rb").read(); pics = open(os.path.join(ROOT, "docs/arduboy.pic"), "rb").read()
+page = page.replace("%LIST%", tag(games)).replace("%PICS%", tag(pics))
 
 out = ["// Згенеровано tools/build_web.py з web/*.html|js — не редагуйте вручну", "#pragma once", "#include <Arduino.h>"]
 info = []
 for name, cond, text in (("Ultra", "#if defined(BOARD_ULTRA)", page), ("WROOM", "#else", re.sub(r"[ \t]*//#ultra.*?//#end[^\n]*\n", "", page, flags=re.S))):
     small = minify(text).encode("utf-8")
     data = gzip.compress(small, 9, mtime=0)
-    out += [cond, f"static const size_t WEB_PAGE_GZ_LEN = {len(data)};", "static const uint8_t WEB_PAGE_GZ[] PROGMEM = {"]
-    out += ["  " + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + "," for i in range(0, len(data), 24)]
-    out.append("};")
+    out += [cond, f'#define WEB_PAGE_TAG "{tag(small)}"'] + blob("WEB_PAGE_GZ", data)
+    if name == "Ultra": out += blob("WEB_LIST_GZ", gzip.compress(games, 9, mtime=0))
     info.append(f"{name}: {len(text)} → {len(small)} → {len(data)}")
 out.append("#endif")
 hp = os.path.join(ROOT, "src/system/web_page.h")

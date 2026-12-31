@@ -240,19 +240,21 @@ static uint8_t* vBuf = nullptr;
 static uint32_t vNextT; static bool vPaused; static uint32_t vOsdT;
 static bool vSound;                     // WAV (AUX) грає
 static uint16_t* vTone = nullptr; static uint32_t vToneN = 0; static uint8_t vToneStep = 50;   // доріжка для буззера (.vxa)
-static char vWavPath[100]; static uint32_t vWavOff = 0;
+static char vWavPath[100]; static uint32_t vWavOff = 0; static bool vWavOk = false;      // vWavOk — WAV є куди грати: AUX або слухач у браузері
 static uint32_t vToneLast = 0xFFFFFFFF;
 
 // Звук відео: AUX → «відео.wav», буззер → «відео.vxa» (послідовність частот, крок vToneStep мс)
+static void videoSoundStart(uint32_t fromFrame);
 static void videoSoundSync(bool pausedNow) {
   if (pausedNow) { if (vSound) { audioWavStop(); vSound = false; } audioHold(0); vToneLast = 0xFFFFFFFF; return; }
-  if (vTone) {
+  if (audioWavOk() != vWavOk) { vWavOk = !vWavOk; vToneLast = 0xFFFFFFFF; if (vWavPath[0]) { audioHold(0); if (vWavOk) videoSoundStart(vCur); else { audioWavStop(); vSound = false; } } }      // навушники приєднались або пішли посеред відео
+  if (vTone && !vSound) {
     uint32_t i = (uint64_t)vCur * 1000 / vFps / vToneStep;
     if (i != vToneLast) { vToneLast = i; audioHold(i < vToneN ? vTone[i] : 0); }
   }
 }
 static void videoSoundStart(uint32_t fromFrame) {
-  uint32_t ms = (uint64_t)fromFrame * 1000 / vFps;
+  uint32_t ms = (uint64_t)fromFrame * 1000 / vFps; if (!vWavOk) return;
   if (vWavPath[0]) { audioWavStop(); vSound = audioPlayWavAt(vWavPath, ms, vWavOff); }
 }
 
@@ -301,13 +303,13 @@ static bool openVideo(const char* p) {
       if (!vf.seek(at + len)) break;
     }
   }
-  bool aux = audioOutput() != AUDIO_OUT_BUZZER, buz = audioOutput() != AUDIO_OUT_AUX;
+  bool buz = audioOutput() != AUDIO_OUT_AUX; vWavOk = audioWavOk();
   char w[100]; strlcpy(w, p, sizeof w);
-  if (aux) {
+  {
     if (wavAt) { strlcpy(vWavPath, p, sizeof vWavPath); vWavOff = wavAt; videoSoundStart(0); }
     else { strcpy(w + strlen(w) - 4, ".wav"); if (LittleFS.exists(w)) { strlcpy(vWavPath, w, sizeof vWavPath); videoSoundStart(0); } }
   }
-  if (!vWavPath[0] && buz) {                                       // немає WAV або вибрано буззер — тональна доріжка
+  if (buz) {                                                       // тональна доріжка для буззера
     if (toneAt && toneLen > 3) {
       uint32_t n = (toneLen - 1) / 2;
       if (n < 60000) {
@@ -499,7 +501,7 @@ static bool openMusic(const char* p) {
   MINE
   musicWav = hasExt(p, ".wav"); musicPaused = false; free(tn); tn = nullptr; nTn = 0;
   if (musicWav) {
-    if (audioOutput() == AUDIO_OUT_BUZZER) {
+    if (!audioWavOk()) {
       if (!uiConfirm("WAV needs AUX", "Switch sound output", "to Buzzer + AUX?")) return false;
       vs.audioOut = AUDIO_OUT_BOTH; audioSetOutput(AUDIO_OUT_BOTH); settingsSave();
     }
@@ -535,7 +537,7 @@ static bool musicStep(int d) {
   File h = LittleFS.open(dir); if (!h || !h.isDirectory()) return false;
   for (;;) {
     File f = h.openNextFile(); if (!f) break; const char* b = strrchr(f.name(), '/'); b = b ? b + 1 : f.name();
-    if (f.isDirectory() || *b == '.' || !isMusic(b) || strlen(b) >= FS_NAME || (audioOutput() == AUDIO_OUT_BUZZER && hasExt(b, ".wav"))) continue; int c = strcmp(b, cur) * d;
+    if (f.isDirectory() || *b == '.' || !isMusic(b) || strlen(b) >= FS_NAME || (!audioWavOk() && hasExt(b, ".wav"))) continue; int c = strcmp(b, cur) * d;
     if (c > 0 && (!*best || strcmp(b, best) * d < 0)) strlcpy(best, b, sizeof best);
     if (!*edge || strcmp(b, edge) * d < 0) strlcpy(edge, b, sizeof edge);              // кінець теки — по колу
   }

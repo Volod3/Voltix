@@ -6,6 +6,7 @@
 // Керування: ↑/↓ — ракетка; гравець 2 (на одній приставці): A — вниз, B — вгору.
 // ← або B (соло/онлайн) — пауза. Гра до 7 очок.
 #include "../voltix.h"
+#include "engine.h"
 #include "../system/mp.h"
 #include "pong_bot.h"
 
@@ -15,7 +16,7 @@ enum Mode : uint8_t { BOT, LOCAL2, ONLINE };
 static Scr scr = MENU;
 static Mode mode = BOT;
 static int diff = 0;                  // 0 Easy, 1 Normal, 2 Hard, 3 Insane
-static int menuSel = 0, pauseSel = 0;
+static int menuSel = 0;
 static bool host = true;
 
 static const float W = 128, H = 64, PH = 14, PH_EASY = 18, PW = 3, LX = 3, RX = 122, BALLR = 2;
@@ -116,7 +117,7 @@ static void drawMenu() {
   u8g2.setFont(UI_FONT);
   for (int i = 0; i < 3; i++) {
     int y = 19 + i * 13;
-    if (i == menuSel) { u8g2.drawRBox(2, y, 124, 12, 2); u8g2.setDrawColor(0); }
+    u8g2.setDrawColor(1);
     u8g2.drawUTF8(8, y + 9, items[i]);
     if (i == 0 && i == menuSel) {
       u8g2.drawTriangle(78, y + 6, 81, y + 3, 81, y + 9);
@@ -125,6 +126,7 @@ static void drawMenu() {
     } else { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(122 - u8g2.getStrWidth(hint[i]), y + 8, hint[i]); u8g2.setFont(UI_FONT); }
     u8g2.setDrawColor(1);
   }
+  static float sy = 0, sv = 0; springTo(sy, sv, menuSel * 13.0f, 300, 26); uiXorBox(2, 19 + (int)roundf(constrain(sy, -1.0f, 27.0f)), 124, 12, 2);
   u8g2.sendBuffer();
 }
 
@@ -143,7 +145,7 @@ void run() {
     if (keyPressed(BTN_A)) {
       mode = (Mode)menuSel;
       if (mode == ONLINE) { mpLobbyOpen(MPG_PONG); scr = LOBBY; return; }
-      sndPongStart(); newGame(); keyConsumeAll();
+      sndPongStart(); newGame(); keyConsumeAll(); u8g2.startTransition(0, 300);
       return;
     }
     drawMenu();
@@ -156,25 +158,15 @@ void run() {
     return;
   }
   if (scr == PAUSE) {
-    if (keyPressed(BTN_UP) || keyPressed(BTN_DOWN)) { pauseSel = (pauseSel + (keyPressed(BTN_DOWN) ? 1 : 2)) % 3; audioEvent(SND_NAV); }
-    if (keyPressed(BTN_B)) { scr = PLAY; keyConsumeAll(); return; }
-    if (keyPressed(BTN_A)) {
-      audioEvent(SND_SELECT); keyConsumeAll();
-      if (pauseSel == 0) scr = PLAY; else if (pauseSel == 1) newGame(); else { if (mode == ONLINE) mpEnd(); scr = MENU; }
-      return;
-    }
-    u8g2.clearBuffer(); drawField();
-    u8g2.setDrawColor(0); u8g2.drawRBox(28, 6, 72, 52, 5); u8g2.setDrawColor(1); u8g2.drawRFrame(29, 7, 70, 50, 5);
-    u8g2.setFont(UI_FONT); uiCenterStr(18, "Paused"); u8g2.drawHLine(34, 21, 60);
-    static const char* const P[3] = {"Resume", "Restart", "Menu"};
-    for (int i = 0; i < 3; i++) { if (i == pauseSel) { u8g2.drawRBox(34, 23 + i * 10, 60, 10, 2); u8g2.setDrawColor(0); } uiCenterStr(31 + i * 10, P[i]); u8g2.setDrawColor(1); }
-    u8g2.sendBuffer();
+    if (!gPaused()) { u8g2.clearBuffer(); drawField(); gPauseOpen(); }
+    const GAct a = gPauseRun(); if (a == G_NONE) return;
+    if (a == G_PLAY) scr = PLAY; else if (a == G_RESTART) newGame(); else { if (mode == ONLINE) mpEnd(); scr = MENU; u8g2.startTransition(0, 300); }
     return;
   }
   if (scr == OVER) {
     if (millis() - overT > 600) {
-      if (keyPressed(BTN_A)) { if (mode == ONLINE && !mpLinked()) { mpEnd(); scr = MENU; } else newGame(); keyConsumeAll(); return; }
-      if (keyPressed(BTN_B)) { if (mode == ONLINE) mpEnd(); scr = MENU; keyConsumeAll(); return; }
+      if (keyPressed(BTN_A)) { if (mode == ONLINE && !mpLinked()) { mpEnd(); scr = MENU; } else newGame(); keyConsumeAll(); u8g2.startTransition(0, 300); return; }
+      if (keyPressed(BTN_B)) { if (mode == ONLINE) mpEnd(); scr = MENU; keyConsumeAll(); u8g2.startTransition(0, 300); return; }
     }
     u8g2.clearBuffer(); drawField();
     bool youWin = mode == ONLINE ? ((s1 > s2) == host) : s1 > s2;
@@ -192,7 +184,7 @@ void run() {
   }
 
   // ── PLAY ──
-  if (keyPressed(BTN_LEFT) || (mode != LOCAL2 && keyPressed(BTN_B))) { scr = PAUSE; pauseSel = 0; audioEvent(SND_BACK); return; }
+  if (keyPressed(BTN_LEFT) || (mode != LOCAL2 && keyPressed(BTN_B))) { scr = PAUSE; return; }
   const float PV = 95;
   float myMove = (keyDown(BTN_DOWN) ? PV : 0) - (keyDown(BTN_UP) ? PV : 0);
   if (mode == ONLINE && !host) {

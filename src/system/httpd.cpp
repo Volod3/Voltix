@@ -31,7 +31,7 @@ struct Route { const char* path; uint8_t method; WebFn fn; String (*where)(size_
 struct Conn {
   int fd = -1; St st = S_FREE; bool keep = false, wsUp = false, ok = false; uint8_t method = 0; uint32_t t = 0;
   char* in = nullptr; int cap = 0, len = 0;                          // прийшло й ще не розібрано
-  String path, query, body; size_t need = 0, ra = 0, rb = 0; bool range = false;      // need — скільки тіла ще чекаємо
+  String path, query, body, tag; size_t need = 0, ra = 0, rb = 0; bool range = false;      // need — скільки тіла ще чекаємо
   const Route* r = nullptr; File up; String upTo, upTmp;
   String hdr, out; const uint8_t* mem = nullptr; size_t memLen = 0, at = 0; File file; size_t fileLeft = 0; uint8_t* chunk = nullptr; int cLen = 0, cAt = 0;
 };
@@ -67,12 +67,12 @@ static String base64(const uint8_t* d, int n) { static const char A[] = "ABCDEFG
 // ── З'єднання ────────────────────────────────────────────────────────────────
 static void upDrop(Conn& c) { if (c.up) { c.up.close(); LittleFS.remove(c.upTmp.c_str()); } c.up = File(); }
 static void clean(Conn& c) {                                        // відповідь пішла — готові до наступного запиту
-  if (c.file) c.file.close(); c.file = File(); free(c.chunk); c.chunk = nullptr; c.hdr = String(); c.out = String(); c.body = String(); c.path = String(); c.query = String(); c.mem = nullptr; c.memLen = c.at = c.fileLeft = c.need = 0; c.cLen = c.cAt = 0; c.r = nullptr; c.range = c.ok = false;
+  if (c.file) c.file.close(); c.file = File(); free(c.chunk); c.chunk = nullptr; c.hdr = String(); c.out = String(); c.body = String(); c.path = String(); c.query = String(); c.tag = String(); c.mem = nullptr; c.memLen = c.at = c.fileLeft = c.need = 0; c.cLen = c.cAt = 0; c.r = nullptr; c.range = c.ok = false;
 }
 static void drop(Conn& c) {
   if (c.st == S_FREE) return; const int id = &c - cs; const bool was = c.wsUp; c.wsUp = false; upDrop(c); clean(c); if (c.fd >= 0) close(c.fd); c.fd = -1; free(c.in); c.in = nullptr; c.cap = c.len = 0; c.st = S_FREE; if (was && ws.bye) ws.bye(id);
 }
-static const char* reason(int code) { switch (code) { case 101: return "Switching Protocols"; case 200: return "OK"; case 206: return "Partial Content"; case 400: return "Bad Request"; case 403: return "Forbidden"; case 404: return "Not Found"; case 409: return "Conflict"; case 413: return "Too Large"; case 416: return "Bad Range"; case 431: return "Too Large"; case 500: return "Error"; case 503: return "Busy"; case 507: return "No Space"; } return "Status"; }
+static const char* reason(int code) { switch (code) { case 101: return "Switching Protocols"; case 200: return "OK"; case 206: return "Partial Content"; case 304: return "Not Modified"; case 400: return "Bad Request"; case 403: return "Forbidden"; case 404: return "Not Found"; case 409: return "Conflict"; case 413: return "Too Large"; case 416: return "Bad Range"; case 431: return "Too Large"; case 500: return "Error"; case 503: return "Busy"; case 507: return "No Space"; } return "Status"; }
 static void answer(Conn& c, int code, const char* type, long len) {
   char b[160]; snprintf(b, sizeof b, "HTTP/1.1 %d %s\r\nConnection: %s\r\n", code, reason(code), c.keep ? "keep-alive" : "close"); c.hdr = b;
   if (type) { c.hdr += "Content-Type: "; c.hdr += type; c.hdr += "\r\n"; } if (len >= 0) { snprintf(b, sizeof b, "Content-Length: %ld\r\n", len); c.hdr += b; } c.hdr += extra; c.hdr += "\r\n"; extra = String(); c.at = 0; c.st = S_SEND; server.lastMs = c.t = millis(); server.served++;
@@ -108,6 +108,7 @@ static void parse(Conn& c, int headLen, WebFn missing) {            // у c.in �
   char* line = h; char* rest = h + strlen(h) + 1; char* sp = strchr(line, ' '); char* sp2 = sp ? strchr(sp + 1, ' ') : nullptr; if (!sp2) { refuse(c, 400); return; } *sp = *sp2 = 0;
   c.method = !strcmp(line, "GET") ? WEB_GET : !strcmp(line, "POST") ? WEB_POST : 0; char* q = strchr(sp + 1, '?'); if (q) *q++ = 0; c.path = unescape(sp + 1, strlen(sp + 1)); c.query = q ? q : "";
   const char* v = header(rest, "Connection"); c.keep = !(v && !strncasecmp(v, "close", 5)) && strcmp(sp2 + 1, "HTTP/1.0"); v = header(rest, "Content-Length"); const long n = v ? atol(v) : 0; c.need = n > 0 ? n : 0;
+  if ((v = header(rest, "If-None-Match")) && strlen(v) < 60) c.tag = v;
   if ((v = header(rest, "Range")) && !strncmp(v, "bytes=", 6) && isdigit((uint8_t)v[6])) { c.range = true; c.ra = strtoul(v + 6, nullptr, 10); const char* d = strchr(v, '-'); c.rb = d && isdigit((uint8_t)d[1]) ? strtoul(d + 1, nullptr, 10) : (size_t)-1; }
   const char *origin = header(rest, "Origin"), *host = header(rest, "Host"), *key = header(rest, "Sec-WebSocket-Key"), *expect = header(rest, "Expect"); const bool foreign = origin && strcmp(origin, "null") && !sameHost(origin, host);
   if (!c.method) { refuse(c, 400); return; } if (foreign && (key || c.method == WEB_POST)) { refuse(c, 403); return; }      // чужий сайт у браузері не має керувати приставкою
@@ -206,6 +207,10 @@ void Httpd::poll(uint32_t waitMs) {
 String Httpd::arg(const char* name) { String v; if (!cur) return v; if (!strcmp(name, "plain")) return cur->body; param(cur->query, name, &v); return v; }
 bool Httpd::hasArg(const char* name) { return cur && (strcmp(name, "plain") ? param(cur->query, name, nullptr) : cur->body.length() > 0); }
 void Httpd::sendHeader(const char* name, const String& value) { extra += name; extra += ": "; extra += value; extra += "\r\n"; }
+bool Httpd::fresh(const char* tag) {
+  if (!cur || cur->st == S_SEND) return false; char b[48]; snprintf(b, sizeof b, "\"%s\"", tag); sendHeader("ETag", b);
+  if (cur->tag.indexOf(tag) < 0) return false; answer(*cur, 304, nullptr, -1); return true;
+}
 void Httpd::send(int code, const char* type, const String& body) { if (!cur || cur->st == S_SEND) return; Conn& c = *cur; const size_t n = body.length(); answer(c, code, type, n); if (n && n < 1200) c.hdr += body; else c.out = body; }      // коротке — одним пакетом із заголовком
 void Httpd::sendMem(int code, const char* type, const void* data, size_t n) { if (!cur || cur->st == S_SEND) return; answer(*cur, code, type, n); cur->mem = (const uint8_t*)data; cur->memLen = n; }
 void Httpd::sendFile(File f, const char* type) {

@@ -1,7 +1,10 @@
 --[[ GameOS app
 name = Mines
 type = game
-about = find mines, think
+hint = find the mines
+about = Classic minesweeper. A opens a cell, hold A to put a flag. The first cell is always safe. Clear the field and the next one has more mines. Your best time is saved.
+author = Voltix
+version = 1.1
 icon =
 ................
 .......##.......
@@ -64,3 +67,18 @@ function draw()
   else color(0); box(16, 18, 96, 32, 4); color(1); frame(16, 18, 96, 32, 4); font("normal"); center(21, st == "title" and "Mines" or st == "win" and "Clean!" or "Boom")
     font("small"); center(33, st == "win" and "next has more mines" or "A: open, hold A: flag"); center(41, "A: go   B: exit") end
 end
+
+--[[ cover
+AACCgv7+gIAAAP7//////////gAA/v/////////+AAD+//////////4AAP7//////////gAA/v/////////+AAD+//////////4AAP7//////////g
+AA/v/////////+AAD+//////////4AAAAAAMLisp6MAAAAAAAAgpKS/mz4+Pj4+Pj48AAA8Pn5+Xl5OTkwAAAQGRkZGRkZOTAAAAABARERkfFhAAAA
+AAEBEZGR8WEAAADw+fn5+fn5+fAAAPD5+fn5+fn58AAA8Pn5+fn5+fnwAADw+fn5+fn5+fAAAPD5+fn5+fn58AAA8Pj4+Pj4+PjwAADw+Pj4+Pj4+A
+8PDw8PDw8HAAAjcfnw4MDAwODg8P////Dw8ODgwMDg8PhwIAMFBAQAAAAAAAAEBAQHw8DAwAcPDw8PD8/Px8AAB8/Pz88PD8/HwMAHDw8Pz8/PzwcA
+wMfPz8/Pz8/PxwAABw/Pz8/Pz8/HwAAHz8/Pz8/Pz4cAAIfPz8/Pz8/PAAAABAAAAICAgIDg+P///+fDgYHD5////////////////vjggICAgAAAAA
+AAAAAEAAD/////fn7w8H5+/////wAA/////wAA/////35+8PD/////AAD/////gYGBgQEBAAB+fv//gYGBgQEBADh/f39/f39/PwAAP39/f39/f38A
+AAAgAAAAAwMDAw8/////////////////////////////Pw8DAwMDAAAAAAAAACAAAP////8AAAMDAAD/////AAD/////AAD/////AAADA/////8AAP
+////8DAwMDAAAAAAAAAwMDA////PwAAP7+/v7+/v78AAAAAAAEJCT82PDw8PDw8PDgAACEDh8PBwMHBw8PHx////8fHw8PBwcHDx8OBIDA4PDgAAAA
+AAAgICDgxwcHBwAAACAg4OcHBwcA4Ofn5+fg4OfnBwfg4ODg5+fn5+AAB+fn5+fn5+fn5wAA5+fn5+fn5+fgAADg8/Pz8/Pz8+EAAODw8PHx8fHwn5
++fn5+fnw8AAA+fn56cnJiYCAAAAJGRkZCQkJgIAAAMnp+fn5+fnw8AAACAgIiJiY+GAAAAAICAiIiPj4gIAAAPn5+fn5+fnw8AAA+fn5+fn5+fDwAA
+Dx8fHx8fHx8PAAAPHx8fHx8fHw8AAA+fn5+fn5+fDwAAD5+fn5+fn5//////////fwAAf/////////9/AAB//////////38AAH//////////fwAAf/
+////////9/AAB//////////38AAH//////////fwAAf/////////9/AAAAAABhcVlPRgAAAAAAAEFJSX82AAAAf/////////9/AAB//////////w==
+]]

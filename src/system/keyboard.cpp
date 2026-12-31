@@ -164,7 +164,7 @@ void kbOpen(const char* title, char* buf, size_t cap, uint8_t flags) {
   kb.cur = strlen(buf); kb.row = 1; kb.cy = 1; kb.cw = 1; kb.page = kb.ua ? 3 : 0;
   strlcpy(kb.title, title, sizeof kb.title);
   setPage(); sugDirty = true; enterPending = false; uiMenuCancel();
-  keyConsumeAll();
+  keyConsumeAll(); u8g2.startTransition(2, 240);                   // клавіатура виїжджає знизу
 }
 
 bool kbIsActive() { return kb.active; }
@@ -183,7 +183,7 @@ void kbRemoteSet(const char* s, bool done) {
 }
 
 static KbResult finish(KbResult r) {
-  kb.active = false; keyConsumeAll();
+  kb.active = false; keyConsumeAll(); u8g2.startTransition(-2, 200);
   audioEvent(r == KB_DONE ? SND_SELECT : SND_BACK);
   if (r == KB_DONE && (kb.flags & KB_SMART)) learn(kb.buf);
   return r;
@@ -205,7 +205,7 @@ static void acceptSug(int i) {
 // ══ Набір з телефона ══════════════════════════════════════════════════════════
 static float qrShow = 0;
 static KbResult phoneRun() {
-  if (keyPressed(BTN_B) || keyPressed(BTN_A)) { kb.phone = false; sugDirty = true; audioEvent(SND_BACK); return KB_RUNNING; }
+  if (keyPressed(BTN_B) || keyPressed(BTN_A)) { kb.phone = false; sugDirty = true; audioEvent(SND_BACK); u8g2.startTransition(-1); return KB_RUNNING; }
   bool seen = kb.phoneT && millis() - kb.phoneT < 4000;
   u8g2.clearBuffer(); u8g2.setFontMode(1);
   if (seen) {
@@ -325,7 +325,7 @@ static KbResult input() {
         case S_SHIFT: if (kb.page == 2) { kb.page = 0; setPage(); } else { bool up = kb.page == 1 || kb.page == 4; if (up && !kb.lock) kb.lock = true; else { kb.lock = false; kb.page += up ? -1 : 1; } } break;
         case S_SYM: if (kb.page == 2) { kb.page = 0; setPage(); } else kb.page = 2; break;
         case S_LANG: kb.ua = !kb.ua; kb.page = 0; setPage(); sugDirty = true; break;
-        case S_PHONE: if (!netWebReady()) netApStart(); kb.phone = true; kb.phoneT = 0; qrShow = 0; break;
+        case S_PHONE: if (!netWebReady()) netApStart(); kb.phone = true; kb.phoneT = 0; qrShow = 0; u8g2.startTransition(1); break;
         case S_OK: return finish(KB_DONE);
       }
       audioEvent(SND_KEY);

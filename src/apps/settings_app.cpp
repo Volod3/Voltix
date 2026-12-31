@@ -246,10 +246,10 @@ static void aApName() { editText("Hotspot name", vs.apSsid, sizeof vs.apSsid, fa
 static void aApPass() { editText("Password (8+ or empty)", vs.apPass, sizeof vs.apPass, true); }
 static void aCity() { editText("City for weather", vs.city, sizeof vs.city, false); }
 static int gTz() { return vs.tzHours; }
-static void sTz(int v) { vs.tzHours = v; saveAll(); }
+static void sTz(int v) { vs.tzHours = v; saveAll(); netSetClock(0); }
 static const char* lTz(int v) { static char b[10]; snprintf(b, sizeof b, "UTC%+d", v); return b; }
 static int gDst() { return vs.dst; }
-static void sDst(int v) { vs.dst = v; saveAll(); }
+static void sDst(int v) { vs.dst = v; saveAll(); netSetClock(0); }
 static int g24() { return vs.clock24; }
 static void s24(int v) { vs.clock24 = v; saveAll(); }
 static const char* lSaved(int) { static char b[12]; snprintf(b, sizeof b, "%d saved", netSavedCount()); return b; }

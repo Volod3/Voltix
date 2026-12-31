@@ -17,6 +17,7 @@ class File {
   size_t println(const char* s = "") { print(s); return print("\n"); }
   size_t print(const String& s) { return print(s.c_str()); }
   size_t println(const String& s) { return println(s.c_str()); }
+  size_t print(char c) { return f ? fputc(c, f), 1 : 0; }
   size_t print(int v) { char b[16]; snprintf(b, 16, "%d", v); return print(b); }
   size_t print(uint32_t v) { char b[16]; snprintf(b, 16, "%u", v); return print(b); }
   int printf(const char* f, ...) { if (!this->f) return 0; va_list a; va_start(a, f); int n = vfprintf(this->f, f, a); va_end(a); return n; }

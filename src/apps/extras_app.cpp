@@ -135,8 +135,8 @@ void appQrRun() {
   if (navJustEntered()) { qrAnim = 0; qrTyping = false; }
   if (qrTyping) { KbResult r = kbRun(); if (r != KB_RUNNING) { qrTyping = false; qrAnim = 0; } return; }
   static const char* const TITLES[5] = {"Web menu", "Join hotspot", "My text", "GameOS on GitHub", "Free coins!"};
-  if (keyPressed(BTN_RIGHT)) { qrMode = (qrMode + 1) % 5; qrAnim = 0; audioEvent(SND_NAV); }
-  if (keyPressed(BTN_LEFT)) { qrMode = (qrMode + 4) % 5; qrAnim = 0; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_RIGHT)) { qrMode = (qrMode + 1) % 5; qrAnim = 0; audioEvent(SND_NAV); u8g2.startTransition(1); }
+  if (keyPressed(BTN_LEFT)) { qrMode = (qrMode + 4) % 5; qrAnim = 0; audioEvent(SND_NAV); u8g2.startTransition(-1); }
   if (keyPressed(BTN_A) && qrMode == 2) { kbOpen("Text for QR", qrText, sizeof qrText); qrTyping = true; return; }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); navBack(); return; }
   animTo(qrAnim, 1.0f, 0.15f);
@@ -184,8 +184,8 @@ static void drawDie(int cx, int cy, int v, float spin) {
 void appDiceRun() {
   if (navJustEntered()) rolling = false;
   static const char* const MODES[3] = {"Dice", "Coin", "Random number"};
-  if (keyPressed(BTN_RIGHT)) { dMode = (dMode + 1) % 3; audioEvent(SND_NAV); }
-  if (keyPressed(BTN_LEFT)) { dMode = (dMode + 2) % 3; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_RIGHT)) { dMode = (dMode + 1) % 3; audioEvent(SND_NAV); u8g2.startTransition(1); }
+  if (keyPressed(BTN_LEFT)) { dMode = (dMode + 2) % 3; audioEvent(SND_NAV); u8g2.startTransition(-1); }
   if (dMode == 0 && keyPressed(BTN_UP) && dCount < 3) { dCount++; audioEvent(SND_NAV); }
   if (dMode == 0 && keyPressed(BTN_DOWN) && dCount > 1) { dCount--; audioEvent(SND_NAV); }
   if (dMode == 2 && keyRepeat(BTN_UP)) dMax = min(10000, dMax < 10 ? dMax + 1 : dMax < 100 ? dMax + 10 : dMax + 100);

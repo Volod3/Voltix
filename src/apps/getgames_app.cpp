@@ -1,5 +1,5 @@
 // Voltix — «Get games»: готові ігри для самої ESP32 (файли .vap, мова Lua) просто з інтернету в теку /games
-// Список — games/list.txt у репозиторії: «файл|назва|про що|байтів». Працює на обох платах.
+// Список — games/list.txt у репозиторії: «файл|назва|коротко|байтів|опис». Працює на обох платах.
 #include "../voltix.h"
 #include "../system/inet.h"
 #include "../system/net.h"
@@ -7,13 +7,13 @@
 #include "../system/board.h"
 void inetDrawBusy(int j, const char* what); void inetDrawError(const char* e);
 static const char BASE[] = "https://raw.githubusercontent.com/Volod3/Voltix/main/games/";
-struct G { char file[33], name[25], about[33]; uint16_t size; bool have; }; static G* g = nullptr; static int n = 0; static const int MAXG = HAS_PSRAM ? 40 : 16; static UiList gl; static int busy = 0, at = 0; static char err[48] = "";      // busy: 1 — список, 2 — гра
+struct G { char file[33], name[25], about[33], more[170]; uint16_t size; bool have; }; static G* g = nullptr; static int n = 0; static const int MAXG = HAS_PSRAM ? 40 : 16; static UiList gl; static int busy = 0, at = 0; static char err[48] = "";      // busy: 1 — список, 2 — гра
 static void has(G& x) { char p[FS_PATH]; snprintf(p, sizeof p, "/games/%s", x.file); x.have = LittleFS.exists(p); }
 static void ask(const char* f, int what) { err[0] = 0; char u[160]; snprintf(u, sizeof u, "%s%s", BASE, urlEncode(f).c_str()); if (netState() != NET_CONNECTED) strcpy(err, "Wi-Fi is not connected"); else if (inetFetch(u, IJ_WEB)) busy = what; else strcpy(err, "Busy, try again"); }
 static void parse(const char* s) {
   if (!g) g = (G*)bigCalloc(sizeof(G) * MAXG); n = 0; if (!g) { strcpy(err, "Not enough memory"); return; }
   while (*s && n < MAXG) { const size_t l = strcspn(s, "\n"); String ln; ln.concat(s, l); s += l + (s[l] ? 1 : 0); G& x = g[n]; char b[4][40] = {}; int k = 0; for (const char* c = ln.c_str(); k < 4; k++) { const size_t m = strcspn(c, "|\r"); strlcpy(b[k], c, min(m + 1, sizeof b[k])); if (!c[m]) { k++; break; } c += m + 1; }
-    const size_t e = strlen(b[0]); if (k < 4 || e < 5 || e > 32 || strcmp(b[0] + e - 4, ".vap") || strpbrk(b[0], "/\\")) continue; strcpy(x.file, b[0]); strlcpy(x.name, b[1], sizeof x.name); strlcpy(x.about, b[2], sizeof x.about); x.size = atoi(b[3]); has(x); n++; }
+    const size_t e = strlen(b[0]); if (k < 4 || e < 5 || e > 32 || strcmp(b[0] + e - 4, ".vap") || strpbrk(b[0], "/\\")) continue; strcpy(x.file, b[0]); strlcpy(x.name, b[1], sizeof x.name); strlcpy(x.about, b[2], sizeof x.about); x.size = atoi(b[3]); x.more[0] = 0; { const char* m = ln.c_str(); int j = 0; while (*m && j < 4) j += *m++ == '|'; if (j == 4) strlcpy(x.more, m, sizeof x.more); if (char* c = strchr(x.more, '\r')) *c = 0; } has(x); n++; }
   if (!n) strcpy(err, "Bad answer");
 }
 static void saveGame() {
@@ -33,6 +33,6 @@ bool getGamesRun() {
   u8g2.clearBuffer(); uiHeader("Get games");
   if (err[0]) { inetDrawError(err); u8g2.setDrawColor(0); u8g2.drawBox(0, 57, 128, 7); u8g2.setDrawColor(1); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(63, "A: again   B: back"); }
   else if (!n) inetDrawBusy(IJ_WEB, "Loading the list");
-  else uiListDraw(gl, [](int i, int y, bool s, void*) { const G& x = g[i]; u8g2.setFont(UI_FONT); uiTextRow(5, y + 8, x.name, 88, s); u8g2.setFont(u8g2_font_4x6_tf); uiTextFit(5, y + 15, x.about, 104); if (busy == 2 && at == i) uiSpinner(111, y + 8, 5); else if (x.have) u8g2.drawStr(98, y + 7, "play"); else { u8g2.drawVLine(110, y + 3, 7); u8g2.drawLine(107, y + 7, 110, y + 10); u8g2.drawLine(113, y + 7, 110, y + 10); u8g2.drawHLine(106, y + 13, 9); } });
+  else uiListDraw(gl, [](int i, int y, bool s, void*) { const G& x = g[i]; u8g2.setFont(UI_FONT); uiTextRow(5, y + 8, x.name, 88, s); u8g2.setFont(u8g2_font_4x6_tf); uiTextRow(5, y + 15, s && x.more[0] ? x.more : x.about, 98, s); if (busy == 2 && at == i) uiSpinner(111, y + 8, 5); else if (x.have) u8g2.drawStr(98, y + 7, "play"); else { u8g2.drawVLine(110, y + 3, 7); u8g2.drawLine(107, y + 7, 110, y + 10); u8g2.drawLine(113, y + 7, 110, y + 10); u8g2.drawHLine(106, y + 13, 9); } });
   u8g2.sendBuffer(); return true;
 }

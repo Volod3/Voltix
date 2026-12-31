@@ -193,7 +193,7 @@ static bool tilt(float& gx, float& gz) {
 }
 
 // ═════════════════════════ Екрани ════════════════════════════════════════════
-enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_PHRASES, BS_SCAN, BS_HOST, BS_WIRE };
+enum BtScreen : uint8_t { BS_MENU, BS_MOUSE, BS_MEDIA, BS_KEYS, BS_TYPE, BS_PHRASES, BS_SCAN, BS_HOST, BS_WIRE, BS_PHONES };
 static BtScreen scr = BS_MENU;
 static UiList menuL;
 
@@ -496,6 +496,7 @@ static void runHost() {
   if (s != hostPrev) {
     if (s == BH_CONNECTED) { audioEvent(SND_SUCCESS); uiToast(bhConnectedKind() == 2 ? "Mouse connected" : "Keyboard connected", ICON_KEYBOARD); keyConsumeAll(); }
     else if (s == BH_FAILED) { audioEvent(SND_ERROR); uiToast(bhWhy()[0] ? bhWhy() : "Could not connect", ICON_BT, 2600); }
+    if (s == BH_CONNECTING || hostPrev == BH_CONNECTING) u8g2.startTransition(s == BH_CONNECTING || s == BH_CONNECTED ? 1 : -1);
     hostPrev = s;
   }
   if (s == BH_CONNECTED) {
@@ -538,11 +539,47 @@ static void runHost() {
   u8g2.sendBuffer();
 }
 
+// ── Навушники ────────────────────────────────────────────────────────────────
+// Bluetooth цього чипа звуку не передає (в Ultra — лише BLE), тож навушники під'єднують до телефона чи ноутбука, а сторінка приставки грає там
+// усе, що звучить на ній: див. /ws у web.cpp і «Слухати тут» у веб-меню. Другий шлях — дротом: вихід AUX і маленький передавач.
+int uiQrSize(const char* data, int maxPx);
+static int phPage = 0; static float phX = 0, phQr = 0; static bool phWas = false; static uint32_t phT = 0;
+static void phones(int cx, int cy, int r, float beat) {                 // самі навушники: дуга й дві чашки, що дихають у такт
+  for (int k = 0; k < 2; k++) for (float a = -1.75f; a <= 1.75f; a += 0.6f / r) u8g2.drawPixel(cx + (int)roundf(sinf(a) * (r - k)), cy - (int)roundf(cosf(a) * (r - k)));
+  const int w = 5 + (int)(beat * 2); for (int s = -1; s <= 1; s += 2) { u8g2.drawRBox(cx + s * r - w / 2 - (s < 0), cy - 1, w + 1, 11, 2); }
+}
+static void runPhones() {
+  if (keyPressed(BTN_B) || (keyPressed(BTN_LEFT) && !phPage)) { scr = BS_MENU; audioEvent(SND_BACK); keyConsumeAll(); return; }
+  if (keyPressed(BTN_RIGHT) && !phPage) { phPage = 1; audioEvent(SND_NAV); } else if (keyPressed(BTN_LEFT) && phPage) { phPage = 0; audioEvent(SND_NAV); }
+  const bool on = audioEar(); const uint32_t now = millis(); if (on != phWas) { phWas = on; phT = now; phQr = 0; if (on) { phPage = 0; audioPlayRtttl("hi:d=16,o=5,b=170:c,e,g,8c6,p,g,2c6"); } } if (on) mood(200, 230, 20);
+  if (keyPressed(BTN_A)) { if (on) { static int n = 0; static const char* const F[] = {"coin:d=16,o=5,b=240:b,2e6", "laser:d=32,o=5,b=600:e7,c7,a6,f6,d6,b,g,e,c,a4", "level:d=16,o=5,b=200:c,e,g,c6,e6,g6,e6,4g6", "robot:d=32,o=6,b=380:c,e7,g,a7,d,f7,b,16c7,p,g7,e,a,16d7,f,8b7", "ring:d=32,o=6,b=230:e,g,e,g,e,g,e,g,4p,e,g,e,g,e,g,e,g"}; audioStop(); audioPlayRtttl(F[n++ % 5]); } else if (!phPage && netState() != NET_CONNECTED && !netApOn()) { audioEvent(SND_SELECT); navGo(MODE_WIFI); keyConsumeAll(); return; } }
+  animTo(phX, phPage * 128.0f, 0.28f); animTo(phQr, 1, 0.12f); u8g2.clearBuffer(); u8g2.setFontMode(1); const int o = (int)roundf(phX); char url[48] = "";
+  if (netState() == NET_CONNECTED) snprintf(url, sizeof url, "http://%s/#sound", netIp().c_str()); else if (netApOn()) snprintf(url, sizeof url, "http://%s/#sound", netApIp().c_str());
+  if (o < 100 && on) {                                                  // слухають: навушники в такт, під ними смуги звуку
+    const float t = (now - phT) / 1000.0f, lv = audioLevel() / 255.0f; static float beat = 0; animTo(beat, lv, lv > beat ? 0.6f : 0.12f);
+    phones(64, 27 - (int)roundf(beat * 2), 14 + (int)roundf(beat * 2), beat); for (int s = -1; s <= 1; s += 2) for (int k = 0; k < 3; k++) { const float q = fmodf(t * 0.9f + k / 3.0f, 1); const int r = 6 + (int)(q * 20); if (beat > 0.08f) for (float a = -0.6f; a <= 0.6f; a += 1.6f / r) if (q < 0.6f || ((int)(a * 20) & 1)) { const int x = 64 + s * (17 + (int)(cosf(a) * r)), y = 28 + (int)(sinf(a) * r); if (x >= 0 && x < 128) u8g2.drawPixel(x, y); } }
+    for (int i = 0; i < 40; i++) { const int h = 1 + (int)(beat * 7 * (0.5f + 0.5f * sinf(t * 11 + i * 0.9f) * sinf(t * 4 + i * 0.37f))); u8g2.drawVLine(5 + i * 3, 50 - h, h); }
+    u8g2.setFont(UI_FONT); uiCenterStr(61, "Playing in your browser"); u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(2, 6, "A: fun sound");
+  } else if (o < 128) {
+    if (url[0]) { const int q = uiQrSize(url, 62); uiQr(url, 1, (64 - q) / 2, 62, phQr); if (o) { u8g2.setDrawColor(0); u8g2.drawBox(0, 0, min(127, o), 64); u8g2.setDrawColor(1); } } else if (o < 60) phones(30 - o / 2, 30, 14, 0.5f + 0.5f * sinf(now / 300.0f));
+    if (o < 60) { u8g2.setFont(UI_FONT); u8g2.drawStr(66, 10, "Headphones"); u8g2.setFont(u8g2_font_4x6_tf); static const char* const A[] = {"1 pair them to", "  your phone", "2 scan the code", "3 tap the ear"}; static const char* const B[] = {"pair them to", "a phone, and it", "plays my sound", "A: Wi-Fi on"}; for (int i = 0; i < 4; i++) if (now - phT > 120u * i) uiTextFit(66, 22 + i * 8, (url[0] ? A : B)[i], 62); }
+  }
+  if (o > 20) {                                                         // дротом: приставка → передавач → навушники
+    const int x = 128 - o; u8g2.setClipWindow(max(0, x), 0, 128, 64); auto fr = [&](int a, int y, int w, int h) { if (x + a >= 0 && x + a + w <= 128) u8g2.drawRFrame(x + a, y, w, h, 2); }; u8g2.setFont(UI_FONT); if (x + 3 < 118) u8g2.drawStr(x + 3, 10, "Or by wire");
+    fr(4, 19, 26, 16); fr(9, 22, 12, 9); fr(52, 21, 18, 12); if (x < 60) { u8g2.setFont(u8g2_font_4x6_tf); u8g2.drawStr(x + 57, 29, "BT"); if (x + 104 < 128) phones(x + 104, 27, 9, 0); }
+    for (int a = 30; a < 52; a++) { const int y = 27 + (int)roundf(sinf((a - 30) * 0.43f) * 2); if (x + a < 128) { u8g2.drawPixel(x + a, y); if ((a + now / 40) % 11 == 0) u8g2.drawBox(x + a - 1, y - 1, 3, 3); } } for (int k = 0; k < 3; k++) if ((now / 200) % 4 > (uint32_t)k && x + 88 < 128) for (float a = -0.7f; a <= 0.7f; a += 0.2f) u8g2.drawPixel(x + 72 + (int)(cosf(a) * (4 + k * 4)), 27 + (int)(sinf(a) * (4 + k * 4)));
+    if (x < 8) { u8g2.setFont(u8g2_font_4x6_tf); uiTextFit(x + 3, 45, "Any AUX Bluetooth transmitter", 124 - x); uiTextFit(x + 3, 53, "plugs into the AUX output.", 124 - x); uiTextFit(x + 3, 61, "Settings > Sound > Output", 100); }
+    u8g2.setMaxClipWindow();
+  }
+  if (!on) for (int i = 0; i < 2; i++) { const int x = 117 + i * 6; if (i == phPage) u8g2.drawBox(x, 60, 3, 3); else u8g2.drawPixel(x + 1, 61); }
+  u8g2.sendBuffer();
+}
+
 // Перший рядок — перемикач Bluetooth (як у телефоні), далі — режими
-static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Phrases", "Nearby devices", "Mouse, keyboard"};
+static const char* const ITEMS[] = {"Bluetooth", "Air Mouse", "Media remote", "Keyboard", "Phrases", "Nearby devices", "Mouse, keyboard", "Headphones"};
 static float btKnob = -1;
 static void menuItem(int i, int y, bool sel, void*) {
-  static const uint8_t* const IC[] = {ICON_BT, ICON_CURSOR, ICON_MUSIC, ICON_KEYBOARD, ICON_PHRASE, ICON_RADIO, ICON_KEYBOARD};
+  static const uint8_t* const IC[] = {ICON_BT, ICON_CURSOR, ICON_MUSIC, ICON_KEYBOARD, ICON_PHRASE, ICON_RADIO, ICON_KEYBOARD, ICON_PHONES};
   if (i == 0) {
     u8g2.setFont(UI_FONT); uiDrawUTF8(6, y + 8, "Bluetooth");
     u8g2.setFont(u8g2_font_4x6_tf);
@@ -585,6 +622,8 @@ void appBluetoothRun() {
   if (navJustEntered()) { scr = BS_MENU; menuL.cur = menuL.idx; }
   static BtScreen inited = BS_MENU;                       // що запустити, коли радіо буде готове
   { const BhState s = bhState(); if (s == BH_SCANNING || s == BH_CONNECTING) mood(150, 186, 6); else if (s == BH_CONNECTED) mood(140, 170, 30); }
+  { static int was = BS_MENU; uiScreenMove(was, scr, BS_MENU); }
+  if (scr == BS_PHONES) { runPhones(); return; }                       // радіо Bluetooth тут не потрібне
   if (scr != BS_MENU && !started) {
     if (!wantOn) hidStart();
     if (!wantOn) { scr = BS_MENU; return; }        // не запустилось (мало пам'яті) — назад у меню
@@ -613,7 +652,7 @@ void appBluetoothRun() {
     case BS_WIRE: runWire(); return;
     default: break;
   }
-  menuL.count = 7; menuL.top = 13; menuL.rowH = 17; menuL.visible = 3;
+  menuL.count = 8; menuL.top = 13; menuL.rowH = 17; menuL.visible = 3;
   uiListInput(menuL);
   bool a = keyPressed(BTN_A);
   if (menuL.idx == 0 && (a || keyPressed(BTN_RIGHT) || (keyPressed(BTN_LEFT) && btEnabled()))) {
@@ -630,6 +669,7 @@ void appBluetoothRun() {
       case 4: scr = BS_PHRASES; break;
       case 5: scr = BS_SCAN; { std::lock_guard<std::mutex> l(devMu); nDevs = 0; } break;
       case 6: scr = BS_HOST; break;
+      case 7: scr = BS_PHONES; phPage = 0; phX = phQr = 0; phWas = audioEar(); phT = millis(); break;
     }
     keyConsumeAll();
     return;

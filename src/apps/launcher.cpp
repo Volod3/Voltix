@@ -39,7 +39,9 @@ static void drawHeader(int oy) {
     static const uint8_t B[7] = {0x06, 0x0d, 0x16, 0x0c, 0x16, 0x0d, 0x06};
     int bx = wx;                          // праворуч від Wi-Fi (або на його місці)
     for (int r = 0; r < 7; r++) for (int c = 0; c < 5; c++) if (B[r] >> c & 1) u8g2.drawPixel(bx + c, 2 + r + oy);
+    wx += 7;
   }
+  if (audioEar()) { u8g2.drawHLine(wx + 2, 1 + oy, 3); u8g2.drawPixel(wx + 1, 2 + oy); u8g2.drawPixel(wx + 5, 2 + oy); u8g2.drawVLine(wx, 3 + oy, 5); u8g2.drawVLine(wx + 6, 3 + oy, 5); u8g2.drawVLine(wx + 1, 5 + oy, 4); u8g2.drawVLine(wx + 5, 5 + oy, 4); }      // звук слухає телефон
   int pct = getBatteryPercent();
   uiBattery(108, oy, 20, 9);
   u8g2.setFont(u8g2_font_4x6_tf);
@@ -472,23 +474,30 @@ static void drawListItem(int i, int y, bool sel, void* ctx) {
   }
 }
 
-static void runList(UiList& l, const ListItem* items, int n, const char* title, const uint8_t* icon) {
-  l.count = n; l.rowH = 17; l.top = 13; l.visible = 3; l.wrap = true;   // 3 × 17 = до самого низу
+// Свої ігри з /games стоять у меню Games поряд із вбудованими: та сама іконка, назва, пояснення
+int luaGames(); bool luaGame(int i, const char*& name, const uint8_t*& icon, const char*& hint); void luaGameRun(int i);
+static const int NGAMES = sizeof(GAMES) / sizeof(GAMES[0]);
+static void drawGameItem(int i, int y, bool sel, void* ctx) {
+  const char *name, *hint; const uint8_t* icon; if (i < NGAMES) { drawListItem(i, y, sel, ctx); return; } if (!luaGame(i - NGAMES, name, icon, hint)) return; uiIconLive(4, y, icon, sel); u8g2.setFont(u8g2_font_4x6_tf); int w = 0; for (const char* c = hint; *c; c++) if ((uint8_t)*c >= 0x80) hint = "";
+  if (*hint && (w = u8g2.getStrWidth(hint)) <= 60) u8g2.drawStr(119 - w, y + 10, hint); else w = 0; u8g2.setFont(UI_FONT); uiTextRow(26, y + 11, name, w ? 89 - w : 92, sel);
+}
+static void runList(UiList& l, const ListItem* items, int n, const char* title, const uint8_t* icon, int own = 0) {
+  l.count = n + own; l.rowH = 17; l.top = 13; l.visible = 3; l.wrap = true;   // 3 × 17 = до самого низу
   if (navJustEntered()) { l.cur = l.idx; l.vel = 0; }
   uiListInput(l);
-  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { audioEvent(SND_SELECT); navGo(items[l.idx].mode); return; }
+  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { audioEvent(SND_SELECT); if (l.idx < n) navGo(items[l.idx].mode); else luaGameRun(l.idx - n); return; }
   if (keyPressed(BTN_B) || keyPressed(BTN_LEFT)) { audioEvent(SND_BACK); currentMode = MODE_MENU; return; }
   u8g2.clearBuffer();
   uiHeader(title, icon);
   ListCtx c = {items};
-  uiListDraw(l, drawListItem, &c);
+  uiListDraw(l, own ? drawGameItem : drawListItem, &c);
   u8g2.sendBuffer();
 }
 
 static UiList gamesL, appsL;
 void launcherGamesRun() {
   int before = gamesL.idx;
-  runList(gamesL, GAMES, sizeof(GAMES) / sizeof(GAMES[0]), "Games", ICON_GAMES);
+  runList(gamesL, GAMES, NGAMES, "Games", ICON_GAMES, luaGames());
   if (currentMode != MODE_GAMES && currentMode != MODE_MENU && before == gamesL.idx) {
     extern bool gNeedReset; gNeedReset = true;     // свіжий старт гри
   }

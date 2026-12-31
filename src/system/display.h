@@ -55,6 +55,7 @@ public:
   uint32_t framesSent() const { return frames; }
   const uint8_t* lastFrame() const { return shadow; } // для трансляції у веб-меню
   uint32_t frameSeq() const { return seq; }           // змінюється, коли кадр інший
+  uint32_t copyFrame(uint8_t* to, uint32_t& at) const;  // цілий кадр, навіть якщо екран саме малює наступний; at — коли він з'явився, мс
 
   // Перехід між екранами: dir +1 — вглиб (новий заїжджає справа), -1 — назад,
   // 2 — знизу вгору, -2 — згори вниз, 0 — розчинення
@@ -72,7 +73,7 @@ private:
   uint16_t fpsCount = 0;
   uint32_t fpsT = 0;
   uint32_t frames = 0;
-  uint32_t seq = 0;
+  uint32_t seq = 0, seqAt = 0; volatile uint32_t writing = 0;      // непарне — shadow саме змінюється
   uint8_t old[1024];
   int8_t transDir = 0;
   uint16_t transDur = 0;

@@ -54,7 +54,7 @@ static void runTest() {
   static const char* const N[5] = {"Wi-Fi", "Address", "Internet", "Secure", "Speed"};
   const InetStatus s = inetStatus(IJ_TEST); const NetTest& t = inetTest; const uint32_t now = millis();
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); st = I_HOME; return; }
-  if (keyPressed(BTN_A) && s != IS_BUSY) { audioEvent(SND_SELECT); testStart(); }
+  if (keyPressed(BTN_A) && s != IS_BUSY) { audioEvent(SND_SELECT); testStart(); u8g2.startTransition(0, 260); }
   u8g2.clearBuffer(); uiHeader("Connection test"); int cur = 0;
   for (int i = 0; i < 5; i++) {
     const uint8_t v = t.st[i]; if (v != tWas[i]) { if (v == NT_OK) audioEvent(i == 4 ? SND_SUCCESS : SND_NAV); else if (v == NT_FAIL) audioEvent(SND_ERROR); tWas[i] = v; }
@@ -359,7 +359,8 @@ void appInternetRun() {
     drawOffline();
     return;
   }
-  if (errShown && keyPressed(BTN_RIGHT)) { errShown = false; audioEvent(SND_SELECT); testStart(); keyConsumeAll(); u8g2.startTransition(1); return; } errShown = false;
+  if (errShown && keyPressed(BTN_RIGHT)) { errShown = false; audioEvent(SND_SELECT); testStart(); keyConsumeAll(); return; } errShown = false;
+  { static int was = I_HOME; uiScreenMove(was, st, I_HOME); }
   switch (st) {
     case I_TEST: runTest(); return;
     case I_WEATHER: runWeather(); return;
@@ -367,7 +368,7 @@ void appInternetRun() {
     case I_IP: runIp(); return;
     case I_PING: runPing(); return;
     case I_CLOCK: runClock(); return;
-    case I_WEB: if (!webToolRun()) { st = I_HOME; keyConsumeAll(); u8g2.startTransition(-1); } return;
+    case I_WEB: if (!webToolRun()) { st = I_HOME; keyConsumeAll(); } return;
     default: break;
   }
   home.count = sizeof HOME_ICONS / sizeof HOME_ICONS[0]; home.top = 13; home.rowH = 17; home.visible = 3;

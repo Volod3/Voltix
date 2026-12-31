@@ -149,7 +149,7 @@ static void ballRun() {
 // ── Plasma ───────────────────────────────────────────────────────────────────
 static int plKind = 0;
 static void plasmaRun() {
-  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { plKind = (plKind + 1) % 4; audioEvent(SND_NAV); } if (keyPressed(BTN_LEFT)) { plKind = (plKind + 3) % 4; audioEvent(SND_NAV); }
+  if (keyPressed(BTN_A) || keyPressed(BTN_RIGHT)) { plKind = (plKind + 1) % 4; audioEvent(SND_NAV); u8g2.startTransition(0, 320); } if (keyPressed(BTN_LEFT)) { plKind = (plKind + 3) % 4; audioEvent(SND_NAV); u8g2.startTransition(0, 320); }
   const float t = T(); static int8_t S[256]; static bool ok = false; if (!ok) { ok = true; for (int i = 0; i < 256; i++) S[i] = (int8_t)(sinf(i * 6.2832f / 256) * 127); } static uint8_t dist[32][64], angl[32][64]; static bool ok2 = false; if (!ok2) { ok2 = true; for (int y = 0; y < 32; y++) for (int x = 0; x < 64; x++) { float dx = x + 0.5f, dy = y + 0.5f; dist[y][x] = (uint8_t)min(255.0f, sqrtf(dx * dx + dy * dy) * 3); angl[y][x] = (uint8_t)(atan2f(dy, dx) * 40.743f); } }
   const int a = (int)(t * 60), b = (int)(t * 43), c = (int)(t * 31); const float bx[3] = {64 + 40 * sinf(t * 0.9f), 64 + 46 * sinf(t * 0.6f + 2), 64 + 34 * cosf(t * 1.1f)}, by[3] = {32 + 20 * cosf(t * 0.7f), 32 + 22 * sinf(t * 1.0f + 1), 32 + 18 * sinf(t * 0.8f + 4)};
   for (int y = 0; y < 64; y++) for (int x = 0; x < 128; x++) {

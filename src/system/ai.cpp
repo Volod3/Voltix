@@ -8,6 +8,7 @@
 #include "clip.h"
 #include "ai_limit.h"
 #include "ai_edit.h"
+#include "vap.h"
 
 struct Msg { bool me; uint8_t bot; uint32_t t; char* text; bool tool; };      // tool — написала приставка: вивід команди, результат перевірки
 static Msg* chats = nullptr;                             // AI_CHATS × AI_MSGS
@@ -262,14 +263,14 @@ void aiNote(const char* t) { if (st != AI_BUSY && *t) { push(false, t, true); if
 
 #if HAS_PSRAM
 char* luaFixSyntax(const char* s);                       // apps/lua_check.cpp
-static char* readAll(const char* path, size_t max = 60000) { File f = LittleFS.open(path); size_t n = f && !f.isDirectory() ? f.size() : 0; if (!n || n > max) return nullptr; char* b = (char*)bigAlloc(n + 1); if (b) b[f.read((uint8_t*)b, n)] = 0; return b; }
+static char* readAll(const char* path, size_t max = 60000) { File f = LittleFS.open(path); size_t n = f && !f.isDirectory() ? f.size() : 0; if (!n || n > max) return nullptr; char* b = (char*)bigAlloc(n + 1); if (b) { b[f.read((uint8_t*)b, n)] = 0; vapCut(b); } return b; }      // обкладинку гри ШІ не читає
 // Файл програми, про яку йде розмова: щойно встановлена, та, яку просили виправити, або остання згадана [app: …]
 static const char* curFile() {
   if (baseFile[0] && LittleFS.exists(baseFile)) return baseFile; baseFile[0] = 0;
   for (int i = nMsg - 1; i >= 0; i--) {
     const char* x = at(curChat, i).text; char p[FS_PATH] = "";
-    if (!strncmp(x, "Fix my app /apps/", 17)) { size_t n = strcspn(x + 11, "\n"); if (n < sizeof p) { memcpy(p, x + 11, n); p[n] = 0; } }
-    else if (!at(curChat, i).me && (x = strstr(x, "[app: "))) { size_t n = strcspn(x + 6, "]\n"); if (n < 30) snprintf(p, sizeof p, "/apps/%.*s.vap", (int)n, x + 6); }
+    if (!strncmp(x, "Fix my app /apps/", 17) || !strncmp(x, "Fix my app /games/", 18)) { size_t n = strcspn(x + 11, "\n"); if (n < sizeof p) { memcpy(p, x + 11, n); p[n] = 0; } }
+    else if (!at(curChat, i).me && (x = strstr(x, "[app: "))) { size_t n = strcspn(x + 6, "]\n"); if (n < 30) { snprintf(p, sizeof p, "/games/%.*s.vap", (int)n, x + 6); if (!LittleFS.exists(p)) snprintf(p, sizeof p, "/apps/%.*s.vap", (int)n, x + 6); } }
     if (p[0] && LittleFS.exists(p)) { strlcpy(baseFile, p, sizeof baseFile); return baseFile; }
   }
   return nullptr;
@@ -290,7 +291,7 @@ static char* wrapApp(const char* body, size_t n) {
   char* o = (char*)bigAlloc(strlen(c) + need.length() + 60); if (!o) { free(c); return nullptr; } char* w = o; w += sprintf(w, "--[[ GameOS app\n"); if (need.length()) w += sprintf(w, "needs = %s\n", need.c_str());
   if (b) { const char* l = strchr(b, '\n'); while (l && ++l < z) { size_t k = strcspn(l, "\n"); const char* s = l; while (*s == ' ') s++; if (strncmp(s, "needs", 5) && l + k <= z) { memcpy(w, l, k); w += k; *w++ = '\n'; } l = l[k] ? l + k : nullptr; } strcpy(w, z); }
   else { w += sprintf(w, "name = AI app\n]]\n"); strcpy(w, c); }
-  free(c); return o;
+  free(c); vapCut(o); return o;
 }
 
 static size_t lineLen(const char* p) { return strcspn(p, "\n"); }
@@ -299,10 +300,15 @@ static char* cut(char* a, char* b, const char* note) { size_t k = strlen(note), 
 static bool fixing() {                                    // питали саме про поточну програму
   const char* x = nMsg ? at(curChat, nMsg - 1).text : ""; for (const char* k : {"Fix my app ", "TEST FAILED", "EDIT FAILED", "LOOKS WRONG", "The console tested", "There was no code"}) if (!strncmp(x, k, strlen(k))) return true; return false;
 }
+// Гра чи програма: рядок «type = …» у шапці, а як його немає — чи ведеться в ній рахунок
+static bool isGame(const char* c) {
+  const char* z = strstr(c, "]]"); for (const char* q = c; (q = strstr(q, "\ntype")) && z && q < z; q += 5) { const char* e = q + 5; while (*e == ' ') e++; if (*e == '=') { while (*++e == ' ') {} return !strncmp(e, "game", 4); } }
+  return strcasestr(c, "game over") || (strcasestr(c, "score") && strstr(c, "save("));
+}
 static void setApp(char* code, bool same) {
   free(appCode); appCode = code; appNew = appOffer = true; editErr[0] = 0; headerName(code, appName, sizeof appName); const char* base = curFile(); char was[25] = "";
   if (base) { if (char* b = readAll(base)) { headerName(b, was, sizeof was); free(b); } }
-  if (base && (same || !strcasecmp(was, appName))) strlcpy(appPath, base, sizeof appPath); else snprintf(appPath, sizeof appPath, "/apps/%s.vap", appName);
+  if (base && (same || !strcasecmp(was, appName))) strlcpy(appPath, base, sizeof appPath); else snprintf(appPath, sizeof appPath, "%s/%s.vap", isGame(code) ? "/games" : "/apps", appName);
 }
 // Код без шапки, у якому бракує update чи draw, хоча в поточній програмі вони є, — це не нова програма, а зміни до неї
 static bool partOf(const char* body, size_t n) {

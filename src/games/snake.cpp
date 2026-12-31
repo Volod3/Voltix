@@ -201,7 +201,7 @@ static void title() {
   u8g2.setFont(u8g2_font_4x6_tf);
   if (!two() && best[mode]) { snprintf(b, sizeof b, "best %lu", (unsigned long)best[mode]); uiCenterFit(94, 56, b, 66); } else if (two()) uiCenterFit(94, 56, mode == ROBOT ? "beat the robot" : mode == DUEL ? "one console" : "two consoles", 66);
   uiCenterFit(94, 63, MHINT[mode], 66); u8g2.sendBuffer();
-  if (keyPressed(BTN_A)) { keyConsumeAll(); host = true; me = 0; if (mode == ONLINE) { mpLobbyOpen(MPG_SNAKE); st = LOBBY; } else newGame(); } else if (keyPressed(BTN_B)) { audioEvent(SND_BACK); currentMode = MODE_GAMES; }
+  if (keyPressed(BTN_A)) { keyConsumeAll(); host = true; me = 0; if (mode == ONLINE) { mpLobbyOpen(MPG_SNAKE); st = LOBBY; } else { newGame(); u8g2.startTransition(0, 300); } } else if (keyPressed(BTN_B)) { audioEvent(SND_BACK); currentMode = MODE_GAMES; }
 }
 static void leave() { saveBest(); st = TITLE; titleT = 0; currentMode = MODE_GAMES; }
 

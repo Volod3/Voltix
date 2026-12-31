@@ -134,10 +134,11 @@ static void goGame(int d) { const int n = countOf(sec); if (n < 2) return; at[se
 static void playMine(int m) { minePath(mine[m], play); audioEvent(SND_SELECT); }
 
 // ── Обкладинки ───────────────────────────────────────────────────────────────
-static void lift(int n) {                                         // зсунути намальоване вгору
+void libLift(int n) {                                         // зсунути намальоване вгору
   uint8_t* b = u8g2.getBufferPtr(); if (n > 0) for (int x = 0; x < 128; x++) { uint64_t c = 0; for (int p = 0; p < 8; p++) c |= (uint64_t)b[p * 128 + x] << p * 8; c = n > 63 ? 0 : c >> n; for (int p = 0; p < 8; p++) b[p * 128 + x] = c >> p * 8; }
 }
-static void ownCover(const char* name) {                          // своя гра без картинки: картридж із назвою, а тло — з її літер, тож у кожної своє
+void libDim() { uint8_t* o = u8g2.getBufferPtr(); for (int i = 0; i < 1024; i++) o[i] &= i & 1 ? 0x55 : 0xAA; }
+void libCover(const char* name, const uint8_t* icon) {                          // своя гра без картинки: картридж із назвою, а тло — з її літер, тож у кожної своє
   const uint32_t h = fileId(name), t = millis();
   switch (h >> 9 & 3) {
     case 0: for (int i = 0; i < 46; i++) { const uint32_t r = (i + 1) * 2654435761u ^ h; u8g2.drawPixel(((r >> 20) + 8192 - t * (1 + i % 3) / 45) & 127, r >> 8 & 63); } break;
@@ -145,10 +146,11 @@ static void ownCover(const char* name) {                          // своя г
     case 2: for (int x = (int)(t / 60 % 9) - 72; x < 128; x += 9) u8g2.drawLine(x, 63, x + 64, 0); break;
     default: for (int k = 0; k < 7; k++) { const float f = (k + t % 700 / 700.0f) / 7; u8g2.drawHLine(0, 30 + (int)(34 * f * f), 128); } for (int k = -9; k < 10; k++) u8g2.drawLine(64 + k * 6, 30, 64 + k * 22, 63);
   }
-  u8g2.setDrawColor(0); u8g2.drawRBox(21, 3, 86, 49, 6); u8g2.setDrawColor(1); u8g2.drawRFrame(23, 5, 82, 45, 4); u8g2.drawRFrame(28, 9, 72, 31, 2); for (int k = 0; k < 10; k++) u8g2.drawBox(34 + k * 6, 43, 4, 4);
-  u8g2.setFont(UI_FONT); const char *p = name, *l; int n, k = 0; const int rows = min(2, uiWrapCount(name, 66)); for (; k < rows && (p = uiWrapNext(p, 66, l, n)); k++) { char b[40]; strlcpy(b, l, min<int>(sizeof b, n + 1)); uiCenterFit(64, (rows > 1 ? 21 : 27) + k * 12, b, 68); }
+  u8g2.setDrawColor(0); u8g2.drawRBox(21, 3, 86, 49, 6); u8g2.setDrawColor(1); u8g2.drawRFrame(23, 5, 82, 45, 4); for (int k = 0; k < 10; k++) u8g2.drawBox(34 + k * 6, 43, 4, 4);
+  if (icon) { for (int y = 0; y < 16; y++) { const uint16_t w = icon[y * 2] | icon[y * 2 + 1] << 8; for (int x = 0; x < 16; x++) if (w >> x & 1) u8g2.drawBox(49 + x * 2, 9 + y * 2, 2, 2); } return; }
+  u8g2.drawRFrame(28, 9, 72, 31, 2); u8g2.setFont(UI_FONT); const char *p = name, *l; int n, k = 0; const int rows = min(2, uiWrapCount(name, 66)); for (; k < rows && (p = uiWrapNext(p, 66, l, n)); k++) { char b[40]; strlcpy(b, l, min<int>(sizeof b, n + 1)); uiCenterFit(64, (rows > 1 ? 21 : 27) + k * 12, b, 68); }
 }
-static void picture(const char* name) { if (!picZoom(name, 0, 0, 1)) ownCover(name); }
+static void picture(const char* name) { if (!picZoom(name, 0, 0, 1)) libCover(name); }
 static uint8_t* bg = nullptr;
 static void backdrop() {                                          // тло карток пошуку: обкладинки з каталогу перетікають одна в одну, пригашені сіткою
   static uint32_t t = 0; static const uint8_t B[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5}; if (!bg) bg = (uint8_t*)bigCalloc(2048); if (!bg || !L.n) return;
@@ -159,7 +161,7 @@ static void backdrop() {                                          // тло ка
 static bool plate(int cy, int w, int h, float k) {
   const int hh = max(1, (int)(h * k)), y = cy - hh / 2, x = 64 - w / 2; u8g2.setDrawColor(0); u8g2.drawBox(x - 1, max(0, y - 1), w + 2, hh + 2); u8g2.setDrawColor(1); if (hh > 8) u8g2.drawRFrame(x, y, w, hh, 4); else u8g2.drawBox(x + 2, y, w - 4, 1); return k > 0.98f;
 }
-static void sign(int cy, const uint8_t* ic, const char* a, const char* b, float k = 1) {
+void libSign(int cy, const uint8_t* ic, const char* a, const char* b, float k) {
   u8g2.setFont(UI_FONT); const int wa = uiUTF8Width(a); u8g2.setFont(u8g2_font_4x6_tf); const int wb = u8g2.getStrWidth(b), t = min(94, max(wa, wb)), w = t + 32; if (!plate(cy, w, 26, k)) return;
   const int x = 64 - w / 2; uiIconLive(x + 5, cy - 8, ic, true); u8g2.drawStr(x + 26, cy + 9, b); u8g2.setFont(UI_FONT); uiTextFit(x + 26, cy - 1, a, 96);
 }
@@ -215,7 +217,7 @@ static void pageRun() {
     if ((int32_t)(now - rollT) > 0) { if (want < SHEET) { want = SHEET; rollT = now + 2200; } else if (want < all) { want = min(all, want + uiDt() * 6.5f); sc = max(sc, want); if (want >= all) rollT = now + 2200; } else if (all > SHEET) { want = SHEET; rollT = now + 2600; } }      // рядок за секунду; у кінці — пауза і назад
   }
   animTo(sc, want, 0.3f); if (fabsf(sc - want) < 0.3f) sc = want; const int top = 64 - (int)roundf(sc);
-  u8g2.clearBuffer(); u8g2.setFontMode(1); picture(x.name); lift((int)min(sc / 4, 11.0f));
+  u8g2.clearBuffer(); u8g2.setFontMode(1); picture(x.name); libLift((int)min(sc / 4, 11.0f));
   if (top < 64) {
     u8g2.setDrawColor(0); u8g2.drawBox(0, max(0, top - 1), 128, 64 - max(0, top - 1)); u8g2.setDrawColor(1); if (top >= 0) { u8g2.drawHLine(3, top, 122); u8g2.drawPixel(2, top + 1); u8g2.drawPixel(125, top + 1); u8g2.drawPixel(1, top + 2); u8g2.drawPixel(126, top + 2); }
     u8g2.setClipWindow(0, max(0, top + 1), 128, 53); char b[72]; if (top > -11 && top + 3 < 53) { u8g2.setFont(UI_FONT); uiTextFit(4, top + 12, x.name, 120); }
@@ -321,7 +323,7 @@ static void shelfRun() {
     snprintf(b, sizeof b, "< %s >", secName(sec)); uiHeader(b); ll.count = n; ll.top = 14; ll.rowH = 12; ll.visible = 4; ll.idx = i; if (n) uiListDraw(ll, rowItem); else { u8g2.setFont(UI_FONT); uiCenterStr(33, "No games yet"); u8g2.setFont(u8g2_font_4x6_tf); uiCenterStr(45, "> 330 free ones are waiting"); }
   } else if (sec == findSec() || !n) {
     static const uint8_t* const IC[] = {ICON_SEARCH, ICON_DICE, ICON_SLIDES, ICON_TEXT}; static const char* const T[] = {"name, author, any word", "", "sit back and watch", "names, no pictures"};
-    backdrop(); if (!n) { snprintf(b, sizeof b, "down: %d free ones", L.n); sign(32, ICON_DOWN, "No games yet", b); } else { snprintf(b, sizeof b, "one of %d games", L.n); sign(32, IC[i], findName(i), i == F_LUCKY ? b : T[i]); }
+    backdrop(); if (!n) { snprintf(b, sizeof b, "down: %d free ones", L.n); libSign(32, ICON_DOWN, "No games yet", b); } else { snprintf(b, sizeof b, "one of %d games", L.n); libSign(32, IC[i], findName(i), i == F_LUCKY ? b : T[i]); }
     if (n) for (int k = 0; k < n; k++) if (k == i) u8g2.drawBox(64 - n * 4 + k * 8, 58, 5, 3); else u8g2.drawFrame(64 - n * 4 + k * 8, 58, 5, 3);
   } else {
     const char* name = nameAt(sec, i); picture(name); const DlState d = g >= 0 ? loading(L.g[g]) : DL_NONE; const bool zz = asleep(sec ? mineOf(g) : i), busy = !isIdle(d);
@@ -332,7 +334,7 @@ static void shelfRun() {
     }
   }
   if (slides() && secT && n && sec != findSec()) {                                         // назва розділу: на мить, коли сюди перейшли
-    const uint32_t e = now - secT; if (e > 1150) secT = 0; else { snprintf(b, sizeof b, n == 1 ? "%d game" : "%d games", n); sign(27, secIcon(sec), secName(sec), b, e < 170 ? easeOutCubic(e / 170.0f) : e < 980 ? 1 : 1 - easeInOutQuad((e - 980) / 170.0f)); }
+    const uint32_t e = now - secT; if (e > 1150) secT = 0; else { snprintf(b, sizeof b, n == 1 ? "%d game" : "%d games", n); libSign(27, secIcon(sec), secName(sec), b, e < 170 ? easeOutCubic(e / 170.0f) : e < 980 ? 1 : 1 - easeInOutQuad((e - 980) / 170.0f)); }
   }
   if (menu) { const int r = uiMenuRun(items, nIt); if (r >= 0) { act(acts[r]); if (scr != S_SHELF || typing || play[0]) return; } if (r == -2) moveT = uiStamp(); }
   u8g2.sendBuffer();

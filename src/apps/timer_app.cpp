@@ -149,7 +149,7 @@ static void ring() {
     if (e > RING_MAX) ringing = false; else if (ringing) drawRing(e, e < RING_MS); frameLimiter();
   }
   audioStop(); setLed(0, 0, 0); u8g2.setContrast(displayBrightness); keyConsumeAll(); if (more) { timerStart(60000); uiToast("One more minute", ICON_TIMER, 1200); }
-  if (keep) { memcpy(u8g2.getBufferPtr(), keep.get(), 1024); if (modeIsGame() && currentMode != MODE_ARDUBOY) countBack(keep.get()); else if (!dark) u8g2.startTransition(0, 260); }
+  u8g2.startTransition(0, 260); if (keep) { memcpy(u8g2.getBufferPtr(), keep.get(), 1024); if (!dark && modeIsGame() && currentMode != MODE_ARDUBOY) countBack(keep.get()); }
   if (millis() - ringT < RING_MAX) sysWake();
   { extern uint32_t displayWaitUs; displayWaitUs += (millis() - ringT) * 1000; }      // вікно сигналу — не один довгий кадр
 }

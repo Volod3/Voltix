@@ -6,6 +6,7 @@
 #include "../system/clip.h"
 #include "world_map.h"
 #include <ArduinoJson.h>
+bool worldLand(int a, int b) { return a >= 0 && a < 128 && b >= 0 && b < 46 && WORLD_MAP[b * 16 + a / 8] >> (a & 7) & 1; }      // карта 128×46, широти 78…-58: суша чи море
 
 enum { W_WIKI, W_TR, W_COIN, W_ISS };
 static int mode = 0; static bool typing = false, have = false, asked = false; static char query[96] = "", err[40] = "";
@@ -95,8 +96,7 @@ bool webToolRun() {
     cl.count = NC; cl.top = 13; cl.rowH = 12; cl.visible = 4; uiListInput(cl); uiListDraw(cl, coinItem);
   } else {
     float dt = (now - issT) / 1000.0f, x = (lon + dt * 0.066f + 180) / 360 * 128, y = 12 + (78 - lat) / 136 * 46; x = fmodf(x + 128, 128); int xi = (int)x, yi = constrain((int)y, 13, 56);
-    auto land = [](int a, int b) { return a >= 0 && a < 128 && b >= 0 && b < 46 && WORLD_MAP[b * 16 + a / 8] >> (a & 7) & 1; };
-    for (int b = 0; b < 46; b++) for (int a = 0; a < 128; a++) if (land(a, b) && ((a + b) & 1 || !land(a - 1, b) || !land(a + 1, b) || !land(a, b - 1) || !land(a, b + 1))) u8g2.drawPixel(a, 12 + b);
+    for (int b = 0; b < 46; b++) for (int a = 0; a < 128; a++) if (worldLand(a, b) && ((a + b) & 1 || !worldLand(a - 1, b) || !worldLand(a + 1, b) || !worldLand(a, b - 1) || !worldLand(a, b + 1))) u8g2.drawPixel(a, 12 + b);
     if (!nTrail || trail[nTrail - 1][0] != xi || trail[nTrail - 1][1] != yi) { if (nTrail == 40) { memmove(trail, trail + 1, sizeof trail - 2); nTrail--; } trail[nTrail][0] = xi; trail[nTrail++][1] = yi; }
     u8g2.setDrawColor(0); u8g2.drawBox(xi - 6 < 0 ? 0 : xi - 6, yi - 3, 13, 7); u8g2.setDrawColor(1);
     for (int i = 0; i < nTrail; i++) u8g2.drawPixel(trail[i][0], trail[i][1]);

@@ -70,7 +70,7 @@ GAct gTitle(const char* name, const char* hint, uint32_t best, void (*back)(floa
   if (best) { snprintf(b, sizeof b, "best %lu", (unsigned long)best); u8g2.setDrawColor(0); u8g2.drawBox(63 - u8g2.getStrWidth(b) / 2, 26, u8g2.getStrWidth(b) + 3, 7); u8g2.setDrawColor(1); uiCenterStr(32, b); }
   u8g2.setDrawColor(0); u8g2.drawBox(0, 56, 128, 8); u8g2.setDrawColor(1); uiCenterFit(64, 62, hint, 126);
   gFxDraw(dt); u8g2.sendBuffer();
-  if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); keyConsume(BTN_A); cur = nullptr; gFxClear(); return G_PLAY; }
+  if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); keyConsume(BTN_A); cur = nullptr; gFxClear(); u8g2.startTransition(0, 300); return G_PLAY; }
   if (keyPressed(BTN_B)) { audioEvent(SND_BACK); cur = nullptr; return G_EXIT; }
   return G_NONE;
 }
@@ -114,9 +114,13 @@ GAct gOver(const char* title, uint32_t score, uint32_t best, bool record, const 
   else if (record && score) { if ((now / 300) & 1) uiCenterStr(y + 38, "* new record *"); if (random(9) == 0) gBurst(random(20, 108), random(10, 40), 7, 35); }
   else { snprintf(s, sizeof s, "best %lu", (unsigned long)best); uiCenterStr(y + 38, s); }
   uiCenterStr(y + 48, "A again      B menu");
+  if (score && score == shown && strstr(title, "WIN") && !strstr(title, "BOT") && random(12) == 0) gBurst(random(16, 112), random(4, 26), 8, 38);      // перемога — салют
+  { const int k = (now / 22) % 360, x0 = 12, y0 = y, w = 104, h = 52; u8g2.setDrawColor(0);                                                    // по рамці біжить відблиск
+    for (int i = 0; i < 9; i++) { int p = (k + i * 1) % (2 * (w + h)); int px, py; if (p < w) { px = x0 + p; py = y0; } else if ((p -= w) < h) { px = x0 + w - 1; py = y0 + p; } else if ((p -= h) < w) { px = x0 + w - 1 - p; py = y0 + h - 1; } else { px = x0; py = y0 + h - 1 - (p - w); } if (py >= 0 && (i & 1)) u8g2.drawPixel(px, py); }
+    u8g2.setDrawColor(1); }
   gFxDraw(dt); u8g2.sendBuffer();
-  if (t > 0.6f && keyPressed(BTN_A)) { t0 = 0; keyConsume(BTN_A); audioEvent(SND_SELECT); return G_RESTART; }
-  if (t > 0.6f && keyPressed(BTN_B)) { t0 = 0; audioEvent(SND_BACK); return G_EXIT; }
+  if (t > 0.6f && keyPressed(BTN_A)) { t0 = 0; keyConsume(BTN_A); audioEvent(SND_SELECT); u8g2.startTransition(0, 300); return G_RESTART; }
+  if (t > 0.6f && keyPressed(BTN_B)) { t0 = 0; audioEvent(SND_BACK); u8g2.startTransition(0, 300); return G_EXIT; }
   return G_NONE;
 }
 

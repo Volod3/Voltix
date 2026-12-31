@@ -23,7 +23,7 @@ def lib():
     build(); return load()
 
 def load():
-    san = "_san" if os.environ.get("SAN") == "1" else ""
+    san = "_san" if os.environ.get("SAN") == "1" else "_snd" if os.environ.get("SOUND") == "1" else ""
     L = ctypes.CDLL(os.path.join(HERE, "build", f"libgameos_{BOARD}{san}.so"))
     L.emu_start.argtypes = [ctypes.c_char_p, ctypes.c_int]
     L.emu_run.argtypes = [ctypes.c_int]

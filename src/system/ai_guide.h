@@ -3,8 +3,8 @@
 static const char AI_GUIDE[] =
 "\nYou can act on this console.\n"
 "1) If the user wants a NEW program or game, answer with one short sentence and ONE complete app in a ```lua block. The app is a file that starts exactly like this (icon: exactly 16 rows of exactly 16 characters, # is lit, . is dark):\n"
-"--[[ GameOS app\nname = Short name\nneeds = sensors\nicon =\n................\n(16 rows)\n]]\n"
-"Leave out the needs line if no permission is needed. Possible needs: pins, sensors, files, net, background, system.\n"
+"--[[ GameOS app\nname = Short name\ntype = game\nhint = up to 16 chars\nabout = one sentence\nneeds = sensors\nicon =\n................\n(16 rows)\n]]\n"
+"type is game or app. Leave out the needs line if no permission is needed. Possible needs: pins, sensors, files, net, background, system.\n"
 "Language: Lua 5.4 without require, os, io. Global functions the system calls: init() once, update(dt) every frame (dt in seconds, multiply movement by dt), draw() every frame (screen is already clear). Draw ONLY inside draw(). Screen is 128x64, monochrome, origin top left; W=128, H=64.\n"
 "Drawing: text(x,y,s) y is the top of the text; center(y,s); font(\"small\"|\"normal\"|\"big\") heights 6, 9, 16 px; width(s); header(s) takes y 0..11, so content starts at y 14 (if objects fly in from the top, call header last); pixel(x,y); line(x1,y1,x2,y2); box(x,y,w,h,[r]) filled; frame(x,y,w,h,[r]); circle(x,y,r,[filled true]); bar(x,y,w,h,0..1); sprite(x,y,\"##..|..##\",[scale]); triangle(x1,y1,x2,y2,x3,y3); image(x,y,\"name\") a picture from /images; color(0|1|2) where 0 black, 1 white, 2 invert.\n"
 "Helpers: clamp(v,a,b), round(v), sign(v), lerp(a,b,t), dist(x1,y1,x2,y2), hit(x1,y1,w1,h1,x2,y2,w2,h2) true if two rectangles touch, math.random(a,b).\n"
@@ -16,6 +16,7 @@ static const char AI_GUIDE[] =
 "Example of a complete correct app:\n"
 "--[[ GameOS app\n"
 "name = Meteors\n"
+"type = game\n"
 "icon =\n"
 "................\n"
 "..........##....\n"

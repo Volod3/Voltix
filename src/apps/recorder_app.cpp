@@ -131,7 +131,7 @@ static void stopPlay() {
 }
 static bool startPlay(int i) {
   stopPlay();
-  if (audioOutput() == AUDIO_OUT_BUZZER) { outPrev = audioOutput(); audioSetOutput(AUDIO_OUT_BOTH); outTweaked = true; }
+  if (!audioWavOk()) { outPrev = audioOutput(); audioSetOutput(AUDIO_OUT_BOTH); outTweaked = true; }
   char p[FS_PATH]; snprintf(p, sizeof p, "/rec/%s", names[i]);
   if (!audioPlayWav(p)) { restoreOutput(); return false; }
   playIdx = i;
@@ -157,11 +157,11 @@ static void startRec() {
   audioStop();
   recOn = true; samplerStart();
   setLed(200, 0, 0);
-  audioEvent(SND_SELECT);
+  audioEvent(SND_SELECT); u8g2.startTransition(1);
 }
 
 static void stopRec(bool full = false) {
-  recOn = false; samplerStop();
+  recOn = false; samplerStop(); u8g2.startTransition(-1);
   wavHeader(recFile, recBytes); recFile.close();
   setLed(0, 0, 0);
   char b[32]; snprintf(b, sizeof b, full ? "Storage full, %lus" : "Saved, %lus", (unsigned long)(recBytes / RATE));

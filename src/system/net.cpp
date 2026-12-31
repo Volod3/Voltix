@@ -9,14 +9,13 @@
 #include <esp_netif_net_stack.h>
 #include <lwip/netif.h>
 #include "httpd.h"
-#include <ESPmDNS.h>
 #include <esp_wifi.h>
 #include <esp_task_wdt.h>
 #include <time.h>
 
 extern bool wifiEnabled;
 
-static bool radioOn = false, apOn = false, serverOn = false, mdnsOn = false;
+static bool radioOn = false, apOn = false, serverOn = false;
 static volatile NetState state = NET_OFF;
 static volatile NetFail fail = NETF_NONE;
 static volatile uint8_t lastReason = 0, dropCount = 0; static volatile bool linked = false;      // linked — точка прийняла нас, чекаємо лише адресу
@@ -58,21 +57,17 @@ static void applyMode() {
   // Тепер 1–13 однаково швидко; після підключення діють правила самого роутера (AUTO).
   if (m != WIFI_OFF) { wifi_country_t c = {"EU", 1, 13, 20, WIFI_COUNTRY_POLICY_AUTO}; esp_wifi_set_country(&c); }
 }
+static void nameSelf() { extern void mdnsPoll(uint32_t, uint32_t); mdnsPoll(state == NET_CONNECTED ? (uint32_t)WiFi.localIP() : 0, apOn ? (uint32_t)WiFi.softAPIP() : 0); }      // gameos.local — mdns.cpp
 #if HAS_PSRAM
-static void webTask(void*) { for (;;) { if (state == NET_CONNECTED || apOn) server.poll(12); else vTaskDelay(pdMS_TO_TICKS(100)); } }      // спить, доки хтось не звернеться
+static void webTask(void*) { extern int webViewers(); for (;;) { if (state == NET_CONNECTED || apOn) { server.poll(webViewers() ? 3 : 12); nameSelf(); } else vTaskDelay(pdMS_TO_TICKS(100)); } }      // спить, доки хтось не звернеться
 #endif
-static bool serverMissing() { return (!serverOn && (radioOn || apOn)) || (!mdnsOn && (state == NET_CONNECTED || apOn)); }
+static bool serverMissing() { return !serverOn && (radioOn || apOn); }
 static void ensureServer() {
   if (!serverOn && (radioOn || apOn)) {
     if (!server.begin(80)) return; serverOn = true;
 #if HAS_PSRAM
     xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, nullptr, 0);
 #endif
-  }
-  static uint32_t tryT = 0;
-  if (!mdnsOn && (state == NET_CONNECTED || apOn) && (!tryT || millis() - tryT > 10000)) {
-    tryT = millis();
-    if (MDNS.begin("gameos")) { MDNS.addService("http", "tcp", 80); mdnsOn = true; }
   }
 }
 static void runOp(RadioOp op) {
@@ -125,15 +120,22 @@ static void onWifiEvent(WiFiEvent_t ev, WiFiEventInfo_t info) {
   if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) lastReason = 0;
 }
 
-static void startTime() {
-  if (timeStarted) return;
-  char tz[48];
+static void zone(char* tz, size_t n) {
+
   int h = vs.tzHours;
   // POSIX TZ: знак навпаки; літній час — правило ЄС (остання неділя березня/жовтня)
-  if (vs.dst) snprintf(tz, sizeof tz, "STD%dDST,M3.5.0/3,M10.5.0/4", -h);
-  else snprintf(tz, sizeof tz, "STD%d", -h);
-  configTzTime(tz, "pool.ntp.org", "time.google.com");
-  timeStarted = true;
+  if (vs.dst) snprintf(tz, n, "STD%dDST,M3.5.0/3,M10.5.0/4", -h);
+  else snprintf(tz, n, "STD%d", -h);
+}
+static void startTime() {
+  if (timeStarted) return;
+  char tz[48]; zone(tz, sizeof tz); configTzTime(tz, "pool.ntp.org", "time.google.com"); timeStarted = true;
+}
+void netSetClock(uint32_t t) {
+#if !defined(GAMEOS_EMU)
+  if (t > 1700000000) { const timeval tv = {(time_t)t, 0}; settimeofday(&tv, nullptr); }
+  char tz[48]; zone(tz, sizeof tz); setenv("TZ", tz, 1); tzset();
+#endif
 }
 
 static void radioSet(bool on);
@@ -179,7 +181,7 @@ static void retryLoop() {
 
 void netLoop() {
 #if !HAS_PSRAM
-  if (serverOn && !busy()) server.poll(0);
+  if (serverOn && !busy()) { server.poll(0); nameSelf(); }
 #endif
   if (busy()) return;
   if (looking) {

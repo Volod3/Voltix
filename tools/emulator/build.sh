@@ -24,6 +24,7 @@ done
 BOARD=${BOARD:-ultra}; SANF=""; OUT=build/libgameos_$BOARD.so; OBJD=build/obj_$BOARD; DEFS=""
 [ "$BOARD" = ultra ] && DEFS="-DBOARD_ULTRA"
 if [ "$SAN" = 1 ]; then SANF="-fsanitize=address,undefined -fsanitize-recover=address -fno-omit-frame-pointer"; OUT=build/libgameos_${BOARD}_san.so; OBJD=build/obj_${BOARD}_san; fi
+if [ "$SOUND" = 1 ]; then DEFS="$DEFS -DREAL_AUDIO"; OUT=build/libgameos_${BOARD}_snd.so; OBJD=build/obj_${BOARD}_snd; fi      # справжній звук, лише для webrun.py
 mkdir -p $OBJD
 QR=../../.pio/libdeps/esp32dev/QRCode/src
 FLAGS="$SANF -std=gnu++17 -O1 -g -fPIC -w -fpermissive -DARDUINO=10819 -DGAMEOS_EMU $DEFS -I../uisim/shim -I$U8 -I$U8/clib -I$SRC -I$QR -I../../lib/lua/src -I../../.pio/libdeps/esp32dev/ArduinoJson/src -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 -DARDUINOJSON_ENABLE_ARDUINO_STREAM=0 -DARDUINOJSON_ENABLE_ARDUINO_PRINT=0 -DARDUINOJSON_ENABLE_PROGMEM=0"
@@ -34,7 +35,7 @@ if [ ! -f "$PCH.gch" ] || [ ! -f "$OBJD/pch.d" ] || [ -n "$(sed 's/^[^:]*://; s/
 fi
 # інкрементно й паралельно: перезбираємо файл, якщо змінився він сам або будь-який його заголовок (.d від -MMD)
 OBJS=""; TODO=""
-for f in $FILES emu_main.cpp emu_hw.cpp textcheck.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp"; do
+for f in $FILES emu_main.cpp emu_hw.cpp emu_sound.cpp textcheck.cpp "$U8/U8g2lib.cpp" "$U8/U8x8lib.cpp"; do
   o=$OBJD/$(echo "$f" | tr '/.' '__').o
   if [ ! -f "$o" ] || [ ! -f "${o%.o}.d" ] || [ "$PCH.gch" -nt "$o" ] || [ -n "$(sed 's/^[^:]*://; s/\\\\$//' "${o%.o}.d" | xargs -r ls -d 2>/dev/null | xargs -r -I{} find {} -newer "$o" 2>/dev/null | head -1)" ]; then TODO="$TODO$f $o"$'\n'; fi
   OBJS="$OBJS $o"

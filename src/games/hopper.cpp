@@ -761,7 +761,7 @@ void run(void) {
     static bool  logoSeen = false;
     if (!hopInitialized) {
         hopRecordLoaded = false; hopLastScore = 0; hopEdge = 0; acc = 0;
-        hopSound = buzVol > 0;
+        hopSound = buzVol > 0 || audioEar();
         srand(esp_random());
         if (logoSeen) { hopModule = HOP_MOD_TITLE; hopInitTitle(); } else { hopModule = HOP_MOD_LOGO; hopInitLogo(); logoSeen = true; }
         hopInitialized = true;
@@ -789,8 +789,8 @@ void run(void) {
     for (; n > 0 && hopInitialized; n--) {
         switch (hopModule) {
             case HOP_MOD_LOGO:  if (hopUpdateLogo())  { hopModule = HOP_MOD_TITLE; hopInitTitle(); } break;
-            case HOP_MOD_TITLE: if (hopUpdateTitle()) { hopModule = HOP_MOD_GAME;  hopInitGame(); }  break;
-            case HOP_MOD_GAME:  if (hopUpdateGame())  { hopModule = HOP_MOD_TITLE; hopInitTitle(); } break;
+            case HOP_MOD_TITLE: if (hopUpdateTitle()) { hopModule = HOP_MOD_GAME;  hopInitGame(); u8g2.startTransition(0, 300); }  break;
+            case HOP_MOD_GAME:  if (hopUpdateGame())  { hopModule = HOP_MOD_TITLE; hopInitTitle(); u8g2.startTransition(0, 300); } break;
         }
         hopEdge = 0;
     }

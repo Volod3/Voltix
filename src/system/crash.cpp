@@ -19,7 +19,17 @@ RTC_NOINIT_ATTR static uint32_t crashMagic, crashMode, crashTool, crashUptime, h
 // Місце збою — ще до того, як система почне його друкувати і зберігати: буває, що на тому вона й застрягає, і тоді після перезапуску
 // не лишалося нічого, крім «зависло». Це працює на обох платах, а знімок пам'яті — лише на Ultra.
 static const uint32_t PANIC = 0x50414E49;
-RTC_NOINIT_ATTR static struct { uint32_t magic, cause, addr, core, n, bt[14]; char task[12]; } pan;
+RTC_NOINIT_ATTR static struct { uint32_t magic, cause, addr, core, n, bt[14]; char task[12]; uint32_t n2, bt2[14]; char task2[12]; uint32_t st[10]; } pan;
+#if defined(BOARD_ULTRA)
+#include <soc/systimer_struct.h>
+#include <soc/system_reg.h>
+static uint32_t IRAM_ATTR unitNow(int u) { SYSTIMER.unit_op[u].timer_unit_update = 1; for (int i = 0; i < 1000 && !SYSTIMER.unit_op[u].timer_unit_value_valid; i++) {} return SYSTIMER.unit_val[u].lo.val; }
+// Стан годинника в мить збою: чи йде лічильник, чи ввімкнені переривання цього ядра, на якій частоті процесор
+static void IRAM_ATTR panState(uint32_t* s) {
+  asm volatile("rsr.interrupt %0" : "=r"(s[0])); asm volatile("rsr.intenable %0" : "=r"(s[1])); s[2] = SYSTIMER.int_raw.val; s[3] = SYSTIMER.int_ena.val; s[4] = SYSTIMER.conf.val; s[5] = SYSTIMER.target_conf[0].val;
+  s[6] = unitNow(1); esp_rom_delay_us(100); s[7] = unitNow(1); s[8] = REG_READ(SYSTEM_CPU_PER_CONF_REG); s[9] = REG_READ(SYSTEM_SYSCLK_CONF_REG);
+}
+#endif
 extern "C" void __real_esp_panic_handler(panic_info_t*);
 extern "C" void __wrap_esp_panic_handler(panic_info_t* i) {
   static bool once = false;
@@ -27,6 +37,11 @@ extern "C" void __wrap_esp_panic_handler(panic_info_t* i) {
     once = true; const XtExcFrame* e = (const XtExcFrame*)i->frame; const TaskHandle_t t = xTaskGetCurrentTaskHandleForCPU(i->core);
     pan.cause = e->exccause + (i->pseudo_excause ? 100 : 0); pan.addr = e->excvaddr; pan.core = i->core; pan.n = 0; strlcpy(pan.task, t ? pcTaskGetTaskName(t) : "?", sizeof pan.task);
     esp_backtrace_frame_t f = {}; f.pc = e->pc; f.sp = e->a1; f.next_pc = e->a0;
+#if defined(BOARD_ULTRA)
+    panState(pan.st);
+#endif
+    pan.n2 = 0;                                                 // чим саме була зайнята інша половина процесора
+    if (const XtExcFrame* o = (const XtExcFrame*)g_exc_frames[!i->core]) { const TaskHandle_t t2 = xTaskGetCurrentTaskHandleForCPU(!i->core); strlcpy(pan.task2, t2 ? pcTaskGetTaskName(t2) : "?", sizeof pan.task2); esp_backtrace_frame_t g = {}; g.pc = o->pc; g.sp = o->a1; g.next_pc = o->a0; do pan.bt2[pan.n2++] = (g.pc & 0x3FFFFFFF) | 0x40000000; while (pan.n2 < 14 && g.next_pc && esp_ptr_in_dram((void*)g.sp) && esp_backtrace_get_next_frame(&g)); }
     pan.magic = PANIC;
     do pan.bt[pan.n++] = (f.pc & 0x3FFFFFFF) | 0x40000000; while (pan.n < 14 && f.next_pc && esp_ptr_in_dram((void*)f.sp) && esp_backtrace_get_next_frame(&f));
   }
@@ -79,6 +94,10 @@ static void panicInfo(File& f) {
     f.printf("  task %s, core %u, cause %u, addr 0x%08x\n  backtrace", pan.task, (unsigned)pan.core, (unsigned)pan.cause, (unsigned)pan.addr);
     for (uint32_t i = 0; i < pan.n && i < 14; i++) f.printf(" 0x%08x", (unsigned)pan.bt[i]);
     f.print("\n");
+    if (pan.n2 && pan.n2 <= 14) { f.printf("  other core: %s", pan.task2); for (uint32_t i = 0; i < pan.n2; i++) f.printf(" 0x%08x", (unsigned)pan.bt2[i]); f.print("\n"); }
+#if defined(BOARD_ULTRA)
+    f.print("  clock"); for (uint32_t x : pan.st) f.printf(" %08x", (unsigned)x); f.print("\n");
+#endif
   }
 #if defined(BOARD_ULTRA)
   esp_core_dump_image_erase();

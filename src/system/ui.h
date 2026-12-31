@@ -174,6 +174,7 @@ void uiInvertAnimate(bool on, int cx = 64, int cy = 32);
 void uiRevealStart();               // зображення «вмикається» з лінії (вихід із заставки)                   // викликається з VoltixDisplay::sendBuffer()
 
 // ── Модальне підтвердження (блокує до відповіді) ─────────────────────────────
+void uiScreenMove(int& was, int now, int home = 0);      // підекран застосунку змінився: глибше — новий їде справа, назад — зліва
 bool uiConfirm(const char* title, const char* line1, const char* line2 = nullptr);
 void uiMessage(const char* title, const char* line1, const char* line2 = nullptr, uint16_t ms = 1500);
 

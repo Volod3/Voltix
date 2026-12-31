@@ -7,6 +7,7 @@
 #include <mutex>
 
 // ═══════════════ Звук: черга нот з часом (браузер грає поточну ноту) ════════════
+#if !defined(REAL_AUDIO)                       // SOUND=1: грає справжній рушій, див. emu_sound.cpp
 struct Note { uint32_t start, end; uint16_t f; };
 static std::deque<Note> notes; static std::mutex nm;
 static uint8_t vol = 3; static AudioOut out = AUDIO_OUT_BUZZER; static uint16_t hold = 0;
@@ -54,6 +55,8 @@ bool audioWavPlaying() { if (wavOn && millis() - wavT > 30000) wavOn = false; re
 uint32_t audioWavPosMs() { return wavOn ? millis() - wavT : 0; }
 uint32_t audioWavLenMs() { return 30000; }
 void audioWavStop() { wavOn = false; }
+bool emuEar = false; bool audioEar() { return emuEar; } bool audioWavOk() { return out != AUDIO_OUT_BUZZER || emuEar; } void audioEarSet(bool) {} void audioEarLag(int) {} void audioEarStart(uint32_t&, uint32_t&) {} size_t audioEarTake(uint32_t&, uint32_t&, uint8_t*) { return 0; } void audioChip(uint8_t) {}
+#endif
 
 // ═══════════════ Мережа: кілька «сусідських» мереж ═════════════════════════════
 static bool radio = false, ap = false, scanning = false;
@@ -113,6 +116,7 @@ String netApIp() { return ap ? String("192.168.4.1") : String(""); }
 int netApClients() { return ap ? 1 : 0; }
 bool netWebReady() { return st == NET_CONNECTED || ap; }
 String netWebUrl() { return st == NET_CONNECTED ? String("http://192.168.1.37") : String("http://192.168.4.1"); }
+void netSetClock(uint32_t) {}
 bool netTimeValid() { return st == NET_CONNECTED; }
 const char* netEncName(uint8_t e) { static const char* n[] = {"Open", "WEP", "WPA", "WPA2", "WPA/WPA2", "WPA2-Ent", "WPA3", "WPA2/WPA3"}; return e < 8 ? n[e] : "?"; }
 

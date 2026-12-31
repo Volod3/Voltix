@@ -69,6 +69,16 @@ bool audioWavPlaying();
 uint32_t audioWavPosMs();
 uint32_t audioWavLenMs();
 
+// Слухач у браузері (телефон, а з нього — навушники): див. audio.cpp і /ws у web.cpp
+enum { EAR_BLOCK = 512, EAR_MAX = 12 + EAR_BLOCK / 2 + 8 };      // відліків у пакеті; найбільше, що видає audioEarTake()
+bool audioEar();                         // хтось слухає: буззер і AUX мовчать, а WAV грає і без AUX
+bool audioWavOk();                       // WAV є куди грати
+void audioEarSet(bool on);
+void audioEarLag(int ms);                // за скільки звук доходить до вуха
+void audioEarStart(uint32_t& note, uint32_t& pack);
+size_t audioEarTake(uint32_t& note, uint32_t& pack, uint8_t* out);
+void audioChip(uint8_t pin);             // пін звуку справжньої гри Arduboy; 0 — гри немає
+
 // Для візуалізаторів: пік останнього блоку (0..255) і нота, що звучить зараз
 uint8_t audioLevel();
 uint16_t audioCurrentFreq();

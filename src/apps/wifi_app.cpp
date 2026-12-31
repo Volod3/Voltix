@@ -14,7 +14,7 @@
 enum WState : uint8_t { W_MAIN, W_SCAN, W_LIST, W_INFO, W_KB, W_CONNECTING, W_RESULT, W_STATUS };
 static WState st = W_MAIN;
 static uint32_t stT = 0;                 // коли увійшли в поточний стан
-static void go(WState s) { st = s; stT = millis(); keyConsumeAll(); }
+static void go(WState s) { if (s != st && s != W_KB && st != W_KB) u8g2.startTransition(s > st ? 1 : -1); st = s; stT = millis(); keyConsumeAll(); }      // клавіатура виїжджає сама
 
 // ── головна ──────────────────────────────────────────────────────────────────
 static int focus = 0;                    // 0 Wi-Fi, 1 Scan, 2 Hotspot, 3 Стан
@@ -368,7 +368,7 @@ static void drawStatus() {
     String ip = netIp();
     uiCenterStr(34, ip.c_str());
     u8g2.setFont(u8g2_font_5x7_tf);
-    uiCenterStr(44, "or gameos.local");
+    extern const char* mdnsName(); snprintf(b, sizeof b, "or %s", mdnsName()); uiCenterStr(44, b);
   } else {
     uiHeader("Hotspot", ICON_RADIO);
     u8g2.setFont(u8g2_font_5x7_tf);

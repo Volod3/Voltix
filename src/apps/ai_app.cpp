@@ -14,6 +14,7 @@
 #include "../system/board.h"
 #include "../system/clip.h"
 #include "../system/ai_limit.h"
+#include "../system/vap.h"
 
 enum Scr : uint8_t { CHAT, PICK, KEYS, CHATS, PICS };
 static Scr scr = CHAT;
@@ -501,12 +502,12 @@ static void keysItem(int i, int y, bool, void*) {
 // Як дістати ключ: QR сторінки сервісу, далі QR веб-меню, куди його вставити з телефона. Набирати 40 знаків хрестовиною ніхто не захоче
 static const char* const KEY_URL[NK] = {"https://console.groq.com/keys", "https://aistudio.google.com/apikey", "https://console.mistral.ai", "https://enter.pollinations.ai", "https://openrouter.ai/keys", "https://platform.claude.com", "https://platform.openai.com/api-keys"};
 static int howTo = -1, howPage = 0; static float howA = 0; void uiQr(const char* data, int x0, int y0, int maxPx, float reveal); int uiQrSize(const char* data, int maxPx);
-static void openHow(int k) { howTo = k; howPage = 0; howA = 0; }
+static void openHow(int k) { howTo = k; howPage = 0; howA = 0; u8g2.startTransition(1); }
 static void useBotOf(AiProv p) { for (int i = 0; i < aiBotCount(); i++) if (aiBot(i).prov == p && aiBot(i).model[0]) { vs.aiBot = i; settingsSave(); char t[32]; snprintf(t, sizeof t, "%s is ready", aiBot(i).name); uiToast(t, ICON_CHAT, 2200); audioEvent(SND_TOGGLE_ON); return; } }
 static bool runHow() {                                   // true — набрати ключ просто тут
-  if (keyPressed(BTN_RIGHT) && !howPage) { howPage = 1; howA = 0; audioEvent(SND_NAV); }
-  if (keyPressed(BTN_LEFT) && howPage) { howPage = 0; howA = 0; audioEvent(SND_NAV); }
-  if (keyPressed(BTN_B)) { howTo = -1; audioEvent(SND_BACK); return false; }
+  if (keyPressed(BTN_RIGHT) && !howPage) { howPage = 1; howA = 0; audioEvent(SND_NAV); u8g2.startTransition(1); }
+  if (keyPressed(BTN_LEFT) && howPage) { howPage = 0; howA = 0; audioEvent(SND_NAV); u8g2.startTransition(-1); }
+  if (keyPressed(BTN_B)) { howTo = -1; audioEvent(SND_BACK); u8g2.startTransition(-1); return false; }
   if (aiHasKey(KEY_P[howTo])) { useBotOf(KEY_P[howTo]); howTo = -1; go(CHAT, -1); return false; }      // ключ щойно вставили у веб-меню
   if (keyPressed(BTN_A)) { audioEvent(SND_SELECT); return true; }
   animTo(howA, 1.0f, 0.15f); const String ip = netState() == NET_CONNECTED ? netIp() : netApOn() ? netApIp() : String(); char url[40]; strlcpy(url, howPage ? (String("http://") + ip).c_str() : KEY_URL[howTo], sizeof url);
@@ -727,8 +728,8 @@ static bool runActions() {                                // true — відкр
     if (failed) aiNote("The test still fails, but you can install it and look.");
     static char p[FS_PATH]; strlcpy(p, aiPendingAppPath(), sizeof p); bool was = LittleFS.exists(p);
     if (uiConfirm(was ? "Update app?" : "Install app?", aiPendingAppName(), failed ? "it fails the test!" : was ? "changed and tested by AI" : "written and tested by AI")) {
-      LittleFS.mkdir("/apps"); if (was) { char o[FS_PATH]; LittleFS.mkdir("/apps/.old"); snprintf(o, sizeof o, "/apps/.old/%s", strrchr(p, '/') + 1); LittleFS.remove(o); LittleFS.rename(p, o); }      // попередня версія: My apps → утримати A → Undo AI edit
-      File f = LittleFS.open(p, "w"); size_t n = strlen(code); bool ok = f && f.write((const uint8_t*)code, n) == n; if (f) f.close(); if (!ok) { LittleFS.remove(p); if (was) { char o[FS_PATH]; snprintf(o, sizeof o, "/apps/.old/%s", strrchr(p, '/') + 1); LittleFS.rename(o, p); } } fsInvalidate(); failed = false;      // не вистачило місця — стара версія лишається на місці
+      LittleFS.mkdir(p[1] == 'g' ? "/games" : "/apps"); LittleFS.mkdir("/apps"); if (was) { char o[FS_PATH]; LittleFS.mkdir("/apps/.old"); snprintf(o, sizeof o, "/apps/.old/%s", strrchr(p, '/') + 1); LittleFS.remove(o); LittleFS.rename(p, o); }      // попередня версія: My apps → утримати A → Undo AI edit
+      File f = LittleFS.open(p, "w"); size_t n = strlen(code); bool ok = f && f.write((const uint8_t*)code, n) == n; if (f) f.close(); if (!ok) { LittleFS.remove(p); if (was) { char o[FS_PATH]; snprintf(o, sizeof o, "/apps/.old/%s", strrchr(p, '/') + 1); LittleFS.rename(o, p); } } else if (was) { char o[FS_PATH]; snprintf(o, sizeof o, "/apps/.old/%s", strrchr(p, '/') + 1); vapCoverFrom(o, p); } fsInvalidate(); failed = false;      // не вистачило місця — стара версія лишається на місці
       if (!ok) { aiPendingAppDone(); uiToast("No space for it", ICON_FOLDER); return false; }
       aiAppInstalled(); extern void luaAppOpen(const char*); audioEvent(SND_SUCCESS); luaAppOpen(p); return true;
     }
@@ -785,7 +786,7 @@ void appAiRun() {
     KbResult r = kbRun();
     if (r == KB_DONE && withClip) { String q(input[0] ? input : "?"); q += "\n[copied text]\n"; q += clipText(); send(q.c_str()); }
     else if (r == KB_DONE && (input[0] || aiAttCount())) send(input); else if (r == KB_CANCEL) aiAttClear();
-    if (r != KB_RUNNING) { typing = withClip = false; u8g2.startTransition(-1); }
+    if (r != KB_RUNNING) typing = withClip = false;
     return;
   }
   AiState st = aiState();
