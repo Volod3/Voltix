@@ -446,6 +446,13 @@ LUALIB_API lua_Integer luaL_checkinteger (lua_State *L, int arg) {
   int isnum;
   lua_Integer d = lua_tointegerx(L, arg, &isnum);
   if (l_unlikely(!isnum)) {
+    /* GameOS: a fraction is cut to a whole number ("%d" of 12.5 is 12, like in
+       C or Python). Stock Lua raises "number has no integer representation",
+       and that used to stop apps in the middle of a game. NaN and huge numbers
+       are still errors. */
+    lua_Number n = lua_tonumberx(L, arg, &isnum);
+    if (isnum && n > (lua_Number)LUA_MININTEGER && n < (lua_Number)LUA_MAXINTEGER)
+      return (lua_Integer)n;
     interror(L, arg);
   }
   return d;
